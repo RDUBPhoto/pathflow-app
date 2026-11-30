@@ -440,6 +440,32 @@
   max-width: 560px;
 }
 
+.inventory-selection-bar,
+.inventory-select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inventory-selection-bar {
+  min-height: 32px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.inventory-checkbox {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--app-accent, #3b82f6);
+  vertical-align: middle;
+}
+
+.inventory-table .inventory-check-cell {
+  width: 36px;
+  text-align: center;
+}
+
 .inventory-table-wrap {
   overflow: auto;
   border: 1px solid var(--app-border-subtle);
@@ -1012,6 +1038,10 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.delete-part-action {
+  margin-inline-end: auto;
 }
 
 @media (max-width: 1200px) {

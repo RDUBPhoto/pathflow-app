@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } 
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { catchError, defaultIfEmpty, from, map, mergeMap, of, tap, timeout, toArray } from 'rxjs';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
@@ -112,6 +113,8 @@ export default class InventoryComponent implements OnInit {
 
   readonly loading = signal(false);
   readonly saving = signal(false);
+  readonly deleting = signal(false);
+  readonly bulkDeleteProgress = signal<{ done: number; total: number } | null>(null);
   readonly status = signal('');
   readonly error = signal('');
   readonly search = signal('');
@@ -122,6 +125,7 @@ export default class InventoryComponent implements OnInit {
   readonly purchaseOrders = signal<PurchaseOrder[]>([]);
   readonly activeSection = signal<InventorySection>('catalog');
   readonly selectedJobPartIds = signal<Set<string>>(new Set());
+  readonly selectedInventoryIds = signal<Set<string>>(new Set());
   readonly selectedItemId = signal('');
   readonly editor = signal<InventoryEditor | null>(null);
   readonly itemModalOpen = signal(false);
@@ -155,6 +159,14 @@ export default class InventoryComponent implements OnInit {
     return (page - 1) * this.pageSize + 1;
   });
   readonly pageEnd = computed(() => this.pageStart() + this.pagedItems().length - 1);
+  readonly selectedInventoryItems = computed(() => {
+    const ids = this.selectedInventoryIds();
+    return ids.size ? this.filteredItems().filter(item => ids.has(item.id)) : [];
+  });
+  readonly allInventorySelected = computed(() => {
+    const count = this.selectedInventoryItems().length;
+    return count > 0 && count === this.filteredItems().length;
+  });
   readonly selectedItem = computed(() => {
     const id = this.selectedItemId();
     if (!id) return null;
@@ -221,10 +233,10 @@ export default class InventoryComponent implements OnInit {
       const search = String(query.get('search') || '').trim();
       const itemId = String(query.get('itemId') || '').trim();
       if (section && this.inventorySections.some(item => item.id === section)) {
-        this.activeSection.set(section);
+        this.setActiveSection(section);
       }
-      if (search) {
-        this.search.set(search);
+      if (search && search !== this.search()) {
+        this.setSearch(search);
       }
       if (itemId && this.items().length) {
         this.syncSelection(this.items(), itemId);
@@ -293,11 +305,13 @@ export default class InventoryComponent implements OnInit {
   }
 
   openItemDetails(item: InventoryItem): void {
+    if (this.deleting()) return;
     this.selectItem(item);
     this.itemModalOpen.set(true);
   }
 
   closeItemDetails(): void {
+    if (this.deleting()) return;
     this.itemModalOpen.set(false);
   }
 
@@ -367,6 +381,7 @@ export default class InventoryComponent implements OnInit {
   }
 
   saveSelectedItem(): void {
+    if (this.saving() || this.deleting()) return;
     const draft = this.editor();
     if (!draft) return;
     if (!this.hasSelectedChanges()) {
@@ -415,6 +430,104 @@ export default class InventoryComponent implements OnInit {
         this.saving.set(false);
       }
     });
+  }
+
+  deleteSelectedItem(): void {
+    const item = this.selectedItem();
+    if (!item || this.saving() || this.deleting()) return;
+
+    const name = item.name || item.sku || 'Untitled part';
+    const sku = item.sku && item.sku !== name ? ` (SKU: ${item.sku})` : '';
+    const stock = item.onHand > 0 || item.onOrder > 0
+      ? ` This also removes its stock counts: ${item.onHand} on hand and ${item.onOrder} on order.`
+      : '';
+    if (!window.confirm(`Permanently delete "${name}"${sku} from inventory?${stock}`)) return;
+
+    this.deleting.set(true);
+    this.error.set('');
+    this.status.set('');
+    this.inventoryApi.deleteItem(item.id).subscribe({
+      next: res => {
+        this.deleting.set(false);
+        if (!res?.ok) {
+          this.error.set('Could not delete this part.');
+          return;
+        }
+        this.removeDeletedItems(new Set([item.id]));
+        this.status.set(`Deleted ${name}.`);
+      },
+      error: err => {
+        this.deleting.set(false);
+        this.error.set(this.extractError(err, 'Could not delete this part.'));
+      }
+    });
+  }
+
+  toggleInventorySelection(id: string, checked: boolean): void {
+    if (this.loading() || this.deleting()) return;
+    this.selectedInventoryIds.update(ids => {
+      const next = new Set(ids);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  selectAllInventory(checked: boolean): void {
+    if (this.loading() || this.deleting()) return;
+    this.selectedInventoryIds.set(new Set(checked ? this.filteredItems().map(item => item.id) : []));
+  }
+
+  deleteSelectedInventory(): void {
+    const selected = this.selectedInventoryItems();
+    const count = selected.length;
+    if (count < 2 || this.loading() || this.saving() || this.deleting() || this.itemModalOpen()) return;
+
+    const target = this.allInventorySelected() && this.search().trim()
+      ? `all ${count} parts matching "${this.search().trim()}"`
+      : `${count} selected parts`;
+    const hasStock = selected.some(item => item.onHand > 0 || item.onOrder > 0);
+    const stock = hasStock ? ' This also removes their on-hand and on-order counts.' : '';
+    if (!window.confirm(`Permanently delete ${target} from inventory?${stock} This cannot be undone.`)) return;
+
+    this.deleting.set(true);
+    this.bulkDeleteProgress.set({ done: 0, total: count });
+    this.error.set('');
+    this.status.set('');
+    from(selected).pipe(
+      mergeMap(item => this.inventoryApi.deleteItem(item.id).pipe(
+        timeout({ first: 30000 }),
+        map(res => res?.ok ? item.id : null),
+        defaultIfEmpty(null),
+        catchError(() => of(null))
+      ), 6),
+      tap(() => this.bulkDeleteProgress.update(progress => progress && { ...progress, done: progress.done + 1 })),
+      toArray()
+    ).subscribe(results => {
+      const deleted = new Set(results.filter((id): id is string => id !== null));
+      const remaining = count - deleted.size;
+      this.bulkDeleteProgress.set(null);
+      this.deleting.set(false);
+      this.removeDeletedItems(deleted);
+      if (deleted.size) this.status.set(`Deleted ${deleted.size} ${deleted.size === 1 ? 'part' : 'parts'}.`);
+      if (remaining) {
+        this.error.set(remaining === 1
+          ? 'Could not confirm deletion for 1 part. Open its details to retry.'
+          : `Could not confirm deletion for ${remaining} parts. They remain selected so you can retry.`);
+      }
+    });
+  }
+
+  private removeDeletedItems(ids: Set<string>): void {
+    if (!ids.size) return;
+    this.items.update(items => items.filter(item => !ids.has(item.id)));
+    this.selectedInventoryIds.update(selected => new Set([...selected].filter(id => !ids.has(id))));
+    this.page.update(page => Math.min(page, this.totalPages()));
+    if (ids.has(this.selectedItemId())) {
+      this.selectedItemId.set('');
+      this.editor.set(null);
+      this.closeItemDetails();
+    }
   }
 
   private saveVendorDetailsIfNeeded(draft: InventoryEditor, saved: InventoryItem): void {
@@ -497,6 +610,8 @@ export default class InventoryComponent implements OnInit {
   }
 
   setSearch(value: string): void {
+    if (this.deleting()) return;
+    this.selectedInventoryIds.set(new Set());
     this.search.set(value || '');
     this.page.set(1);
   }
@@ -525,6 +640,8 @@ export default class InventoryComponent implements OnInit {
   }
 
   setActiveSection(section: InventorySection): void {
+    if (this.deleting() || this.activeSection() === section) return;
+    this.selectedInventoryIds.set(new Set());
     this.activeSection.set(section);
   }
 

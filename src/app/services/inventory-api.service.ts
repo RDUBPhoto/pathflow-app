@@ -209,7 +209,9 @@ export class InventoryApiService {
   }
 
   deleteItem(id: string): Observable<{ ok: boolean; id: string }> {
-    return this.http.post<{ ok: boolean; id: string }>('/api/inventory', { op: 'deleteItem', id });
+    return this.http.post<{ ok: boolean; id: string }>('/api/inventory', { op: 'deleteItem', id }, {
+      headers: { 'x-skip-action-toast': '1' }
+    });
   }
 
   setNeedStatus(id: string, status: InventoryNeedStatus, purchaseOrderId?: string): Observable<{ ok: boolean; need: InventoryNeed }> {

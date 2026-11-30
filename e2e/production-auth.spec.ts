@@ -22,6 +22,59 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('inventory bulk delete selects all search results across pages and requires confirmation', async ({ page, request }) => {
+  const account = await workspace(request);
+  const matching = Array.from({ length: 31 }, (_, i) => ({
+    id: `bulk-${i}`, name: `QA Filter ${String(i).padStart(2, '0')}`, sku: `FLT-${i}`,
+    onHand: 1, onOrder: 0
+  }));
+  const unrelated = { id: 'keep-me', name: 'QA Steering Rack', sku: 'RACK-1' };
+  const deleted: string[] = [];
+  await page.route('**/api/inventory*', route => {
+    if (route.request().method() === 'POST') {
+      const { id, op } = route.request().postDataJSON();
+      if (op !== 'deleteItem' || !matching.some(item => item.id === id)) {
+        return route.fulfill({ status: 400, json: { error: 'Unexpected inventory write' } });
+      }
+      deleted.push(id);
+      return route.fulfill({ json: { ok: true, id } });
+    }
+    return route.fulfill({ json: { ok: true, items: [...matching, unrelated], needs: [] } });
+  });
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/inventory?section=stock');
+
+  const search = page.getByRole('textbox', { name: 'Search Parts' });
+  await search.fill('QA Filter');
+  const bulkDelete = page.getByRole('button', { name: /Delete selected/ });
+  await page.getByRole('checkbox', { name: 'Select QA Filter 00 (FLT-0)', exact: true }).check();
+  await expect(bulkDelete).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Close part details' })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Select QA Filter 01 (FLT-1)', exact: true }).check();
+  await expect(bulkDelete).toHaveText('Delete selected (2)');
+  await page.getByRole('checkbox', { name: 'Select all 31 results' }).check();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Select QA Filter 30 (FLT-30)', exact: true })).toBeChecked();
+  await expect(bulkDelete).toHaveText('Delete selected (31)');
+
+  const cancel = page.waitForEvent('dialog').then(async dialog => {
+    const message = dialog.message();
+    await dialog.dismiss();
+    expect(message).toContain('all 31 parts matching "QA Filter"');
+  });
+  await Promise.all([cancel, bulkDelete.click()]);
+  expect(deleted).toEqual([]);
+
+  const accept = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await Promise.all([accept, bulkDelete.click()]);
+  await expect(page.getByText('Deleted 31 parts.', { exact: true })).toBeVisible();
+  expect([...deleted].sort()).toEqual(matching.map(item => item.id).sort());
+  await expect(bulkDelete).toHaveCount(0);
+  await search.fill('');
+  await expect(page.getByText('QA Steering Rack', { exact: true })).toBeVisible();
+});
+
 test('close icons stay aligned in customer forms, search, inventory, suppliers and feedback with long titles', async ({page,request},testInfo) => {
   test.setTimeout(60000);
   const account=await workspace(request);

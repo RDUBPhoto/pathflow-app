@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
+import { DEFAULT_SHOP_TIME_ZONE, shopWallTime } from '../src/app/utils/shop-time';
 import { expectCloseAlignment } from './close-alignment';
 
 async function workspace(request: APIRequestContext) {
@@ -587,7 +588,7 @@ test('a returning website lead keeps both vehicles and carries the new vehicle i
   await expect(tabs.getByRole('tab')).toHaveCount(2);
   await expect(tabs).toContainText('SVT preserved');
   await expect(tabs).toContainText('Rubicon');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = shopWallTime(Date.now(), DEFAULT_SHOP_TIME_ZONE).slice(0, 10);
   await page.route('**/api/schedule', route => route.fulfill({ json: [{ id: 'second-vehicle-appointment',
     customerId: id, vehicleId: jeep.id, vehicle: '2021 Jeep Wrangler Sport', resource: 'bay-1',
     start: today + 'T09:00:00', end: today + 'T11:00:00' }] }));

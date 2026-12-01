@@ -46,7 +46,7 @@ test('inventory bulk delete selects all search results across pages and requires
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto('/inventory?section=stock');
 
-  const search = page.getByRole('textbox', { name: 'Search Parts' });
+  const search = page.getByRole('searchbox', { name: 'Search Parts' });
   await search.fill('QA Filter');
   const bulkDelete = page.getByRole('button', { name: /Delete selected/ });
   await page.getByRole('checkbox', { name: 'Select QA Filter 00 (FLT-0)', exact: true }).check();

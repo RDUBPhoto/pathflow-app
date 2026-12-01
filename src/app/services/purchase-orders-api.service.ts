@@ -15,6 +15,7 @@ export type PurchaseOrderLine = {
   jobNumber?: string;
   partName: string;
   sku?: string;
+  supplierSku?: string;
   vendorId?: string;
   vendor?: string;
   qty: number;
@@ -44,6 +45,8 @@ export type PurchaseOrder = {
   supplier: string;
   vendorId?: string;
   status: PurchaseOrderStatus;
+  simulated?: boolean;
+  receiptSyncPending?: boolean;
   currency: string;
   note: string;
   lines: PurchaseOrderLine[];
@@ -112,6 +115,12 @@ export class PurchaseOrdersApiService {
     return this.http.get<{ ok: boolean; order: PurchaseOrder }>(`/api/purchase-orders?id=${encodeURIComponent(id)}`);
   }
 
+  getAllowedSuppliers(id: string): Observable<{ ok: boolean; allowedSuppliers: { id: string; name: string }[] | null }> {
+    return this.http.get<{ ok: boolean; allowedSuppliers: { id: string; name: string }[] | null }>(
+      `/api/purchase-orders?id=${encodeURIComponent(id)}&scope=suppliers`
+    );
+  }
+
   createDraft(payload: PurchaseOrderPayload): Observable<{ ok: boolean; order: PurchaseOrder }> {
     return this.http.post<{ ok: boolean; order: PurchaseOrder }>('/api/purchase-orders', {
       op: 'createDraft',
@@ -153,12 +162,17 @@ export class PurchaseOrdersApiService {
     });
   }
 
-  receive(id: string, receipts?: PurchaseOrderReceiptLine[]): Observable<{ ok: boolean; order: PurchaseOrder }> {
+  receive(id: string, receipts?: PurchaseOrderReceiptLine[], receiptId?: string): Observable<{ ok: boolean; order: PurchaseOrder }> {
     return this.http.post<{ ok: boolean; order: PurchaseOrder }>('/api/purchase-orders', {
       op: 'receive',
       id,
-      receipts: receipts || []
+      receipts: receipts || [],
+      ...(receiptId ? { receiptId } : {})
     });
+  }
+
+  syncSimulatedReceipt(id: string): Observable<{ ok: boolean; order: PurchaseOrder }> {
+    return this.http.post<{ ok: boolean; order: PurchaseOrder }>('/api/purchase-orders', { op: 'sync-simulated-receipt', id });
   }
 
   deleteDraft(id: string): Observable<{ ok: boolean; id: string }> {

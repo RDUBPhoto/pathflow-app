@@ -1984,7 +1984,22 @@ module.exports = async function (context, req) {
 
     const requestedCustomerRecord = customerId ? await findCustomerById(customersTable, tenantId, customerId) : null;
     const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to);
-    const customerRecord = chooseCanonicalCustomer(requestedCustomerRecord, phoneCustomerRecord);
+    const requireOptIn = asBool(body.requireOptIn);
+    if (requireOptIn) {
+      if (!requestedCustomerRecord || phoneLookupKey(requestedCustomerRecord.phone) !== phoneLookupKey(to) ||
+          (phoneCustomerRecord && phoneCustomerRecord.id !== requestedCustomerRecord.id)) {
+        context.res = json(409, { error: "The phone no longer matches this appointment's customer." });
+        return;
+      }
+      let consent;
+      try { consent = await consentsTable.getEntity(tenantId, phoneConsentRowKey(to)); }
+      catch (error) { if (error.statusCode !== 404) throw error; }
+      if (!isOptedInStatus(requestedCustomerRecord.smsConsentStatus) || isOptedOutStatus(consent?.status)) {
+        context.res = json(403, { error: "The customer has not opted in to SMS updates." });
+        return;
+      }
+    }
+    const customerRecord = requireOptIn ? requestedCustomerRecord : chooseCanonicalCustomer(requestedCustomerRecord, phoneCustomerRecord);
     if (customerRecord && customerRecord.id) {
       customerId = customerRecord.id;
       customerName = customerRecord.name || customerName;

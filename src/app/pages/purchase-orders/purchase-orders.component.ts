@@ -1,6 +1,6 @@
 import { UiInput } from '../../ui/controls';
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
@@ -68,11 +68,36 @@ export default class PurchaseOrdersComponent implements OnInit {
   readonly poAttachmentFile = signal<File | null>(null);
   readonly poAttachmentDraft = signal<PoAttachmentDraft>({ category: 'vendor_invoice', description: '' });
   readonly showAttachments = signal(false);
+  readonly supplierOptions = signal<{ id: string; name: string }[] | null | undefined>(undefined);
+  readonly supplierOptionsError = signal('');
 
   readonly selectedOrder = computed(() => {
     const id = this.selectedOrderId();
-    return this.orders().find(order => order.id === id) || this.orders()[0] || null;
+    return id ? this.orders().find(order => order.id === id) || null : this.orders()[0] || null;
   });
+
+  private readonly draftOrderId = computed(() => {
+    const order = this.selectedOrder();
+    return order?.status === 'draft' ? order.id : '';
+  });
+  readonly canSubmitDraft = computed(() => {
+    const options = this.supplierOptions();
+    return options === null || !!options?.some(vendor => vendor.id === this.selectedOrder()?.vendorId);
+  });
+
+  constructor() {
+    effect(onCleanup => {
+      const id = this.draftOrderId();
+      this.supplierOptions.set(undefined);
+      this.supplierOptionsError.set('');
+      if (!id) return;
+      const request = this.purchaseOrdersApi.getAllowedSuppliers(id).subscribe({
+        next: ({ allowedSuppliers }) => this.supplierOptions.set(allowedSuppliers),
+        error: err => this.supplierOptionsError.set(this.extractError(err, 'Could not load supplier rules. Reload and try again.'))
+      });
+      onCleanup(() => request.unsubscribe());
+    });
+  }
 
   ngOnInit(): void {
     this.route.queryParamMap.subscribe(params => {
@@ -113,6 +138,7 @@ export default class PurchaseOrdersComponent implements OnInit {
   }
 
   submitOrder(order: PurchaseOrder): void {
+    if (!this.canSubmitDraft()) return;
     this.saving.set(true);
     this.clearMessages();
     const trackingUpdates = this.trackingUpdatesForOrder(order);
@@ -175,15 +201,22 @@ export default class PurchaseOrdersComponent implements OnInit {
     this.purchaseOrdersApi.updateDraft(order.id, {
       supplier: selection.vendorName,
       vendorId: selection.vendorId,
-      lines: order.lines.map(line => ({
-        ...line,
-        vendor: line.vendor || selection.vendorName,
-        vendorId: line.vendorId || selection.vendorId
-      }))
+      ...(this.supplierOptions() === null ? {
+        lines: order.lines.map(line => ({
+          ...line,
+          vendor: line.vendor || selection.vendorName,
+          vendorId: line.vendorId || selection.vendorId
+        }))
+      } : {})
     }).subscribe({
       next: res => this.replaceOrder(res.order, 'Purchase order supplier updated.'),
       error: err => this.failSave(err, 'Could not update purchase order supplier.')
     });
+  }
+
+  selectAllowedVendor(order: PurchaseOrder, id: string): void {
+    const vendor = this.supplierOptions()?.find(option => option.id === id);
+    if (vendor) this.updateOrderVendor(order, { vendorId: vendor.id, vendorName: vendor.name });
   }
 
   receiveLine(order: PurchaseOrder, line: PurchaseOrderLine): void {
@@ -227,6 +260,16 @@ export default class PurchaseOrdersComponent implements OnInit {
       .filter(line => line.qtyReceived > 0);
     if (!receipts.length) return;
     this.receive(order, receipts, 'Purchase order received.');
+  }
+
+  syncJobReceipt(order: PurchaseOrder): void {
+    if (!order.simulated || !order.receiptSyncPending || this.saving()) return;
+    this.saving.set(true);
+    this.clearMessages();
+    this.purchaseOrdersApi.syncSimulatedReceipt(order.id).subscribe({
+      next: res => this.replaceOrder(res.order, res.order.receiptSyncPending ? 'Receipt saved. Job parts still need to sync.' : 'Job parts updated.'),
+      error: err => this.failSave(err, 'Could not update job parts.')
+    });
   }
 
   saveLineTracking(order: PurchaseOrder, line: PurchaseOrderLine): void {
@@ -668,8 +711,9 @@ export default class PurchaseOrdersComponent implements OnInit {
   private receive(order: PurchaseOrder, receipts: PurchaseOrderReceiptLine[], message: string): void {
     this.saving.set(true);
     this.clearMessages();
-    this.purchaseOrdersApi.receive(order.id, receipts).subscribe({
-      next: res => this.replaceOrder(res.order, message),
+    const receiptId = order.simulated ? crypto.randomUUID() : undefined;
+    this.purchaseOrdersApi.receive(order.id, receipts, receiptId).subscribe({
+      next: res => this.replaceOrder(res.order, res.order.receiptSyncPending ? 'Receipt saved. Job parts still need to sync.' : message),
       error: err => this.failSave(err, 'Could not receive purchase order.')
     });
   }

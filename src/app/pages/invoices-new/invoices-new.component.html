@@ -91,6 +91,14 @@
               </button>
             }
           </div>
+          @if (!customerSelectionLoading() && customerQuery().trim() && !filteredCustomers().length) {
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2">
+              <span class="text-secondary">No matching customers.</span>
+              @if (canAddCustomers()) {
+                <button type="button" class="btn btn-outline-primary btn-sm" (click)="addCustomerOpen.set(true)">Add Customer</button>
+              }
+            </div>
+          }
           @if (hasSelectedCustomer() && availableVehicles().length) {
             <label class="field-label mt-3" for="document-vehicle">Vehicle for this {{ documentLabelLower() }}</label>
             <select id="document-vehicle" class="form-select" [ngModel]="selectedVehicleId()" (ngModelChange)="selectedVehicleId.set($event)">
@@ -339,3 +347,10 @@
     </aside>
   </div>
 </div>
+
+<ui-modal label="Add Customer" [isOpen]="addCustomerOpen()" (didDismiss)="addCustomerOpen.set(false)">
+  <ng-template>
+    <app-customer-modal [isOpen]="addCustomerOpen()" [initialName]="customerQuery()"
+      (closed)="addCustomerOpen.set(false)" (saved)="onCustomerAdded($event)"></app-customer-modal>
+  </ng-template>
+</ui-modal>

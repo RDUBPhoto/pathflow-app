@@ -34,6 +34,29 @@
     </aside>
 
     <section class="admin-main">
+      @if (activeSection() === 'backlog') {
+        <div class="card ui-card app-surface">
+          <div class="card-header ui-card-header">
+            <h2 class="card-title ui-card-title">
+              <ui-icon name="checks"></ui-icon>
+              Product Backlog
+            </h2>
+          </div>
+          <div class="card-body ui-card-content">
+            <p class="sms-help">Planned improvements. Release dates have not been scheduled.</p>
+            <div class="integration-row">
+              <div>
+                <div class="name">PDF attachments for payment receipts</div>
+                <div class="meta">Automatically attach a branded PDF receipt with the payment amount, invoice number, and transaction reference to the customer's receipt email.</div>
+              </div>
+              <div class="badges">
+                <span class="ui-badge" uiBadge color="medium">Backlog</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+
       @if (activeSection() === 'branding') {
         <div class="card ui-card app-surface">
           <div class="card-header ui-card-header">

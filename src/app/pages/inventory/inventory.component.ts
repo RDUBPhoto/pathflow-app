@@ -3,16 +3,19 @@ import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } 
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, defaultIfEmpty, from, map, mergeMap, of, tap, timeout, toArray } from 'rxjs';
+import { catchError, defaultIfEmpty, firstValueFrom, from, map, mergeMap, of, tap, timeout, toArray } from 'rxjs';
+import { AuthService } from '../../auth/auth.service';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { VendorPickerComponent } from '../../components/vendor-picker/vendor-picker.component';
 import {
   InventoryApiService,
+  InventoryBrand,
   InventoryItem,
   InventoryNeed,
-  JobPartStatus
+  JobPartStatus,
+  PartSourcing
 } from '../../services/inventory-api.service';
 import {
   InvoiceDetail,
@@ -21,8 +24,9 @@ import {
 import { JobPartDraft, JobPartsFoundationService } from '../../services/job-parts-foundation.service';
 import { PurchaseOrder, PurchaseOrderLine, PurchaseOrdersApiService } from '../../services/purchase-orders-api.service';
 import { Vendor, VendorsApiService } from '../../services/vendors-api.service';
+import { environment } from '../../../environments/environment';
 
-type InventoryEditor = {
+type InventoryEditor = PartSourcing & {
   id: string;
   name: string;
   sku: string;
@@ -41,7 +45,7 @@ type InventoryEditor = {
   vendorAccountNumber: string;
 };
 
-type InventorySection = 'catalog' | 'stock' | 'job-parts' | 'to-order' | 'on-order' | 'received' | 'purchase-orders' | 'vendors' | 'attention';
+type InventorySection = 'catalog' | 'stock' | 'job-parts' | 'to-order' | 'on-order' | 'received' | 'purchase-orders' | 'vendors' | 'brands' | 'attention';
 type InventorySortKey =
   | 'name'
   | 'sku'
@@ -103,6 +107,7 @@ type JobPartView = {
 })
 export default class InventoryComponent implements OnInit {
   readonly pageSize = 30;
+  readonly showSupplierLookup = environment.features.demoTools;
   private readonly inventoryApi = inject(InventoryApiService);
   private readonly invoicesData = inject(InvoicesDataService);
   private readonly jobPartsFoundation = inject(JobPartsFoundationService);
@@ -110,6 +115,7 @@ export default class InventoryComponent implements OnInit {
   private readonly vendorsApi = inject(VendorsApiService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  readonly auth = inject(AuthService);
 
   readonly loading = signal(false);
   readonly saving = signal(false);
@@ -122,6 +128,18 @@ export default class InventoryComponent implements OnInit {
   readonly items = signal<InventoryItem[]>([]);
   readonly needs = signal<InventoryNeed[]>([]);
   readonly vendors = signal<Vendor[]>([]);
+  readonly brands = signal<InventoryBrand[]>([]);
+  readonly brandById = computed(() => new Map(this.brands().map(brand => [brand.id, brand])));
+  readonly activeVendors = computed(() => this.vendors().filter(vendor => vendor.isActive));
+  readonly activeVendorById = computed(() => new Map(this.activeVendors().map(vendor => [vendor.id, vendor])));
+  readonly brandFilter = signal('');
+  readonly supplierFilter = signal('');
+  readonly brandDraft = signal<InventoryBrand | null>(null);
+  readonly vendorDraft = signal<Vendor | null>(null);
+  readonly bulkBrandId = signal('');
+  readonly bulkBrandProgress = signal<{ done: number; total: number } | null>(null);
+  readonly sourcingError = signal('');
+  readonly editorBrand = computed(() => this.brandById().get(this.editor()?.brandId || ''));
   readonly purchaseOrders = signal<PurchaseOrder[]>([]);
   readonly activeSection = signal<InventorySection>('catalog');
   readonly selectedJobPartIds = signal<Set<string>>(new Set());
@@ -134,13 +152,22 @@ export default class InventoryComponent implements OnInit {
 
   readonly filteredItems = computed(() => {
     const query = this.search().trim().toLowerCase();
+    const brandFilter = this.activeSection() === 'catalog' ? this.brandFilter() : '';
+    const supplierFilter = this.activeSection() === 'catalog' ? this.supplierFilter() : '';
     const filtered = this.items().filter(item => {
+      if (brandFilter === '_untagged' ? !!item.brandId : brandFilter && item.brandId !== brandFilter) return false;
+      if (!query && !supplierFilter) return true;
+      const suppliers = this.allowedSuppliers(item);
+      if (supplierFilter && !suppliers.some(vendor => vendor.id === supplierFilter)) return false;
       if (!query) return true;
       const haystack = [
         item.name,
         item.sku,
         item.vendor,
-        item.category
+        item.category,
+        this.brandById().get(item.brandId || '')?.name,
+        ...suppliers.map(vendor => vendor.name),
+        ...(item.supplierSkus || []).filter(entry => suppliers.some(vendor => vendor.id === entry.vendorId)).map(entry => entry.sku)
       ].join(' ').toLowerCase();
       return haystack.includes(query);
     });
@@ -173,10 +200,11 @@ export default class InventoryComponent implements OnInit {
     return this.items().find(item => item.id === id) || null;
   });
   readonly totalOnHand = computed(() => this.items().reduce((sum, item) => sum + this.toNumber(item.onHand, 0), 0));
-  readonly inventorySections: Array<{ id: InventorySection; label: string; helper: string }> = [
-    { id: 'catalog', label: 'Catalog', helper: 'Reusable parts/products for quotes, invoices, and jobs.' },
-    { id: 'stock', label: 'Stock', helper: 'Physical on-hand parts and reorder details.' },
-    { id: 'vendors', label: 'Vendors', helper: 'Supplier list used by parts and purchase orders.' }
+  readonly inventorySections: Array<{ id: InventorySection; label: string }> = [
+    { id: 'catalog', label: 'Catalog' },
+    { id: 'stock', label: 'Stock' },
+    { id: 'brands', label: 'Brands' },
+    { id: 'vendors', label: 'Vendors' }
   ];
   readonly jobPartRows = computed(() => this.buildJobPartRows());
   readonly allJobParts = computed(() => this.jobPartRows());
@@ -249,6 +277,7 @@ export default class InventoryComponent implements OnInit {
     this.loading.set(true);
     this.error.set('');
     this.loadVendors();
+    this.loadBrands();
     this.loadPurchaseOrders();
     this.inventoryApi.getState().subscribe({
       next: res => {
@@ -271,12 +300,158 @@ export default class InventoryComponent implements OnInit {
       next: res => {
         this.vendors.set(Array.isArray(res?.vendors) ? res.vendors : []);
         const selected = this.selectedItem();
-        if (selected) this.editor.set(this.toEditor(selected));
+        if (selected && !this.itemModalOpen()) this.editor.set(this.toEditor(selected));
       },
       error: () => {
         this.vendors.set([]);
       }
     });
+  }
+
+  loadBrands(): void {
+    this.sourcingError.set('');
+    this.inventoryApi.listBrands().subscribe({
+      next: res => {
+        if (Array.isArray(res?.brands)) this.brands.set(res.brands);
+        else this.sourcingError.set('Could not load brand rules.');
+      },
+      error: err => this.sourcingError.set(this.extractError(err, 'Could not load brand rules.'))
+    });
+  }
+
+  allowedSuppliers(part: Partial<PartSourcing>): Vendor[] {
+    const brand = this.brandById().get(part.brandId || '');
+    if (!brand) return [];
+    return this.brandSuppliers(brand).filter(vendor =>
+      brand.directOnly || part.allowedVendorIds == null || part.allowedVendorIds.includes(vendor.id));
+  }
+
+  brandSuppliers(brand: InventoryBrand): Vendor[] {
+    const ids = brand.directOnly ? [brand.manufacturerVendorId] : brand.allowedVendorIds;
+    return ids.map(id => this.activeVendorById().get(id)).filter((vendor): vendor is Vendor => !!vendor);
+  }
+
+  setSourcingFilter(kind: 'brand' | 'supplier', value: string): void {
+    (kind === 'brand' ? this.brandFilter : this.supplierFilter).set(value);
+    this.selectedInventoryIds.set(new Set());
+    this.page.set(1);
+  }
+
+  editBrand(brand?: InventoryBrand): void {
+    this.brandDraft.set(brand ? { ...brand } : { id: '', name: '', directOnly: false, manufacturerVendorId: '', allowedVendorIds: [] });
+    this.error.set('');
+  }
+
+  patchBrand(patch: Partial<InventoryBrand>): void {
+    this.brandDraft.update(draft => draft ? { ...draft, ...patch } : draft);
+  }
+
+  toggleBrandVendor(draft: InventoryBrand, id: string, checked: boolean): void {
+    this.patchBrand({ allowedVendorIds: checked
+      ? [...new Set([...draft.allowedVendorIds, id])]
+      : draft.allowedVendorIds.filter(vendorId => vendorId !== id) });
+  }
+
+  saveBrand(draft: InventoryBrand): void {
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.error.set('');
+    this.status.set('');
+    const allowedVendorIds = draft.allowedVendorIds.filter(id => this.activeVendorById().has(id));
+    this.inventoryApi.saveBrand({ ...draft, allowedVendorIds }).subscribe({
+      next: ({ brand }) => {
+        this.brands.update(brands => [...brands.filter(row => row.id !== brand.id), brand].sort((a, b) => a.name.localeCompare(b.name)));
+        this.brandDraft.set(null);
+        this.status.set('Brand rules saved.');
+        this.saving.set(false);
+      },
+      error: err => {
+        this.error.set(this.extractError(err, 'Could not save brand rules.'));
+        this.saving.set(false);
+      }
+    });
+  }
+
+  saveVendorAccount(draft: Vendor): void {
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.error.set('');
+    this.status.set('');
+    this.vendorsApi.update(draft.id, draft).subscribe({
+      next: ({ vendor }) => {
+        this.vendors.update(vendors => vendors.map(row => row.id === vendor.id ? vendor : row));
+        this.vendorDraft.set(null);
+        this.status.set('Supplier account saved.');
+        this.saving.set(false);
+      },
+      error: err => {
+        this.error.set(this.extractError(err, 'Could not save the supplier account.'));
+        this.saving.set(false);
+      }
+    });
+  }
+
+  async assignBulkBrand(): Promise<void> {
+    const brand = this.brandById().get(this.bulkBrandId());
+    const targets = this.selectedInventoryItems();
+    if (!brand || !targets.length || this.saving() || this.deleting()) return;
+    if (!window.confirm(`Assign ${brand.name} to ${targets.length} selected parts? Parts changing brand will inherit the new rules and lose their old supplier overrides and supplier SKUs.`)) return;
+    this.saving.set(true);
+    this.error.set('');
+    this.status.set('');
+    this.bulkBrandProgress.set({ done: 0, total: targets.length });
+    const saved = new Map<string, InventoryItem>();
+    let firstError = '';
+    try {
+      for (let i = 0; i < targets.length; i += 100) {
+        const res = await firstValueFrom(this.inventoryApi.bulkSetBrand(targets.slice(i, i + 100).map(item => item.id), brand.id));
+        for (const item of res.items) saved.set(item.id, item);
+        firstError ||= res.errors[0]?.error || '';
+        this.bulkBrandProgress.set({ done: Math.min(i + 100, targets.length), total: targets.length });
+      }
+    } catch (err) {
+      firstError ||= this.extractError(err, 'Could not update all selected parts.');
+    } finally {
+      this.items.update(items => items.map(item => saved.get(item.id) || item));
+      this.selectedInventoryIds.set(new Set(targets.filter(item => !saved.has(item.id)).map(item => item.id)));
+      if (saved.size) this.status.set(`Brand assigned to ${saved.size} of ${targets.length} selected parts.`);
+      if (firstError) this.error.set(firstError);
+      this.bulkBrandProgress.set(null);
+      this.saving.set(false);
+    }
+  }
+
+  setPartBrand(brandId: string): void {
+    this.editor.update(draft => draft ? { ...draft, brandId, allowedVendorIds: null, supplierSkus: [] } : draft);
+  }
+
+  setPartRestriction(override: boolean): void {
+    this.editor.update(draft => draft ? { ...draft, allowedVendorIds: override ? this.allowedSuppliers(draft).map(vendor => vendor.id) : null } : draft);
+  }
+
+  togglePartSupplier(id: string, checked: boolean): void {
+    this.editor.update(draft => draft ? {
+      ...draft,
+      allowedVendorIds: checked ? [...new Set([...(draft.allowedVendorIds || []), id])]
+        : (draft.allowedVendorIds || []).filter(vendorId => vendorId !== id),
+      supplierSkus: checked ? draft.supplierSkus : draft.supplierSkus.filter(entry => entry.vendorId !== id)
+    } : draft);
+  }
+
+  setPartSupplierSku(vendorId: string, sku: string): void {
+    this.editor.update(draft => draft ? { ...draft, supplierSkus: [
+      ...draft.supplierSkus.filter(entry => entry.vendorId !== vendorId), { vendorId, sku }
+    ] } : draft);
+  }
+
+  supplierSku(part: PartSourcing, vendorId: string): string {
+    return part.supplierSkus.find(entry => entry.vendorId === vendorId)?.sku || '';
+  }
+
+  private sourcingChanged(item: InventoryItem, draft: PartSourcing): boolean {
+    return (item.brandId || '') !== draft.brandId ||
+      JSON.stringify(item.allowedVendorIds ?? null) !== JSON.stringify(draft.allowedVendorIds) ||
+      JSON.stringify(item.supplierSkus || []) !== JSON.stringify(draft.supplierSkus);
   }
 
   loadPurchaseOrders(): void {
@@ -305,7 +480,7 @@ export default class InventoryComponent implements OnInit {
   }
 
   openItemDetails(item: InventoryItem): void {
-    if (this.deleting()) return;
+    if (this.deleting() || this.bulkBrandProgress()) return;
     this.selectItem(item);
     this.itemModalOpen.set(true);
   }
@@ -365,6 +540,10 @@ export default class InventoryComponent implements OnInit {
     const item = this.selectedItem();
     const draft = this.editor();
     if (!item || !draft || item.id !== draft.id) return false;
+    return this.sourcingChanged(item, draft) || this.partDetailsChanged(item, draft);
+  }
+
+  private partDetailsChanged(item: InventoryItem, draft: InventoryEditor): boolean {
     return (
       this.normalizeText(item.name) !== this.normalizeText(draft.name) ||
       this.normalizeText(item.sku) !== this.normalizeText(draft.sku) ||
@@ -383,12 +562,20 @@ export default class InventoryComponent implements OnInit {
   saveSelectedItem(): void {
     if (this.saving() || this.deleting()) return;
     const draft = this.editor();
-    if (!draft) return;
+    const item = this.selectedItem();
+    if (!draft || !item) return;
     if (!this.hasSelectedChanges()) {
       this.status.set('No changes to save.');
       return;
     }
 
+    const sourcingChanged = this.sourcingChanged(item, draft);
+    const allowed = new Set(this.allowedSuppliers(draft).map(vendor => vendor.id));
+    const sourcing: PartSourcing = {
+      brandId: draft.brandId,
+      allowedVendorIds: draft.allowedVendorIds?.filter(id => allowed.has(id)) ?? null,
+      supplierSkus: draft.supplierSkus.filter(entry => entry.sku && allowed.has(entry.vendorId))
+    };
     const payload = {
       id: draft.id,
       name: this.normalizeText(draft.name),
@@ -400,7 +587,8 @@ export default class InventoryComponent implements OnInit {
       reorderAt: Math.max(0, Math.trunc(this.toNumber(draft.reorderAt, 0))),
       onOrder: Math.max(0, Math.trunc(this.toNumber(draft.onOrder, 0))),
       unitCost: Math.max(0, this.toNumber(draft.unitCost, 0)),
-      price: Math.max(0, this.toNumber(draft.price, 0))
+      price: Math.max(0, this.toNumber(draft.price, 0)),
+      ...(sourcingChanged ? { sourcing } : {})
     };
 
     if (!payload.name && !payload.sku) {
@@ -411,7 +599,9 @@ export default class InventoryComponent implements OnInit {
     this.saving.set(true);
     this.error.set('');
     this.status.set('');
-    this.inventoryApi.upsertItem(payload).subscribe({
+    const request = sourcingChanged && !this.partDetailsChanged(item, draft)
+      ? this.inventoryApi.setPartSourcing(draft.id, sourcing) : this.inventoryApi.upsertItem(payload);
+    request.subscribe({
       next: res => {
         const saved = res?.item;
         if (!saved?.id) {
@@ -423,7 +613,8 @@ export default class InventoryComponent implements OnInit {
           this.items().map(item => item.id === saved.id ? saved : item)
         );
         this.items.set(nextItems);
-        this.saveVendorDetailsIfNeeded(draft, saved);
+        if (this.vendorDetailsChanged(item, draft) || (draft.vendor && !draft.vendorId)) this.saveVendorDetailsIfNeeded(draft, saved);
+        else this.finishPartSave(saved);
       },
       error: err => {
         this.error.set(this.extractError(err, 'Could not save this part.'));
@@ -610,7 +801,7 @@ export default class InventoryComponent implements OnInit {
   }
 
   setSearch(value: string): void {
-    if (this.deleting()) return;
+    if (this.deleting() || this.bulkBrandProgress()) return;
     this.selectedInventoryIds.set(new Set());
     this.search.set(value || '');
     this.page.set(1);
@@ -640,7 +831,7 @@ export default class InventoryComponent implements OnInit {
   }
 
   setActiveSection(section: InventorySection): void {
-    if (this.deleting() || this.activeSection() === section) return;
+    if (this.deleting() || this.bulkBrandProgress() || this.activeSection() === section) return;
     this.selectedInventoryIds.set(new Set());
     this.activeSection.set(section);
   }
@@ -653,6 +844,7 @@ export default class InventoryComponent implements OnInit {
     if (section === 'received') return this.receivedParts().length;
     if (section === 'purchase-orders') return this.purchaseOrders().length;
     if (section === 'vendors') return this.vendors().length;
+    if (section === 'brands') return this.brands().length;
     return this.attentionParts().length;
   }
 
@@ -665,6 +857,7 @@ export default class InventoryComponent implements OnInit {
     if (section === 'received') return 'Received / Ready';
     if (section === 'purchase-orders') return 'Purchase Orders';
     if (section === 'vendors') return 'Vendors';
+    if (section === 'brands') return 'Brands';
     if (section === 'attention') return 'Attention';
     return 'Stock';
   }
@@ -680,10 +873,6 @@ export default class InventoryComponent implements OnInit {
     if (section === 'vendors') return 'Supplier records reused by inventory, job parts, and purchase orders.';
     if (section === 'attention') return 'Backordered, partial, missing, late, or install-date-risk parts.';
     return 'Job-linked parts from paid invoices, schedule requests, and inventory needs.';
-  }
-
-  activeSectionHelper(): string {
-    return this.inventorySections.find(section => section.id === this.activeSection())?.helper || this.activeSectionDescription();
   }
 
   emptyStateTitle(): string {
@@ -1071,7 +1260,10 @@ export default class InventoryComponent implements OnInit {
       vendorEmail: String(vendor?.email || ''),
       vendorPhone: String(vendor?.phone || ''),
       vendorWebsite: String(vendor?.website || ''),
-      vendorAccountNumber: String(vendor?.accountNumber || '')
+      vendorAccountNumber: String(vendor?.accountNumber || ''),
+      brandId: item.brandId || '',
+      allowedVendorIds: item.allowedVendorIds ?? null,
+      supplierSkus: item.supplierSkus || []
     };
   }
 

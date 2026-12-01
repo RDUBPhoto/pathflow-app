@@ -72,6 +72,7 @@ describe('dragging invoices into Scheduled', () => {
     component.linkedDocumentForCard = () => ({ id: 'invoice-1', documentType: 'invoice', stage, total: 100, paidAmount });
     component.effectiveCustomerIdForItem = () => customerId;
     component.openScheduleModal = jasmine.createSpy('openScheduleModal');
+    component.scheduleItems = signal([]);
     component.hasFutureSchedule = jasmine.createSpy('hasFutureSchedule').and.returnValue(true);
     component.itemsApi = { update: jasmine.createSpy('update') };
     const drop = { previousContainer: { id: invoiceLane.id, data: [card] }, container: { id: scheduledLane.id, data: [] }, previousIndex: 0, currentIndex: 0 };
@@ -81,7 +82,7 @@ describe('dragging invoices into Scheduled', () => {
   it('opens the same scheduling modal as the button with the exact paid job and leaves the board unchanged', () => {
     const { component, original, drop } = board();
     component.onCardsDrop(drop, 'scheduled');
-    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card');
+    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card', jasmine.any(Function));
     expect(component.items()).toBe(original);
     expect(component.itemsApi.update).not.toHaveBeenCalled();
     expect(component.hasFutureSchedule).not.toHaveBeenCalled();
@@ -90,7 +91,8 @@ describe('dragging invoices into Scheduled', () => {
   it('keeps customer-only scheduling available for a legacy paid invoice without a job identifier', () => {
     const { component, original, drop } = board('accepted', 100, '');
     component.onCardsDrop(drop, 'scheduled');
-    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', null);
+    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', null, jasmine.any(Function));
+    expect(component.hasFutureSchedule).not.toHaveBeenCalled();
     expect(component.items()).toBe(original);
   });
 

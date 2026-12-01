@@ -41,6 +41,9 @@
   @if (documentSyncError()) {
     <div class="board-load-error" role="alert">{{ documentSyncError() }}</div>
   }
+  @if (showPartsRequestAlerts) {
+    <app-parts-request-alerts></app-parts-request-alerts>
+  }
   <div class="board">
     <div class="lanes">
 
@@ -535,6 +538,7 @@
           [isOpen]="customerModalOpen()"
           [customerId]="customerModalId()"
           [mode]="customerModalMode()"
+          [initialName]="customerModalInitialName()"
           [initialNotes]="customerModalInitialNotes()"
         (closed)="onCustomerModalClosed()
         " (saved)="onCustomerSaved($event)">
@@ -596,7 +600,8 @@
     [customerId]="scheduleModalCustomerId()"
     [workItemId]="scheduleModalWorkItemId()"
     (closed)="closeScheduleModal()"
-    (saved)="onScheduleSaved()">
+    (saved)="onScheduleSaved()"
+    (appointmentInfoResult)="onAppointmentInfoResult($event)">
   </app-schedule-modal>
 
   <ui-modal [isOpen]="appointmentInfoModalOpen()" (didDismiss)="closeAppointmentInfoModal()" label="Send Scheduled Info">

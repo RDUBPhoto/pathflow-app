@@ -1044,7 +1044,7 @@ VALUES (@tableName, @partitionKey, @rowKey, @entityJson, SYSUTCDATETIME());
     }
   }
 
-  async replaceIfRevision(entity, expectedRevision) {
+  async replaceIfRevision(entity, expectedRevision, expectedTimestamp) {
     const { partitionKey, rowKey } = entity;
     const result = await withRecoveredPool(
       () => this.resolvePoolForPartitionKey(partitionKey),
@@ -1054,12 +1054,15 @@ VALUES (@tableName, @partitionKey, @rowKey, @entityJson, SYSUTCDATETIME());
         request.input("partitionKey", sql.NVarChar(128), partitionKey);
         request.input("rowKey", sql.NVarChar(256), rowKey);
         request.input("entityJson", sql.NVarChar(sql.MAX), JSON.stringify(entity));
-        request.input("revision", sql.NVarChar(64), expectedRevision);
+        request.input("revision", sql.NVarChar(64), expectedRevision ?? null);
+        request.input("expectedTimestamp", sql.DateTime2(3), expectedTimestamp ? new Date(expectedTimestamp) : null);
         return request.query(`
 UPDATE dbo.${SQL_ENTITY_TABLE}
 SET entity_json = @entityJson, updated_at = SYSUTCDATETIME()
 WHERE table_name = @tableName AND partition_key = @partitionKey AND row_key = @rowKey
-  AND JSON_VALUE(entity_json, '$.revision') = @revision;
+  AND (JSON_VALUE(entity_json, '$.revision') = @revision
+    OR (@revision IS NULL AND JSON_VALUE(entity_json, '$.revision') IS NULL))
+  AND (@expectedTimestamp IS NULL OR updated_at = @expectedTimestamp);
         `);
       }
     );

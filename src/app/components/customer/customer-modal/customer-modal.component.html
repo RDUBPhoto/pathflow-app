@@ -71,15 +71,15 @@
         </div>
       }
       <div class="ui-item full" style="grid-column: 1 / -1;">
-        <span class="ui-label">Address{{ mode() === 'lead' ? ' (optional)' : ' *' }}</span>
-        <ui-textarea [aria-label]="mode() === 'lead' ? 'Address' : 'Address *'"
+        <span class="ui-label">Address (optional)</span>
+        <ui-textarea aria-label="Address"
           autoGrow="true"
           [ngModel]="address()"
           (ngModelChange)="onAddressChange($event)"
           (controlBlur)="onAddressBlur()">
         </ui-textarea>
-        @if ((showErrors() || (mode() === 'lead' && address().trim())) && !addressValid()) {
-          <span class="text-secondary ui-note text-danger" slot="helper">Enter an address</span>
+        @if (address().trim() && !addressValid()) {
+          <span class="text-secondary ui-note text-danger" slot="helper">Enter a valid address or leave it blank</span>
         }
       </div>
       @if (addressSearching() || addressSuggestions().length || addressNoMatches()) {
@@ -104,7 +104,7 @@
         </div>
       }
     </div>
-    <div style="font-weight:700; margin-top:18px;">Vehicle Details{{ mode() === 'lead' ? ' (optional)' : '' }}</div>
+    <div style="font-weight:700; margin-top:18px;">Vehicle Details (optional)</div>
     <div style="height:1px; background:rgba(0,0,0,0.08); margin:6px 0 12px;"></div>
     <div class="ui-item full" style="grid-column: 1 / -1;">
       <span class="ui-label">VIN (optional)</span>
@@ -145,23 +145,17 @@
     }
     <div style="display:grid; gap:12px; grid-template-columns: repeat(auto-fit,minmax(240px,1fr));">
       <div class="ui-item">
-        <span class="ui-label">Make{{ mode() === 'lead' ? '' : ' *' }}</span>
-        <ui-input [aria-label]="mode() === 'lead' ? 'Make' : 'Make *'" [ngModel]="vehicleMake()" (ngModelChange)="vehicleMake.set($event)"></ui-input>
-        @if (showErrors() && mode() !== 'lead' && !vehicleMakeValid()) {
-          <span class="text-secondary ui-note text-danger" slot="helper">Required</span>
-        }
+        <span class="ui-label">Make</span>
+        <ui-input aria-label="Make" [ngModel]="vehicleMake()" (ngModelChange)="vehicleMake.set($event)"></ui-input>
       </div>
       <div class="ui-item">
-        <span class="ui-label">Model{{ mode() === 'lead' ? '' : ' *' }}</span>
-        <ui-input [aria-label]="mode() === 'lead' ? 'Model' : 'Model *'" [ngModel]="vehicleModel()" (ngModelChange)="vehicleModel.set($event)"></ui-input>
-        @if (showErrors() && mode() !== 'lead' && !vehicleModelValid()) {
-          <span class="text-secondary ui-note text-danger" slot="helper">Required</span>
-        }
+        <span class="ui-label">Model</span>
+        <ui-input aria-label="Model" [ngModel]="vehicleModel()" (ngModelChange)="vehicleModel.set($event)"></ui-input>
       </div>
       <div class="ui-item">
-        <span class="ui-label">Year{{ mode() === 'lead' ? '' : ' *' }}</span>
-        <ui-input [aria-label]="mode() === 'lead' ? 'Year' : 'Year *'" [ngModel]="vehicleYear()" (ngModelChange)="vehicleYear.set($event)"></ui-input>
-        @if ((showErrors() || (mode() === 'lead' && vehicleYear().trim())) && !vehicleYearValid()) {
+        <span class="ui-label">Year</span>
+        <ui-input aria-label="Year" [ngModel]="vehicleYear()" (ngModelChange)="vehicleYear.set($event)"></ui-input>
+        @if (vehicleYear().trim() && !vehicleYearValid()) {
           <span class="text-secondary ui-note text-danger" slot="helper">Enter a 4-digit year</span>
         }
       </div>

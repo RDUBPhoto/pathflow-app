@@ -15,6 +15,8 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
   const tenant = "shop-a";
   const environment = {
     STORAGE_CONNECTION_STRING: "UseDevelopmentStorage=true", EMAIL_MODE: "mock", SMS_MODE: "mock",
+    SENDGRID_API_KEY: "synthetic-email-key", EMAIL_FROM: "sender@example.test",
+    PUBLIC_APP_BASE_URL: "https://app.example.test",
     PATHFLOW_ENVIRONMENT: hostedMode ? "production" : "development", PAYLYNX_SANDBOX_TENANT_ID: tenant,
     PAYLYNX_SANDBOX_SOURCE_KEY: "synthetic-private", PAYLYNX_SANDBOX_TOKENIZATION_KEY: "pk_syntheticPublic",
     PAYLYNX_SANDBOX_PIN: "", WEBSITE_SITE_NAME: hostedMode ? "hosted-fixture" : "",
@@ -69,9 +71,14 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
     }
   });
   const processorCalls = [];
+  const outboundEmails = [];
   let surcharge = {};
   let chargeStatus = "captured";
   global.fetch = async (url, options) => {
+    if (url === "https://api.sendgrid.com/v3/mail/send") {
+      outboundEmails.push(JSON.parse(options.body));
+      return new Response(null, { status: 202 });
+    }
     assert.equal(new URL(url).hostname, hostedMode === "live" ? "api.paylynxgateway.com" : "api.sandbox.paylynxgateway.com");
     assert.equal(options.headers.authorization, `Basic ${Buffer.from("synthetic-private:").toString("base64")}`);
     if (url.endsWith("/surcharge")) return Response.json(surcharge);
@@ -142,7 +149,7 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
       } } });
     return context.res;
   };
-  try { await run({ request, rows, processorCalls, reverse, snapshot, invoice, addSharedInvoice,
+  try { await run({ request, rows, processorCalls, outboundEmails, reverse, snapshot, invoice, addSharedInvoice,
     configureGateway, setChargeStatus: status => { chargeStatus = status; }, setSurcharge: value => { surcharge = value; } }); }
   finally {
     TableClient.fromConnectionString = originalTable;
@@ -201,6 +208,82 @@ test("PayLynx tokenized checkout records one payment, job and receipt", () => fi
   assert.equal(rows("paymentledger").size, 1);
   assert.equal(rows("servicejobs").size, 1);
   assert.equal(rows("emailmessages").size, 1);
+}, "paylynx"));
+
+test("payment receipt embeds the invoice logo, disables link rewriting, and sends once", () => fixture(async ({
+  request, rows, processorCalls, outboundEmails, invoice, addSharedInvoice
+}) => {
+  const { BlobServiceClient } = require("@azure/storage-blob");
+  const { Readable } = require("node:stream");
+  const { managePortal } = require("../_shared/customer-portal");
+  const originalBlob = BlobServiceClient.fromConnectionString;
+  const loadedLogos = [];
+  BlobServiceClient.fromConnectionString = () => ({
+    getContainerClient(container) {
+      assert.equal(container, "branding");
+      return { getBlobClient(name) {
+        loadedLogos.push(name);
+        return { async exists() { return true; }, async download() {
+          return { contentType: "image/png", readableStreamBody: Readable.from([Buffer.from("synthetic-logo")]) };
+        } };
+      } };
+    }
+  });
+  try {
+    process.env.EMAIL_MODE = "sendgrid";
+    invoice.snapshotUpdatedAt = new Date().toISOString();
+    addSharedInvoice({ customerId: "customer-a", stage: "sent", paidAmount: 0,
+      businessName: "Exodus 4x4", businessLogoUrl: "/api/brandingUpload?blob=shop-a%2Finvoice-logo.png",
+      businessPhone: "512-555-0100", businessAddress: "123 Test Street" });
+    rows("appsettings").set("shop-a|branding.logoUrl", { partitionKey: "shop-a", rowKey: "branding.logoUrl",
+      valueJson: JSON.stringify("/api/brandingUpload?blob=shop-a%2Fnew-logo.png") });
+    const portal = await managePortal("shop-a", "invoice-a", "open");
+    const publicToken = portal.path.split("#")[1];
+    const pending = request({ publicToken });
+    await new Promise(resolve => setImmediate(resolve));
+    if (!processorCalls.length) assert.fail(JSON.stringify(await pending));
+    processorCalls[0].respond({ status: "Approved", status_code: "A", reference_number: 83001,
+      auth_amount: 125, last_4: "1111" });
+    const confirmed = await pending;
+    assert.equal(confirmed.body.receiptSent, true);
+    assert.equal(outboundEmails.length, 1);
+    const sent = outboundEmails[0];
+    assert.deepEqual(sent.tracking_settings, { click_tracking: { enable: false, enable_text: false } });
+    const html = sent.content.find(item => item.type === "text/html").value;
+    const plain = sent.content.find(item => item.type === "text/plain").value;
+    assert.match(html, /Exodus 4x4 logo/);
+    assert.match(html, /123 Test Street/);
+    assert.match(html, /src="cid:branding-/);
+    assert.ok(html.includes(`href="https://app.example.test${portal.path}"`));
+    assert.ok(plain.includes(`View your visit: https://app.example.test${portal.path}`));
+    assert.equal(sent.attachments[0].disposition, "inline");
+    assert.equal(sent.attachments[0].type, "image/png");
+    assert.equal(sent.attachments[0].content, Buffer.from("synthetic-logo").toString("base64"));
+    assert.deepEqual(loadedLogos, ["shop-a/invoice-logo.png"]);
+    assert.equal((await request({ publicToken })).body.receiptSent, true);
+    assert.equal(outboundEmails.length, 1, "retry must not send another receipt");
+    assert.equal(processorCalls.length, 1, "retry must not charge again");
+    assert.equal(rows("emailmessages").size, 1);
+
+    await require("../email").sendOutboundEmail({ log() {} }, "shop-a", {
+      to: "fixture@example.test", subject: "Regular email", message: "Hello", html: "<p>Hello</p>", skipFooterTerms: true
+    });
+    assert.equal(outboundEmails[1].tracking_settings, undefined, "other email tracking follows existing settings");
+  } finally {
+    BlobServiceClient.fromConnectionString = originalBlob;
+  }
+}, "paylynx", "test"));
+
+test("older invoices use their own location's branding profile for receipts", () => fixture(async ({ request, rows, processorCalls }) => {
+  rows("appsettings").set("shop-a|business.profile", { partitionKey: "shop-a", rowKey: "business.profile",
+    valueJson: JSON.stringify({ companyName: "Location A", companyPhone: "512-555-0100" }) });
+  rows("appsettings").set("shop-b|business.profile", { partitionKey: "shop-b", rowKey: "business.profile",
+    valueJson: JSON.stringify({ companyName: "Location B", companyPhone: "999-555-9999" }) });
+  await confirmPaylynxCharge(request, processorCalls);
+  const saved = [...rows("emailmessages").values()][0];
+  assert.match(saved.html, /Location A/);
+  assert.match(saved.html, /512-555-0100/);
+  assert.doesNotMatch(saved.html, /Location B|999-555-9999/);
 }, "paylynx"));
 
 test("PayLynx stops before charging when a surcharge applies and keeps mismatched approvals pending", () => fixture(async ({ request, rows, processorCalls, setSurcharge }) => {

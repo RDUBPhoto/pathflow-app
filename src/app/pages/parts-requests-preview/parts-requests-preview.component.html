@@ -1,0 +1,320 @@
+<header class="parts-header">
+  <div class="parts-header-inner">
+    @if (staffOnly) { <strong>Pathflow</strong> }
+    @else { <img class="shop-logo" src="/exodus-logo.png" alt="Exodus 4x4" width="500" height="150"> }
+    <div class="header-actions">
+      @if (staffOnly) {
+        @if (staffName()) {
+          <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="saving()" (click)="signOutStaff()">
+            <ui-icon name="logout"></ui-icon> Sign Out
+          </button>
+        }
+      } @else {
+      @if (canManage()) {
+        <a routerLink="/parts-requests/setup" class="btn btn-outline-secondary btn-sm"><ui-icon name="settings"></ui-icon> Staff &amp; Rules</a>
+      }
+      <a [routerLink]="connected ? '/parts-requests/sample' : '/parts-requests'" class="btn btn-outline-secondary btn-sm">
+        {{ lookup ? 'Parts Requests' : connected ? 'Sample preview' : 'Open connected requests' }}
+      </a>
+      <a routerLink="/dashboard" class="btn btn-outline-secondary btn-sm">
+        <ui-icon name="arrow-left"></ui-icon> Pathflow
+      </a>
+      }
+    </div>
+  </div>
+</header>
+
+<main class="parts-workspace">
+  <div class="workspace-heading">
+    <div>
+      <h1>{{ lookup ? 'Supplier Lookup' : connected ? 'Parts Requests' : 'Parts Requests Sample' }}</h1>
+      <span class="preview-label">{{ lookup ? 'Simulated supplier / Read only' : connected ? 'Development invoices / Simulated supplier' : 'Local preview' }}</span>
+      @if (staffName()) { <div class="parts-muted">{{ staffName() }} · {{ role() === 'tech' ? 'Technician' : 'Foreman' }}</div> }
+    </div>
+    @if (!connected && !lookup) {
+      <div class="role-picker">
+      <label for="preview-role" class="form-label">Preview as</label>
+      <select id="preview-role" class="form-select" [ngModel]="role()" (ngModelChange)="switchRole($event)">
+        @for (option of roles; track option.id) {
+          <option [value]="option.id">{{ option.label }}</option>
+        }
+      </select>
+      </div>
+    } @else if (connected && (!staffOnly || staffName())) {
+      <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="loading() || saving()" (click)="reloadShop()">
+        <ui-icon name="refresh"></ui-icon> Refresh requests
+      </button>
+    }
+  </div>
+
+  @if (!lookup && (!staffOnly || staffName())) { <nav class="parts-tabs" aria-label="Parts request views">
+    @if (connected && !staffOnly || role() === 'tech') {
+      <button type="button" [attr.aria-pressed]="view() === 'request'" (click)="switchView('request')">New request</button>
+      <button type="button" [attr.aria-pressed]="view() === 'history'" (click)="switchView('history')">My requests ({{ history().length }})</button>
+    }
+    @if (role() !== 'tech') {
+      @if (!connected || staffOnly) {
+        <button type="button" [attr.aria-pressed]="view() === 'approvals'" (click)="switchView('approvals')">Approvals ({{ approvals().length }})</button>
+      }
+      <button type="button" [attr.aria-pressed]="view() === 'orders'" (click)="switchView('orders')">Order status ({{ orders().length }})</button>
+    }
+  </nav> }
+
+  @if (feedback()) {
+    <div class="result-notice" role="status">{{ feedback() }}</div>
+  }
+  @if (error()) {
+    <div class="result-notice error-notice" role="alert">{{ error() }}</div>
+  }
+  @if (loading()) {
+    <p class="parts-muted" role="status">{{ lookup ? 'Loading sample supplier catalog...' : 'Loading development jobs and requests...' }}</p>
+  }
+
+  @if (staffOnly && !staffName()) {
+    @if (!loading()) {
+      <form class="request-fields staff-login" (ngSubmit)="signInStaff()">
+        <div>
+          <label for="parts-login-name" class="form-label">Name</label>
+          <input id="parts-login-name" type="text" name="staffName" class="form-control" required maxlength="100" autocomplete="username"
+            [ngModel]="loginName()" (ngModelChange)="loginName.set($event)">
+        </div>
+        <div>
+          <label for="parts-login-pin" class="form-label">PIN</label>
+          <input id="parts-login-pin" type="password" inputmode="numeric" name="staffPin" class="form-control"
+            required pattern="[0-9]{6,10}" maxlength="10" autocomplete="current-password" [ngModel]="loginPin()" (ngModelChange)="loginPin.set($event)">
+        </div>
+        <button type="submit" class="btn btn-primary" [disabled]="saving()">Sign In</button>
+      </form>
+    }
+  } @else {
+  @switch (view()) {
+    @case ('request') {
+      <div class="request-layout" [class.lookup-layout]="lookup">
+        <section class="parts-section" aria-labelledby="find-part-heading">
+          <h2 id="find-part-heading">Find a part</h2>
+          @if (!lookup) {
+          <label for="parts-job" class="form-label">Job</label>
+          <select id="parts-job" class="form-select" [ngModel]="jobId()" (ngModelChange)="jobId.set($event)" [disabled]="loading() || saving() || !jobs().length">
+            @for (job of jobs(); track job.id) {
+              <option [value]="job.id">{{ job.number || job.id }} / {{ job.vehicle }}{{ staffOnly && job.customer ? ' / ' + job.customer : '' }}</option>
+            } @empty {
+              <option value="">{{ staffOnly ? 'No active jobs assigned to you' : 'No active jobs with a linked invoice' }}</option>
+            }
+          </select>
+          @if (selectedJob(); as job) {
+            <div class="job-meta"><span>{{ job.invoiceNumber }}</span>@if (job.vin) { <span>VIN {{ job.vin }}</span> }</div>
+          } @else if (connected && !staffOnly && !loading()) {
+            <a routerLink="/dashboard" class="job-meta">Open Pathflow dashboard</a>
+          }
+          }
+
+          <div class="catalog-search">
+            <label for="parts-search" class="form-label">O'Reilly sample catalog</label>
+            <input id="parts-search" type="search" class="form-control" [placeholder]="lookup ? 'Part number, brand, or keyword' : 'Part number, keyword, or job VIN'"
+              [ngModel]="search()" (ngModelChange)="search.set($event)">
+          </div>
+          <ul class="item-list">
+            @for (part of catalog(); track part.sku) {
+              <li class="part-row">
+                <div>
+                  <strong>{{ part.name }}</strong>
+                  <div class="parts-muted">{{ part.brand }} / {{ part.sku }}</div>
+                  <span class="in-stock">{{ part.stock }} in stock (sample)</span>
+                </div>
+                <div class="part-actions">
+                  <strong>{{ part.unitCost / 100 | currency }}</strong>
+                  @if (!lookup) { <button type="button" class="btn btn-outline-primary btn-sm"
+                    [attr.aria-label]="'Add ' + part.name" [disabled]="!selectedJob() || saving() || quantityFor(part) >= part.stock"
+                    (click)="setQuantity(part, quantityFor(part) + 1)">Add</button> }
+                </div>
+              </li>
+            } @empty {
+              @if (!loading() && !error()) { <li class="empty-state">No sample parts match this search.</li> }
+            }
+          </ul>
+        </section>
+
+        @if (!lookup) { <section class="parts-section" aria-labelledby="cart-heading">
+          <h2 id="cart-heading">This request</h2>
+          @if (draft().length) {
+            <ul class="item-list">
+              @for (line of draft(); track line.part.sku) {
+                <li class="cart-row">
+                  <div><strong>{{ line.part.name }}</strong><div class="parts-muted">{{ line.part.unitCost / 100 | currency }} each</div></div>
+                  <div class="quantity-control">
+                    <input type="number" class="form-control form-control-sm" min="1" [max]="line.part.stock"
+                      [attr.aria-label]="'Quantity for ' + line.part.name" [ngModel]="line.quantity"
+                      (ngModelChange)="setQuantity(line.part, $event)">
+                    <button type="button" class="btn btn-icon btn-outline-danger btn-sm remove-part-button"
+                      [attr.aria-label]="'Remove ' + line.part.name" [title]="'Remove ' + line.part.name"
+                      (click)="setQuantity(line.part, 0)"><ui-icon name="trash"></ui-icon></button>
+                  </div>
+                </li>
+              }
+            </ul>
+            <dl class="request-totals">
+              <div><dt>Parts cost</dt><dd>{{ cost(draft()) / 100 | currency }}</dd></div>
+              <div><dt>Approver</dt><dd>{{ routeTo(draft()) }}</dd></div>
+            </dl>
+          } @else {
+            <p class="empty-state">No parts added yet.</p>
+          }
+          <div class="request-fields">
+            <div>
+              <label for="parts-urgency" class="form-label">How soon?</label>
+              <select id="parts-urgency" class="form-select" [ngModel]="urgency()" (ngModelChange)="urgency.set($event)">
+                @for (option of urgencyOptions; track option) {
+                  <option [value]="option">{{ option }}</option>
+                }
+              </select>
+            </div>
+            <div>
+              <label for="request-note" class="form-label">Note <span class="parts-muted">(optional)</span></label>
+              <textarea id="request-note" class="form-control" rows="2" maxlength="500" [ngModel]="note()" (ngModelChange)="note.set($event)"></textarea>
+            </div>
+            @if (!connected) {
+              <div>
+              <label for="request-photo" class="form-label">Photo <span class="parts-muted">(optional)</span></label>
+              <input #photoInput id="request-photo" type="file" accept="image/*" capture="environment" class="form-control" (change)="selectPhoto(photoInput)">
+              @if (photo(); as attachment) {
+                <span class="parts-muted">{{ attachment.name }}</span>
+              }
+              </div>
+            }
+            <button type="button" class="btn btn-primary" [disabled]="!draft().length || !selectedJob() || saving()" (click)="submitRequest()">{{ connected ? 'Send request' : 'Save sample request' }}</button>
+          </div>
+        </section> }
+      </div>
+    }
+    @case ('history') {
+      <section class="parts-section history-section" aria-labelledby="history-heading">
+        <h2 id="history-heading">My requests</h2>
+        @for (request of history(); track request.id) {
+          <article class="request-card">
+            <ng-container *ngTemplateOutlet="requestSummary; context: { $implicit: request }"></ng-container>
+            @if (request.decisionNote) {
+              <div class="decision-note"><strong>{{ request.decidedBy }}:</strong> {{ request.decisionNote }}</div>
+            }
+            @if (request.orderNumber) {
+              <div class="order-meta">{{ request.orderNumber }} /
+                @if (!connected || request.invoiceSynced) {
+                  Added to {{ (request.job || jobFor(request.jobId))?.invoiceNumber }}
+                } @else {
+                  Invoice update pending
+                }
+              </div>
+              @if (request.purchaseOrderId) {
+                <div class="order-meta">{{ request.qtyReceived }} / {{ request.qtyOrdered }} received</div>
+              }
+            }
+          </article>
+        } @empty {
+          <p class="empty-state">No requests yet.</p>
+          <button type="button" class="btn btn-outline-primary" (click)="switchView('request')">New request</button>
+        }
+      </section>
+    }
+    @case ('approvals') {
+      <section class="parts-section history-section" aria-labelledby="approvals-heading">
+        <div class="section-heading">
+          <h2 id="approvals-heading">Waiting for approval</h2>
+          @if (role() === 'foreman') { <span class="parts-muted">{{ foremanLimit() / 100 | currency }} or less</span> }
+        </div>
+        @for (request of approvals(); track request.id) {
+          <article class="request-card">
+            <ng-container *ngTemplateOutlet="requestSummary; context: { $implicit: request }"></ng-container>
+            @if (reviewing()?.id === request.id) {
+              <div class="request-fields">
+                <div>
+                  <label [for]="'decision-note-' + request.id" class="form-label">Note to technician <span class="parts-muted">(required to deny)</span></label>
+                  <textarea [id]="'decision-note-' + request.id" class="form-control" rows="2" maxlength="500"
+                    [ngModel]="decisionNote()" (ngModelChange)="decisionNote.set($event)"></textarea>
+                </div>
+                <div class="decision-actions">
+                  <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="review(true)">Approve and order</button>
+                  <button type="button" class="btn btn-outline-danger" [disabled]="saving() || !decisionNote().trim()" (click)="review(false)">Deny request</button>
+                  <button type="button" class="btn btn-outline-secondary" (click)="closeReview()">Cancel</button>
+                </div>
+              </div>
+            } @else {
+              <button type="button" class="btn btn-outline-primary btn-sm" (click)="openReview(request)">Review request #{{ requestNumber(request) }}</button>
+            }
+          </article>
+        } @empty {
+          <p class="empty-state">No requests waiting for your approval.</p>
+        }
+      </section>
+    }
+    @case ('orders') {
+      <div class="request-layout">
+        <section class="parts-section" aria-labelledby="orders-heading">
+          <h2 id="orders-heading">Order status</h2>
+          @for (request of orders(); track request.id) {
+            <article class="request-card">
+              <ng-container *ngTemplateOutlet="requestSummary; context: { $implicit: request }"></ng-container>
+              <div class="order-meta">O'Reilly / {{ request.orderNumber }} / ETA {{ request.eta }}</div>
+              @if (request.purchaseOrderId) {
+                <div class="order-meta">{{ request.qtyReceived }} / {{ request.qtyOrdered }} received</div>
+                @if (!staffOnly) {
+                <a class="btn btn-outline-primary btn-sm" routerLink="/purchase-orders" [queryParams]="{ id: request.purchaseOrderId }">Open PO</a>
+                }
+              } @else if (connected && !staffOnly) {
+                <button type="button" class="btn btn-outline-primary btn-sm" [disabled]="saving()" (click)="retryPurchaseOrder(request)">Set up PO</button>
+              }
+              @if (staffOnly) {
+                <div class="order-meta">{{ request.invoiceSynced ? 'Added to invoice' : 'Invoice update needs office review' }}</div>
+              } @else if (connected && !request.invoiceSynced) {
+                <button type="button" class="btn btn-outline-primary btn-sm" [disabled]="saving()" (click)="retryInvoice(request)">Retry invoice update</button>
+              } @else if (!connected && request.status === 'Ordered') {
+                <button type="button" class="btn btn-outline-primary btn-sm" (click)="markArrived(request)">Mark arrived</button>
+              }
+            </article>
+          } @empty {
+            <p class="empty-state">No confirmed orders yet.</p>
+          }
+        </section>
+        @if (!staffOnly) { <section class="parts-section" aria-labelledby="invoice-preview-heading">
+          <h2 id="invoice-preview-heading">Job invoices</h2>
+          @for (entry of invoices(); track entry.job.id) {
+            <article class="request-card invoice-summary">
+              <h3>{{ entry.job.invoiceNumber }}</h3>
+              @for (line of entry.invoice.lines; track line.requestId + ':' + line.part.sku) {
+                <div class="summary-line"><span>{{ line.quantity }} × {{ line.part.name }}</span><strong>{{ line.customerTotal / 100 | currency }}</strong></div>
+              }
+              <dl class="request-totals">
+                <div><dt>Invoice total</dt><dd>{{ entry.invoice.total / 100 | currency }}</dd></div>
+                <div><dt>Already paid</dt><dd>{{ entry.invoice.paid / 100 | currency }}</dd></div>
+                <div class="balance-line"><dt>Balance at final invoice</dt><dd>{{ entry.invoice.due / 100 | currency }}</dd></div>
+              </dl>
+            </article>
+          } @empty {
+            <p class="empty-state">Confirmed orders will add parts to the linked sample invoice.</p>
+          }
+        </section> }
+      </div>
+    }
+  }
+  }
+</main>
+
+<ng-template #requestSummary let-request>
+  <div class="section-heading request-heading">
+    <div>
+      @let job = request.job || jobFor(request.jobId);
+      <h3>{{ job?.number || request.jobId }} / {{ job?.vehicle }}</h3>
+      <span class="parts-muted">Request #{{ requestNumber(request) }} · {{ request.urgency }} @if (request.requester) { · {{ request.requester }} }</span>
+    </div>
+    <span class="status-label" [attr.data-status]="request.status">{{ request.status }}</span>
+  </div>
+  <ul class="summary-lines">
+    @for (line of request.lines; track line.part.sku) {
+      <li class="summary-line"><span>{{ line.quantity }} × {{ line.part.name }}</span><span>{{ (line.quantity * line.part.unitCost) / 100 | currency }}</span></li>
+    }
+  </ul>
+  <dl class="request-totals">
+    <div><dt>Parts cost</dt><dd>{{ cost(request.lines) / 100 | currency }}</dd></div>
+    <div><dt>Approver</dt><dd>{{ request.decidedBy || routeTo(request.lines) }}</dd></div>
+  </dl>
+  @if (request.note) { <div class="parts-muted request-note">{{ request.note }}</div> }
+  @if (request.photo) { <div class="parts-muted request-note">Photo: {{ request.photo.name }}</div> }
+</ng-template>

@@ -2,6 +2,7 @@ const { createHash, randomBytes, timingSafeEqual } = require("node:crypto");
 const { TableClient, isSqlBackendEnabled } = require("./table-client");
 const { invoiceBalance, invoicePreviouslyPaid, invoicePublishedTotal, sanitizeAmount } = require("./invoice-balances");
 const { makeShopCalendar, readShopHours } = require("./shop-hours");
+const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = require("./appointment-calendar");
 const { visitTimeline } = require("./visit-timeline");
 
 const PORTALS = "customerportals";
@@ -176,10 +177,10 @@ async function allowsPortalAction(tenant, token, kind, id) {
     : visit.invoiceDoc?.id === id && invoiceCheckoutAllowed(visit);
 }
 
-async function managePortal(tenant, id, action) {
+async function managePortal(tenant, id, action, expectedCustomerId) {
   const docs = await table("servicedocuments");
   const document = await documentById(docs, tenant, id);
-  if (!document?.customerId) return null;
+  if (!document?.customerId || (expectedCustomerId && document.customerId !== expectedCustomerId)) return null;
   const root = await portalRoot(docs, tenant, document);
   if (!root) return null;
 
@@ -256,18 +257,26 @@ async function publicSummary(tenant, visit) {
   const invoicePublished = !!invoice?.snapshotUpdatedAt;
   const [payments, appointments, hours] = await Promise.all([
     invoiceDoc ? rows("paymentledger", tenant, "invoiceId", invoiceDoc.id) : [],
-    workItem ? rows("schedule", tenant, "workItemId", workItem.rowKey) : [],
+    workItem ? rows("schedule", schedulePartition(tenant), "workItemId", workItem.rowKey) : [],
     readShopHours(connection(), tenant)
   ]);
 
   const calendar = makeShopCalendar(hours);
   const scheduled = appointments
-    .filter(row => row.customerId === invoiceDoc?.customerId && !row.isBlocked)
-    .map(row => ({ start: calendar.parseAppointment(row.start), end: calendar.parseAppointment(row.end) }))
-    .filter(row => row.start && row.end)
-    .map(row => ({ start: row.start.toISOString(), end: row.end.toISOString(), timeZone: hours.timeZone }))
-    .sort((a, b) => time(b.start) - time(a.start));
-  const appointment = scheduled.find(row => time(row.end) >= Date.now()) || scheduled[0];
+    .filter(row => row.customerId === invoiceDoc?.customerId && !isBlockedAppointment(row))
+    .map(row => ({
+      id: row.rowKey, updatedAt: row.updatedAt,
+      start: calendar.parseAppointment(row.start), end: calendar.parseAppointment(row.end)
+    }))
+    .filter(row => row.start && row.end && row.start < row.end)
+    .sort((a, b) => b.start - a.start);
+  const slot = scheduled.find(row => row.end.getTime() >= Date.now()) || scheduled[0];
+  const businessName = text(invoice?.businessName || quote?.businessName || invoiceDoc?.businessName || quoteDoc?.businessName);
+  const address = text(invoiceData.businessAddress || invoiceDoc?.businessAddress || quoteData.businessAddress || quoteDoc?.businessAddress);
+  const appointment = slot ? {
+    start: slot.start.toISOString(), end: slot.end.toISOString(), timeZone: hours.timeZone,
+    calendarFile: appointmentCalendarFile(tenant, slot, { name: businessName, address })
+  } : null;
   const history = payments.map(row => ({
     kind: row.paymentKind === "final" ? "Final payment" : "Payment",
     amount: sanitizeAmount(row.amount), date: text(row.paidAt), reference: text(row.transactionId)
@@ -287,15 +296,15 @@ async function publicSummary(tenant, visit) {
   const { timeline, activity } = visitTimeline({ ...visit, appointment, payments: history, total, balance });
   return {
     status: visit.status, expiresAt: visit.expiresAt, progress: progress({ ...visit, appointment }),
-    businessName: text(invoice?.businessName || quote?.businessName || invoiceDoc?.businessName || quoteDoc?.businessName),
+    businessName,
     businessContact: {
-      address: text(invoiceData.businessAddress || quoteData.businessAddress),
+      address,
       phone: text(invoiceData.businessPhone || quoteData.businessPhone),
       email: text(invoiceData.businessEmail || quoteData.businessEmail)
     },
     customerName: text(invoice?.customerName || quote?.customerName || invoiceDoc?.customerName || quoteDoc?.customerName),
     vehicle: text(invoice?.vehicle || quote?.vehicle || invoiceDoc?.vehicle || quoteDoc?.vehicle),
-    appointment: appointment || null,
+    appointment,
     activity, timeline,
     quote: quote?.snapshotUpdatedAt ? {
       id: quoteDoc.id, number: text(quote.quoteNumber), stage: text(quote.stage || quoteDoc.stage),

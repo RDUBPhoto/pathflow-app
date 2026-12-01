@@ -6,6 +6,7 @@ const { resolveTenantId } = require("../_shared/tenant");
 const { resolveStaff } = require("../_shared/staff-access");
 const { recordInvoicePayment, invoiceBalance, invoicePreviouslyPaid, invoicePublishedTotal, getEntityIfExists, paymentAttemptKey } = require("../invoice-response");
 const { sendOutboundEmail } = require("../email");
+const { buildPaymentReceipt } = require("../_shared/payment-receipt");
 const { isPortalToken, portalTokenFromHeader, allowsPortalAction } = require("../_shared/customer-portal");
 
 const SETTINGS_TABLE = "appsettings";
@@ -686,23 +687,23 @@ async function finishConfirmedPayment(context, attempts, tenantId, attemptKey, p
   }
 
   try {
-    const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+    const localDevelopment = process.env.PATHFLOW_ENVIRONMENT === "development" && !process.env.WEBSITE_SITE_NAME;
+    const base = process.env.PUBLIC_APP_BASE_URL || process.env.APP_BASE_URL ||
+      (localDevelopment ? "http://localhost:4200" : "https://www.pathflow-app.com");
     let portalUrl = "";
     if (isPortalToken(publicToken)) {
-      const localDevelopment = process.env.PATHFLOW_ENVIRONMENT === "development" && !process.env.WEBSITE_SITE_NAME;
-      const base = process.env.PUBLIC_APP_BASE_URL || process.env.APP_BASE_URL ||
-        (localDevelopment ? "http://localhost:4200" : "https://www.pathflow-app.com");
       try {
         const url = new URL(`/visit/${encodeURIComponent(tenantId)}#${publicToken}`, base);
         if (["https:", "http:"].includes(url.protocol)) portalUrl = url.href;
       } catch {}
     }
+    const branding = await receiptBranding(tenantId, payment.invoiceId);
     const sent = await sendOutboundEmail(context, tenantId, {
       to: payment.customerEmail,
       customerName: payment.customerName,
       customerId: payment.customerId,
-      subject: `Payment receipt for ${payment.invoiceNumber}`,
-      message: `Hi ${payment.customerName || "there"}, ${payment.businessName || "the shop"} received your payment of ${money.format(payment.paymentAmount)} for invoice ${payment.invoiceNumber}. Transaction reference ${payment.paymentTransactionId}.${portalUrl ? ` Your visit: ${portalUrl}` : ""}`,
+      ...buildPaymentReceipt(payment, { branding, portalUrl, baseUrl: base }),
+      disableClickTracking: true,
       skipFooterTerms: true
     });
     await attempts.upsertEntity({ ...receipt, state: sent.simulated ? "simulated" : "sent" }, "Merge");
@@ -711,6 +712,31 @@ async function finishConfirmedPayment(context, attempts, tenantId, attemptKey, p
     context.log.warn("Payment was recorded but receipt delivery needs review.");
     await attempts.upsertEntity({ ...receipt, state: "needs-review" }, "Merge").catch(() => {});
     return false;
+  }
+}
+
+async function receiptBranding(tenantId, invoiceId) {
+  // Use the same business fields as the saved invoice. Older invoices can fall back
+  // to this location's profile and logo without preventing receipt delivery.
+  try {
+    const settings = await getTableClient(SETTINGS_TABLE);
+    const [row, profileValue, logo] = await Promise.all([
+      getTableClient("servicedocuments").then(client => getEntityIfExists(client, tenantId, invoiceId)).catch(() => null),
+      getSettingValue(settings, tenantId, "business.profile"),
+      getSettingValue(settings, tenantId, "branding.logoUrl")
+    ]);
+    const document = asObject(parseValue(row?.documentJson));
+    const invoice = !row?.deleted && document.id === invoiceId && document.documentType === "invoice" ? document : {};
+    const profile = asObject(profileValue);
+    return {
+      businessName: asString(invoice.businessName || profile.companyName),
+      businessLogoUrl: asString(invoice.businessLogoUrl || logo),
+      businessAddress: asString(invoice.businessAddress || profile.companyAddress),
+      businessPhone: asString(invoice.businessPhone || profile.companyPhone),
+      businessEmail: asString(invoice.businessEmail || profile.companyEmail)
+    };
+  } catch {
+    return {};
   }
 }
 

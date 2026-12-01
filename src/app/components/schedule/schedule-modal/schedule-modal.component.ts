@@ -7,7 +7,9 @@ import { DayPilot, DayPilotModule, DayPilotSchedulerComponent } from '@daypilot/
 import { CustomersApi, Customer } from '../../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../../services/schedule-api.service';
 import { AppSettingsApiService } from '../../../services/app-settings-api.service';
+import { AppointmentInfoService } from '../../../services/appointment-info.service';
 import { toLocalDateTimeInput, toLocalDateTimeStorage } from '../../../utils/datetime-local';
+import { bayAvailability } from '../../../utils/bay-availability';
 import {
   DEFAULT_SHOP_TIME_ZONE, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY, shopTimeMillis, shopWallTime
 } from '../../../utils/shop-time';
@@ -52,6 +54,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
 
   @Output() closed = new EventEmitter<void>();
   @Output() saved = new EventEmitter<void>();
+  @Output() appointmentInfoResult = new EventEmitter<{ id: string; patch?: Partial<ScheduleItem>; message: string }>();
 
   @ViewChild('scheduler') scheduler?: DayPilotSchedulerComponent;
   private readonly statusAutoDismissMs = 5000;
@@ -75,6 +78,17 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   editorTitle = signal('');
   editorNotes = signal('');
   editorError = signal('');
+  saving = signal(false);
+  private readonly configuredBays = signal<ScheduleSettings['bays']>([]);
+  readonly editorRange = computed(() => ({
+    start: shopTimeMillis(toLocalDateTimeStorage(this.editorStart()), this.settings.timeZone),
+    end: shopTimeMillis(toLocalDateTimeStorage(this.editorEnd()), this.settings.timeZone)
+  }));
+  readonly editorBays = computed(() => {
+    const { start, end } = this.editorRange();
+    return bayAvailability(this.configuredBays(), this.items(), start, end, this.settings.timeZone, this.editorId());
+  });
+  readonly hasOpenBay = computed(() => this.editorBays().some(bay => bay.status === 'Open'));
   private editorInitialSnapshot = signal('');
   readonly editorDirty = computed(() => this.editorSnapshotValue() !== this.editorInitialSnapshot());
   private afterEditorDismissAction: (() => void) | null = null;
@@ -178,7 +192,8 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   constructor(
     private customersApi: CustomersApi,
     private scheduleApi: ScheduleApi,
-    private settingsApi: AppSettingsApiService
+    private settingsApi: AppSettingsApiService,
+    private appointmentInfo: AppointmentInfoService
   ) {}
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -186,6 +201,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
       this.editorOpen.set(false);
       this.afterEditorDismissAction = null;
       this.editorError.set('');
+      this.saving.set(false);
       this.clearStatus();
       return;
     }
@@ -208,6 +224,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
     const action = this.afterEditorDismissAction;
     this.afterEditorDismissAction = null;
     if (action) action();
+    else if (this.customerId && this.isOpen) this.close();
   }
 
   private loadAll() {
@@ -277,7 +294,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
       id: null,
       start: slot.start,
       end: slot.end,
-      resource: slot.resource,
+      resource: '',
       customerId: id
     });
   }
@@ -306,6 +323,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   }
 
   saveEditor() {
+    if (this.saving()) return;
     const validationMessage = this.editorValidationError();
     if (validationMessage) {
       this.editorError.set(validationMessage);
@@ -324,37 +342,56 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
 
     const base = { start, end, resource, customerId, isBlocked, title, notes };
     const id = this.editorId();
-    if (id) {
-      this.scheduleApi.update({ id, ...base }).subscribe({
-        next: () => {
-          this.afterEditorDismissAction = () => {
-            this.loadAll();
-            this.saved.emit();
-            this.setStatusSuccess('Appointment saved.');
-          };
-          this.editorOpen.set(false);
-        },
-        error: () => {
-          this.editorError.set('Could not save appointment. Try again.');
-          this.setStatusError('Could not save appointment.');
-        }
-      });
-      return;
-    }
-    this.scheduleApi.create({ ...base, workItemId: this.workItemId || undefined }).subscribe({
-      next: () => {
+    const existing = id ? this.items().find(item => item.id === id) || null : null;
+    this.saving.set(true);
+    const save = id ? this.scheduleApi.update({ id, ...base })
+      : this.scheduleApi.create({ ...base, workItemId: this.workItemId || undefined });
+    save.subscribe({
+      next: result => {
         this.afterEditorDismissAction = () => {
-          this.loadAll();
           this.saved.emit();
-          this.setStatusSuccess('Appointment saved.');
+          this.sendSavedAppointmentInfo({
+            ...existing, ...base, id: result.id,
+            vehicle: result.vehicle || existing?.vehicle,
+            workItemId: existing?.workItemId || this.workItemId || undefined
+          }, existing);
         };
         this.editorOpen.set(false);
       },
-      error: () => {
-        this.editorError.set('Could not save appointment. Try again.');
-        this.setStatusError('Could not save appointment.');
+      error: err => {
+        this.saving.set(false);
+        this.editorError.set(err.error?.error || 'Could not save appointment. Try again.');
+        if (err.status === 409) {
+          this.scheduleApi.list().subscribe({
+            next: items => {
+              this.items.set(items || []);
+              this.clearUnavailableBay();
+              this.refreshEvents();
+            },
+            error: () => this.editorError.set('Could not refresh bay availability. Close and reopen the scheduler.')
+          });
+        }
       }
     });
+  }
+
+  setEditorTime(field: 'start' | 'end', value: string): void {
+    (field === 'start' ? this.editorStart : this.editorEnd).set(value || '');
+    this.editorError.set('');
+    const { start, end } = this.editorRange();
+    if (start < end) this.clearUnavailableBay();
+  }
+
+  selectBay(id: string): void {
+    if (this.saving() || !this.editorBays().some(bay => bay.id === id && bay.status === 'Open')) return;
+    this.editorResource.set(id);
+    this.editorError.set('');
+  }
+
+  private clearUnavailableBay(): void {
+    if (!this.editorBays().some(bay => bay.id === this.editorResource() && bay.status === 'Open')) {
+      this.editorResource.set('');
+    }
   }
 
   deleteEditor() {
@@ -375,30 +412,50 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   }
 
   private updateEventTime(id: string, start: DayPilot.Date, end: DayPilot.Date, resource: string) {
-    this.scheduleApi.update({ id, start: start.toString(), end: end.toString(), resource }).subscribe({
-      next: () => { this.loadAll(); this.saved.emit(); },
-      error: () => this.setStatusError('Could not update appointment.')
+    const existing = this.items().find(item => item.id === id);
+    const slot = { id, start: start.toString(), end: end.toString(), resource };
+    this.scheduleApi.update(slot).subscribe({
+      next: () => {
+        this.loadAll();
+        this.saved.emit();
+        if (existing) this.sendSavedAppointmentInfo({ ...existing, ...slot }, existing);
+      },
+      error: err => {
+        this.refreshEvents();
+        this.setStatusError(err.error?.error || 'Could not update appointment.');
+      }
     });
   }
 
-  private defaultSlot(): { start: string; end: string; resource: string } {
+  private sendSavedAppointmentInfo(schedule: ScheduleItem, previous: ScheduleItem | null): void {
+    const customer = this.customers().find(item => item.id === schedule.customerId) || null;
+    void this.appointmentInfo.sendAfterSave(schedule, previous, customer, this.settings.timeZone).then(result => {
+      if (result.message) this.appointmentInfoResult.emit({ id: schedule.id, ...result });
+    });
+  }
+
+  private defaultSlot(): { start: string; end: string } {
     const openHour = this.settings.openHour;
     const closeHour = this.settings.closeHour;
-    const start = new Date(`${shopWallTime(Date.now(), this.settings.timeZone)}Z`);
-    start.setUTCMinutes(0, 0, 0);
+    const halfHourMs = 30 * 60 * 1000;
+    const wallNow = Date.parse(`${shopWallTime(Date.now(), this.settings.timeZone)}Z`);
+    const start = new Date(Math.ceil(wallNow / halfHourMs) * halfHourMs);
     if (start.getUTCHours() >= closeHour) {
       start.setUTCDate(start.getUTCDate() + 1);
       start.setUTCHours(openHour, 0, 0, 0);
     }
     if (start.getUTCHours() < openHour) start.setUTCHours(openHour, 0, 0, 0);
+    while ((!this.settings.showWeekends && [0, 6].includes(start.getUTCDay())) ||
+      this.settings.holidays.includes(start.toISOString().slice(0, 10))) {
+      start.setUTCDate(start.getUTCDate() + 1);
+      start.setUTCHours(openHour, 0, 0, 0);
+    }
     const closing = new Date(start);
     closing.setUTCHours(closeHour, 0, 0, 0);
     const end = new Date(Math.min(closing.getTime(), start.getTime() + 4 * 60 * 60 * 1000));
-    const resource = (this.resources()[0]?.id || 'bay-1').toString();
     return {
       start: start.toISOString().slice(0, 19),
-      end: end.toISOString().slice(0, 19),
-      resource
+      end: end.toISOString().slice(0, 19)
     };
   }
 
@@ -451,6 +508,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
 
   private applySettings(settings: ScheduleSettings): void {
     this.settings = settings;
+    this.configuredBays.set(settings.bays);
     this.config.startDate = new DayPilot.Date(shopWallTime(Date.now(), settings.timeZone)).getDatePart();
     this.resources.set(settings.bays.map(b => ({ id: b.id, name: b.name })));
     this.config.resources = this.resources();
@@ -485,17 +543,14 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   }
 
   editorValidationError(): string {
-    const start = toLocalDateTimeStorage(this.editorStart());
-    const end = toLocalDateTimeStorage(this.editorEnd());
+    const { start, end } = this.editorRange();
     const resource = this.editorResource().trim();
-    if (!start || !end || !resource) {
-      return 'Start, end, and bay are required.';
-    }
-    const startMs = shopTimeMillis(start, this.settings.timeZone);
-    const endMs = shopTimeMillis(end, this.settings.timeZone);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) {
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return 'Start and end are required.';
+    if (start >= end) {
       return 'End must be after start.';
     }
+    if (!this.hasOpenBay()) return 'No bays are open for this time. Change the start or end.';
+    if (!this.editorBays().some(bay => bay.id === resource && bay.status === 'Open')) return 'Select an open bay.';
     if (this.editorBlocked() && !this.editorTitle().trim()) {
       return 'Block label is required when blocking a bay.';
     }
@@ -503,7 +558,7 @@ export default class ScheduleModalComponent implements OnDestroy, OnChanges {
   }
 
   canSaveEditor(): boolean {
-    return !this.editorValidationError() && this.editorDirty();
+    return !this.saving() && !this.editorValidationError() && (!this.editorId() || this.editorDirty());
   }
 
   private editorSnapshotValue(): string {

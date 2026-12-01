@@ -49,6 +49,7 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
   @Input() customerId: string | null = null;
   @Input() laneId: string | null = null;
   @Input() initialNotes: string | null = null;
+  @Input() initialName = '';
 
   @Output() closed = new EventEmitter<void>();
   @Output() saved = new EventEmitter<Customer>();
@@ -109,8 +110,6 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
   emailValid = computed(() => this.email().trim() !== '' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email().trim()));
   nameValid = computed(() => !!this.firstName().trim() && (this.mode() === 'lead' || !!this.lastName().trim()));
   addressValid = computed(() => this.address().trim().length >= 3);
-  vehicleMakeValid = computed(() => !!this.vehicleMake().trim());
-  vehicleModelValid = computed(() => !!this.vehicleModel().trim());
   vehicleYearValid = computed(() => {
     const y = this.vehicleYear().trim();
     if (!/^\d{4}$/.test(y)) return false;
@@ -126,13 +125,9 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
   formDirty = computed(() => this.formSnapshotValue() !== this.initialFormSnapshot());
   canSave = computed(() => {
     if (!this.nameValid() || !this.phoneValid() || !this.vinValid() || !this.formDirty()) return false;
-    if (this.mode() === 'lead') {
-      return (!this.email().trim() || this.emailValid()) &&
-        (!this.address().trim() || this.addressValid()) &&
-        (!this.vehicleYear().trim() || this.vehicleYearValid());
-    }
-    return this.emailValid() && this.addressValid() && this.vehicleMakeValid() &&
-      this.vehicleModelValid() && this.vehicleYearValid();
+    return (this.emailValid() || (this.mode() === 'lead' && !this.email().trim())) &&
+      (!this.address().trim() || this.addressValid()) &&
+      (!this.vehicleYear().trim() || this.vehicleYearValid());
   });
   hasVinDetails = computed(() => Object.values(this.vinDecoded()).some(v => !!v));
 
@@ -546,6 +541,12 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
   }
   private resetFormForAdd(): void {
     this.clearForm();
+    const full = this.initialName.trim().replace(/\s+/g, ' ');
+    if (this.mode() === 'edit' || !/^\p{L}[\p{L}\p{M} .'\u2019-]*$/u.test(full)) return;
+    const split = full.lastIndexOf(' ');
+    this.firstName.set(split < 0 ? full : full.slice(0, split));
+    this.lastName.set(split < 0 ? '' : full.slice(split + 1));
+    this.markFormPristine();
   }
 
   private patchFormFromCustomer(c: Customer): void {

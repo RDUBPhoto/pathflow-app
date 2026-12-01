@@ -1,10 +1,11 @@
-import { ToastController } from '../../ui/overlays';
+import { ToastController, UiModal } from '../../ui/overlays';
 import { CommonModule } from '@angular/common';
 import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
+import CustomerModalComponent from '../../components/customer/customer-modal/customer-modal.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -73,6 +74,8 @@ type CustomerPrefill = {
   imports: [
     CommonModule,
     FormsModule,
+    CustomerModalComponent,
+    UiModal,
     PageBackButtonComponent,
     CompanySwitcherComponent,
     UserMenuComponent
@@ -111,6 +114,8 @@ export default class InvoicesNewComponent {
   readonly sending = signal(false);
 
   readonly customerQuery = signal('');
+  readonly addCustomerOpen = signal(false);
+  readonly canAddCustomers = computed(() => this.auth.hasAreaAccess('customers'));
   readonly customers = signal<Customer[]>([]);
   readonly recentLeadCustomers = signal<Customer[]>([]);
   readonly recentLeadsLoading = signal(false);
@@ -359,6 +364,12 @@ export default class InvoicesNewComponent {
 
   setCustomerQuery(value: string): void {
     this.customerQuery.set(value || '');
+  }
+
+  onCustomerAdded(customer: Customer): void {
+    this.customers.update(items => [...items.filter(item => item.id !== customer.id), customer]);
+    this.selectCustomer(customer, { syncQuery: true });
+    this.addCustomerOpen.set(false);
   }
 
   selectCustomer(customer: Customer, options?: { syncQuery?: boolean }): void {

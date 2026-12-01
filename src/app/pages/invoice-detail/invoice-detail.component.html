@@ -512,6 +512,9 @@
                   </label>
                   <button class="btn ui-button btn-outline-primary" type="button" (click)="addCustomPartFromPicker()">Custom Part</button>
                 </div>
+                @if (showSupplierLookup) {
+                  <div><a [routerLink]="['/supplier-lookup']" [queryParams]="{ q: partPickerQuery() }" target="_blank" rel="noopener">Open Supplier Lookup</a></div>
+                }
                 <div class="part-picker-count">
                   {{ partPickerResults().length }} result{{ partPickerResults().length === 1 ? '' : 's' }} shown
                 </div>

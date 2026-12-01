@@ -179,6 +179,7 @@ export class EmailApiService {
     html?: string;
     tenantId?: string;
     skipFooterTerms?: boolean;
+    calendarAppointment?: { id: string; start: string; end: string; resource: string };
   }): Observable<EmailSendResponse> {
     return this.http.post<EmailSendResponse>('/api/email', payload);
   }

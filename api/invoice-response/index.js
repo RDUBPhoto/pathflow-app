@@ -7,6 +7,7 @@ const { resolveTenantId } = require("../_shared/tenant");
 const { createHash } = require("crypto");
 const { gatewayConfig, invoiceCheckoutProvider } = require("../_shared/paylynx");
 const { acquireInvoicePaymentLock } = require("../_shared/invoice-payment-lock");
+const { rowKeyForInventoryNeed } = require("../_shared/invoice-part-need-id");
 
 const TABLE = "invoiceresponses";
 const NOTIFICATIONS_TABLE = "notifications";
@@ -147,16 +148,6 @@ async function upsertNotificationPreservingRead(notificationClient, entity) {
 function asNumber(value, fallback = 0) {
   const parsed = Number(asString(value).replace(/[$,%\s]/g, "").replace(/,/g, ""));
   return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function rowKeyForInventoryNeed(invoiceId, line) {
-  const lineId = asString(line && line.id);
-  const partName = asString(line && (line.description || line.code || line.partName));
-  const hash = createHash("sha1")
-    .update([invoiceId, lineId, partName].join("|"))
-    .digest("hex")
-    .slice(0, 20);
-  return `invoice-part-${hash}`;
 }
 
 function isPartLineNeedingOrder(line) {

@@ -34,26 +34,28 @@
   </ng-template>
 </ui-modal>
 
-<ui-modal [isOpen]="editorOpen()" (didDismiss)="onEditorDidDismiss()" label="Appointment">
+<ui-modal [isOpen]="editorOpen()" [backdropDismiss]="!saving()" (didDismiss)="onEditorDidDismiss()" label="Appointment">
   <ng-template>
     <header class="ui-header">
       <div class="ui-toolbar">
         <h1 class="ui-title">Appointment</h1>
         <div class="ui-buttons" slot="end">
-          <button class="btn-close app-close-button" type="button" (click)="closeEditor()" aria-label="Close appointment" title="Close appointment"></button>
+          <button class="btn-close app-close-button" type="button" [disabled]="saving()" (click)="closeEditor()" aria-label="Close appointment" title="Close appointment"></button>
         </div>
       </div>
     </header>
     <div class="ui-content app-padding app-content modal-form-content">
-      <div class="ui-item">
-        <span class="ui-label">Block bay</span>
-        <ui-checkbox aria-label="Block bay" slot="end" [checked]="editorBlocked()" (controlChange)="editorBlocked.set($event.detail.checked)"></ui-checkbox>
-      </div>
+      @if (!customerId || editorId()) {
+        <div class="ui-item">
+          <span class="ui-label">Block bay</span>
+          <ui-checkbox aria-label="Block bay" slot="end" [checked]="editorBlocked()" (controlChange)="editorBlocked.set($event.detail.checked)"></ui-checkbox>
+        </div>
+      }
 
       @if (!editorBlocked()) {
         <div class="ui-item">
           <span class="ui-label">Customer</span>
-          <select class="form-select" name="appointmentCustomer" aria-label="Customer" [ngModel]="editorCustomerId()" (ngModelChange)="editorCustomerId.set($event || null)">
+          <select class="form-select" name="appointmentCustomer" aria-label="Customer" [disabled]="!!customerId && !editorId()" [ngModel]="editorCustomerId()" (ngModelChange)="editorCustomerId.set($event || null)">
             <option [ngValue]="null">Unassigned</option>
             @for (c of customers(); track c) {
               <option [ngValue]="c.id">
@@ -76,47 +78,59 @@
         </div>
       }
 
+      <div class="appointment-times">
+        <div class="ui-item">
+          <span class="ui-label">Start</span>
+          <ui-input aria-label="Start"
+            type="datetime-local"
+            [ngModel]="editorStart()"
+            (ngModelChange)="setEditorTime('start', $event)">
+          </ui-input>
+        </div>
+        <div class="ui-item">
+          <span class="ui-label">End</span>
+          <ui-input aria-label="End"
+            type="datetime-local"
+            [ngModel]="editorEnd()"
+            (ngModelChange)="setEditorTime('end', $event)">
+          </ui-input>
+        </div>
+      </div>
+
+      <fieldset class="bay-picker">
+        <legend>Lift / Bay</legend>
+        <div class="bay-options">
+          @for (bay of editorBays(); track bay.id) {
+            <label class="bay-option" [class.open]="bay.status === 'Open'">
+              <input class="form-check-input" type="radio" name="schedule-modal-bay"
+                [checked]="editorResource() === bay.id" [disabled]="bay.status !== 'Open' || saving()"
+                (change)="selectBay(bay.id)">
+              <span>{{ bay.name || bay.id }}</span>
+              <span class="bay-status">{{ bay.status }}</span>
+            </label>
+          }
+        </div>
+      </fieldset>
+
       <div class="ui-item">
         <span class="ui-label">Notes</span>
         <ui-textarea aria-label="Notes" autoGrow [ngModel]="editorNotes()" (ngModelChange)="editorNotes.set($event)"></ui-textarea>
       </div>
 
-      <div class="ui-item">
-        <span class="ui-label">Start</span>
-        <ui-input aria-label="Start"
-          type="datetime-local"
-          [ngModel]="editorStart()"
-          (ngModelChange)="editorStart.set($event || '')">
-        </ui-input>
-      </div>
-
-      <div class="ui-item">
-        <span class="ui-label">End</span>
-        <ui-input aria-label="End"
-          type="datetime-local"
-          [ngModel]="editorEnd()"
-          (ngModelChange)="editorEnd.set($event || '')">
-        </ui-input>
-      </div>
-
     </div>
-    <footer class="ui-footer modal-form-footer">
-      <div class="ui-toolbar">
-        <div class="modal-footer-row">
-          <div class="modal-footer-left">
-            @if (editorId()) {
-              <button class="btn ui-button btn-outline-danger" type="button" (click)="deleteEditor()">Delete</button>
-            }
-          </div>
-          <div class="modal-footer-right">
-            <button class="btn ui-button btn-outline-primary" type="button" (click)="closeEditor()">Cancel</button>
-            <button class="btn ui-button btn-primary" type="button" (click)="saveEditor()" [disabled]="!canSaveEditor()">Save</button>
-          </div>
-        </div>
-        @if (editorValidationError()) {
-          <div class="validation-error footer-validation">{{ editorValidationError() }}</div>
+    <footer class="ui-footer px-2 px-sm-3 py-2">
+      <div class="d-flex align-items-center justify-content-end gap-2">
+        @if (editorId()) {
+          <button class="btn ui-button btn-outline-danger me-auto" type="button" [disabled]="saving()" (click)="deleteEditor()">Delete</button>
         }
+        <button class="btn ui-button btn-outline-secondary" type="button" [disabled]="saving()" (click)="closeEditor()">Cancel</button>
+        <button class="btn ui-button btn-primary" type="button" [attr.aria-busy]="saving()" (click)="saveEditor()" [disabled]="!canSaveEditor()">Save</button>
       </div>
+      @if (editorError()) {
+        <div class="validation-error" role="alert">{{ editorError() }}</div>
+      } @else if (editorValidationError()) {
+        <div class="validation-error">{{ editorValidationError() }}</div>
+      }
     </footer>
   </ng-template>
 </ui-modal>

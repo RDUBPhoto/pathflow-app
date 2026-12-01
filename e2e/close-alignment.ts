@@ -16,14 +16,10 @@ export async function expectCloseAlignment(button: Locator) {
     const contentBottom = parent.bottom - (parseFloat(parentStyle.paddingBottom) || 0) - (parseFloat(parentStyle.borderBottomWidth) || 0);
     const verticalError = style.position !== 'absolute' && parentStyle.alignItems === 'center'
       ? Math.abs(rect.top + rect.height / 2 - (contentTop + contentBottom) / 2) : 0;
-    return Math.max(Math.abs(end - rect.right), verticalError);
-  })).toBeLessThan(2);
-  const geometry = await button.evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, left: rect.left, right: rect.right, viewport: innerWidth };
-  });
-  expect(geometry.width).toBeGreaterThanOrEqual(24);
-  expect(geometry.height).toBeGreaterThanOrEqual(24);
-  expect(geometry.left).toBeGreaterThanOrEqual(0);
-  expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
+    return {
+      aligned: Math.max(Math.abs(end - rect.right), verticalError) < 2,
+      inViewport: rect.left >= 0 && rect.right <= innerWidth,
+      usableSize: rect.width >= 24 && rect.height >= 24
+    };
+  })).toEqual({ aligned: true, inViewport: true, usableSize: true });
 }

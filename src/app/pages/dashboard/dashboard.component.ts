@@ -15,23 +15,24 @@ import { CustomersApi, Customer } from '../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { SmsApiService } from '../../services/sms-api.service';
 import { EmailApiService } from '../../services/email-api.service';
-import { BusinessProfileService } from '../../services/business-profile.service';
+import { AppointmentInfoService, hasCurrentAppointmentInfo } from '../../services/appointment-info.service';
 import { InvoiceDetail, InvoiceDocumentType, InvoicesDataService } from '../../services/invoices-data.service';
 import CustomerModalComponent from '../../components/customer/customer-modal/customer-modal.component';
 import ScheduleModalComponent from '../../components/schedule/schedule-modal/schedule-modal.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
+import { PartsRequestAlertsComponent } from '../../components/parts-request-alerts/parts-request-alerts.component';
 import { HttpClient } from '@angular/common/http';
 import { UserScopedSettingsService } from '../../services/user-scoped-settings.service';
 import { catchError, firstValueFrom, forkJoin, of, timeout } from 'rxjs';
 import { InvoiceResponseApiService } from '../../services/invoice-response-api.service';
-import { CustomerPortalApi } from '../../services/customer-portal-api.service';
 import { QuoteResponseApiService } from '../../services/quote-response-api.service';
 import { NotificationContext, NotificationsApiService } from '../../services/notifications-api.service';
 import { AuthService } from '../../auth/auth.service';
 import { isExpiredCompletedCard } from './completed-card-visibility';
 import { customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
-import { DEFAULT_SHOP_TIME_ZONE, formatShopAppointment, shopCalendarIso, shopTimeMillis } from '../../utils/shop-time';
+import { DEFAULT_SHOP_TIME_ZONE, formatShopAppointment, shopTimeMillis } from '../../utils/shop-time';
+import { environment } from '../../../environments/environment';
 
 type ColorOpt = { label: string; hex: string };
 type OnboardingStep = { selector: string; title: string; body: string };
@@ -55,13 +56,15 @@ const DASHBOARD_LOAD_TIMEOUT_MS = 25000;
     CustomerModalComponent,
     ScheduleModalComponent,
     UserMenuComponent,
-    CompanySwitcherComponent
+    CompanySwitcherComponent,
+    PartsRequestAlertsComponent
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./dashboard.component.scss']
 })
 export default class DashboardComponent implements OnDestroy {
+  readonly showPartsRequestAlerts = environment.features.demoTools;
   lanes = signal<Lane[]>([]);
   laneIds = computed(() => this.lanes().map(l => l.id));
   items = signal<Record<string, WorkItem[]>>({});
@@ -94,6 +97,7 @@ export default class DashboardComponent implements OnDestroy {
   removeCustomerOpen = signal(false);
   removeCustomerItemId = signal<string | null>(null);
   customerModalInitialNotes = signal<string | null>(null);
+  customerModalInitialName = signal('');
   searchOpen = signal(false);
   searchLaneId = signal<string | null>(null);
   searchTerm = signal('');
@@ -258,11 +262,10 @@ export default class DashboardComponent implements OnDestroy {
     private scheduleApi: ScheduleApi,
     private smsApi: SmsApiService,
     private emailApi: EmailApiService,
-    private businessProfile: BusinessProfileService,
+    private appointmentInfo: AppointmentInfoService,
     private invoicesData: InvoicesDataService,
     private invoiceResponseApi: InvoiceResponseApiService,
     private quoteResponseApi: QuoteResponseApiService,
-    private customerPortal: CustomerPortalApi,
     private notificationsApi: NotificationsApiService,
     private auth: AuthService,
     private http: HttpClient,
@@ -3083,25 +3086,9 @@ export default class DashboardComponent implements OnDestroy {
   appointmentInfoFlagLabel(it: WorkItem, lane: Lane): string {
     const stage = this.laneStageKey(lane);
     if (stage !== 'scheduled' && stage !== 'inprogress') return '';
-    const customerId = String(it.customerId || '').trim();
-    if (this.hasSentAppointmentInfoForCustomer(customerId)) return '';
     const schedule = this.appointmentScheduleForCard(it);
-    if (!schedule) return '';
-    if (schedule.appointmentInfoSentAt) return '';
+    if (!schedule || hasCurrentAppointmentInfo(schedule, this.shopTimeZone())) return '';
     return 'Send scheduled info';
-  }
-
-  private hasSentAppointmentInfoForCustomer(customerId: string): boolean {
-    const id = String(customerId || '').trim();
-    if (!id) return false;
-    const now = Date.now();
-    return this.scheduleItems().some(schedule => {
-      if (String(schedule.customerId || '').trim() !== id) return false;
-      if (schedule.isBlocked) return false;
-      if (!String(schedule.appointmentInfoSentAt || '').trim()) return false;
-      const startMs = this.scheduleMillis(schedule.start);
-      return !startMs || startMs >= now;
-    });
   }
 
   openAppointmentInfoModal(it: WorkItem, lane: Lane, event?: Event): void {
@@ -3118,7 +3105,7 @@ export default class DashboardComponent implements OnDestroy {
     this.appointmentInfoScheduleId.set(String(schedule.id || '').trim());
     this.appointmentInfoSendEmail.set(!!this.appointmentInfoEmailAddressForItem(it));
     this.appointmentInfoSendSms.set(!!this.customerPhone(it));
-    this.appointmentInfoMessage.set(this.defaultAppointmentInfoMessage(it, schedule));
+    this.appointmentInfoMessage.set(this.defaultAppointmentInfoMessage(schedule));
     this.appointmentInfoError.set('');
     this.appointmentInfoModalOpen.set(true);
   }
@@ -3178,7 +3165,7 @@ export default class DashboardComponent implements OnDestroy {
     const schedule = this.appointmentInfoSchedule();
     const message = String(this.appointmentInfoMessage() || '').trim();
     if (!schedule) return message;
-    return `${message}\n\nAppointment: ${this.appointmentTimeLabel(schedule)}\nGoogle Calendar and Outlook add-to-calendar links will be included.`;
+    return `${message}\n\nAppointment: ${this.appointmentTimeLabel(schedule)}\nIncludes a calendar file and links for Google Calendar and Outlook.`;
   }
 
   appointmentInfoCanSend(): boolean {
@@ -3195,186 +3182,48 @@ export default class DashboardComponent implements OnDestroy {
     return String(customer?.email || '').trim();
   }
 
-  private defaultAppointmentInfoMessage(it: WorkItem, schedule: ScheduleItem): string {
-    const customer = this.customersMap()[String(it.customerId || '').trim()] || null;
-    const firstName = String(customer?.firstName || this.customerName(it).split(/\s+/)[0] || 'there').trim();
-    const business = this.businessDisplayName();
-    return `Hi ${firstName}, your appointment with ${business} is ${this.appointmentTimeLabel(schedule)}. If you need to change it, please call us.`;
-  }
-
-  private businessDisplayName(): string {
-    return String(this.businessProfile.companyName() || 'our team').trim() || 'our team';
-  }
-
-  private businessLocation(): string {
-    return String(this.businessProfile.companyAddress() || '').trim();
+  private defaultAppointmentInfoMessage(schedule: ScheduleItem): string {
+    const customer = this.customersMap()[schedule.customerId || ''];
+    return customer ? this.appointmentInfo.defaultMessage(schedule, customer, this.shopTimeZone()) : '';
   }
 
   private appointmentTimeLabel(schedule: ScheduleItem): string {
     return formatShopAppointment(schedule.start, schedule.end, this.shopTimeZone());
   }
 
-  private calendarDateParam(value: string): string {
-    return shopCalendarIso(value, this.shopTimeZone()).replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  }
-
-  private calendarDetails(schedule: ScheduleItem, item: WorkItem | null): string {
-    const customerName = item ? this.customerName(item) : 'Customer';
-    const vehicle = item ? this.vehicleOf(item) : '';
-    const lines = [
-      `Appointment with ${this.businessDisplayName()}.`,
-      customerName ? `Customer: ${customerName}` : '',
-      vehicle ? `Vehicle: ${vehicle}` : '',
-      String(schedule.notes || '').trim() ? `Notes: ${String(schedule.notes || '').trim()}` : '',
-      'Call us if you need to change this appointment.'
-    ];
-    return lines.filter(Boolean).join('\n');
-  }
-
-  private googleCalendarUrl(schedule: ScheduleItem, item: WorkItem | null): string {
-    const title = `${this.businessDisplayName()} appointment`;
-    const start = this.calendarDateParam(schedule.start || '');
-    const end = this.calendarDateParam(schedule.end || schedule.start || '');
-    const params = new URLSearchParams({
-      action: 'TEMPLATE',
-      text: title,
-      dates: `${start}/${end}`,
-      details: this.calendarDetails(schedule, item),
-      location: this.businessLocation()
-    });
-    return `https://calendar.google.com/calendar/render?${params.toString()}`;
-  }
-
-  private outlookCalendarUrl(schedule: ScheduleItem, item: WorkItem | null): string {
-    const params = new URLSearchParams({
-      path: '/calendar/action/compose',
-      rru: 'addevent',
-      subject: `${this.businessDisplayName()} appointment`,
-      startdt: shopCalendarIso(schedule.start, this.shopTimeZone()),
-      enddt: shopCalendarIso(schedule.end || schedule.start, this.shopTimeZone()),
-      body: this.calendarDetails(schedule, item),
-      location: this.businessLocation()
-    });
-    return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
-  }
-
-  private appointmentEmailHtml(message: string, schedule: ScheduleItem, item: WorkItem | null, portalUrl: string): string {
-    const googleUrl = this.googleCalendarUrl(schedule, item);
-    const outlookUrl = this.outlookCalendarUrl(schedule, item);
-    const vehicle = item ? this.vehicleOf(item) : '';
-    return `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.55;color:#111827;">
-      <p>${this.escapeHtml(message)}</p>
-      <table style="border-collapse:collapse;margin:18px 0;width:100%;max-width:560px;">
-        <tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Appointment</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(this.appointmentTimeLabel(schedule))}</td></tr>
-        ${vehicle ? `<tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Vehicle</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(vehicle)}</td></tr>` : ''}
-        ${this.businessLocation() ? `<tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Location</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(this.businessLocation())}</td></tr>` : ''}
-      </table>
-      ${portalUrl ? `<p><a href="${this.escapeHtml(portalUrl)}">Open your service visit</a></p>` : ''}
-      <p>
-        <a href="${this.escapeHtml(googleUrl)}" style="display:inline-block;margin:0 10px 10px 0;padding:10px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Add to Google Calendar</a>
-        <a href="${this.escapeHtml(outlookUrl)}" style="display:inline-block;margin:0 10px 10px 0;padding:10px 14px;background:#111827;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Add to Outlook Calendar</a>
-      </p>
-    </div>`;
-  }
-
   async sendAppointmentInfo(): Promise<void> {
-    const item = this.appointmentInfoItem();
     const schedule = this.appointmentInfoSchedule();
-    if (!item || !schedule) {
-      this.appointmentInfoError.set('Missing appointment details.');
-      return;
-    }
-    const message = String(this.appointmentInfoMessage() || '').trim();
-    if (!message) {
-      this.appointmentInfoError.set('Enter a message before sending.');
-      return;
-    }
-    const customerId = String(item.customerId || '').trim();
-    const customerName = this.customerName(item);
-    const email = this.appointmentInfoEmailAddress();
-    const phone = this.appointmentInfoPhoneNumber();
-    if (this.appointmentInfoSending()) return;
-    const sendEmail = this.appointmentInfoSendEmail();
-    const sendSms = this.appointmentInfoSendSms();
-    if ((sendEmail && !email) || (sendSms && !phone)) {
-      this.appointmentInfoError.set('A selected channel is missing customer contact information.');
-      return;
-    }
-    if (!sendEmail && !sendSms) {
-      this.appointmentInfoError.set('Choose Email, SMS, or both.');
-      return;
-    }
+    const customer = this.appointmentInfoCustomer();
+    if (!schedule || !customer || this.appointmentInfoSending() || !this.appointmentInfoCanSend()) return;
+    const item = this.appointmentInfoItem();
     this.appointmentInfoSending.set(true);
     this.appointmentInfoError.set('');
-    const portalUrl = await this.customerPortal.appointmentUrl(schedule.workItemId);
-    const visitMessage = portalUrl ? `\n\nYour visit: ${portalUrl}` : '';
-    const sends: Array<Promise<'email' | 'sms'>> = [];
-
-    if (sendEmail) {
-      const plain = `${message}\n\nAppointment: ${this.appointmentTimeLabel(schedule)}\n\nAdd to Google Calendar: ${this.googleCalendarUrl(schedule, item)}\nAdd to Outlook Calendar: ${this.outlookCalendarUrl(schedule, item)}${visitMessage}`;
-      sends.push(firstValueFrom(this.emailApi.sendToCustomer({
-        customerId,
-        customerName,
-        to: email,
-        subject: `${this.businessDisplayName()} appointment details`,
-        message: plain,
-        html: this.appointmentEmailHtml(message, schedule, item, portalUrl),
-        skipFooterTerms: true
-      })).then(() => 'email' as const));
-    }
-
-    if (sendSms) {
-      sends.push(firstValueFrom(this.smsApi.sendToCustomer({
-        customerId,
-        customerName,
-        to: phone,
-        message: message + visitMessage
-      })).then(() => 'sms' as const));
-    }
-    const settled = await Promise.allSettled(sends);
-    const sentVia = settled
-      .filter((result): result is PromiseFulfilledResult<'email' | 'sms'> => result.status === 'fulfilled')
-      .map(result => result.value);
-
-    if (!sentVia.length) {
-      const reason = settled.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined;
-      this.appointmentInfoSending.set(false);
-      this.appointmentInfoError.set(String(reason?.reason?.message || reason?.reason || 'Could not send appointment info.'));
-      return;
-    }
-    const partialFailure = sentVia.length < sends.length
-      ? (settled.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined)
-      : null;
-
-    const sentAt = new Date().toISOString();
-    const sentPatch: Partial<ScheduleItem> = {
-      appointmentInfoSentAt: sentAt,
-      appointmentInfoSentVia: sentVia.join(','),
-      appointmentInfoMessage: message,
-      appointmentInfoSentScheduleStart: String(schedule.start || ''),
-      appointmentInfoSentScheduleEnd: String(schedule.end || ''),
-      appointmentInfoSentResource: String(schedule.resource || '')
-    };
     try {
-      await firstValueFrom(this.scheduleApi.update({
-        id: schedule.id,
-        ...sentPatch
-      }));
-      this.scheduleItems.update(rows => (rows || []).map(row => String(row.id || '').trim() === String(schedule.id || '').trim()
-        ? { ...row, ...sentPatch }
-        : row
-      ));
-      this.status.set(partialFailure
-        ? `Scheduled info sent by ${sentVia.join(' and ')}. Another channel failed: ${String(partialFailure.reason?.message || partialFailure.reason || 'Unknown error')}.`
-        : 'Scheduled info sent.');
+      const result = await this.appointmentInfo.send(
+        { ...schedule, vehicle: schedule.vehicle || (item ? this.vehicleOf(item) : '') },
+        customer, this.shopTimeZone(), {
+          message: this.appointmentInfoMessage().trim(),
+          email: this.appointmentInfoSendEmail() ? this.appointmentInfoEmailAddress() : '',
+          phone: this.appointmentInfoSendSms() ? this.appointmentInfoPhoneNumber() : ''
+        }
+      );
       this.appointmentInfoSending.set(false);
+      if (!result.patch) {
+        this.appointmentInfoError.set(result.message);
+        return;
+      }
+      this.onAppointmentInfoResult({ id: schedule.id, ...result });
       this.closeAppointmentInfoModal();
-      this.loadAll();
-    } catch (error: any) {
-      this.appointmentInfoError.set(error?.message || 'Sent, but could not update the schedule record.');
+    } catch {
+      this.appointmentInfoError.set('Could not send scheduled info.');
     } finally {
       this.appointmentInfoSending.set(false);
     }
+  }
+
+  onAppointmentInfoResult(result: { id: string; patch?: Partial<ScheduleItem>; message: string }): void {
+    if (result.patch) this.scheduleItems.update(rows => rows.map(row => row.id === result.id ? { ...row, ...result.patch } : row));
+    if (result.message) this.status.set(result.message);
   }
 
   private scheduledLaneId(): string | null {
@@ -3404,7 +3253,7 @@ export default class DashboardComponent implements OnDestroy {
     if (!customerId) return false;
     return this.scheduleItems().some(s => {
       if ((s.customerId || '').trim() !== customerId) return false;
-      if (s.isBlocked || !s.start || !s.end) return false;
+      if (s.workItemId || s.isBlocked || !s.start || !s.end || !s.resource) return false;
       const startMs = this.scheduleMillis(s.start);
       return Number.isFinite(startMs) && startMs >= nowMs;
     });
@@ -3974,7 +3823,11 @@ export default class DashboardComponent implements OnDestroy {
     window.dispatchEvent(new CustomEvent('pathflow:notifications-refresh'));
   }
 
-  openScheduleModal(customerId: string, workItemId: string | null = null) {
+  private afterScheduleSaved: (() => void) | null = null;
+
+  openScheduleModal(customerId: string, workItemId: string | null = null, afterSave: (() => void) | null = null) {
+    this.clearResidualDragState();
+    this.afterScheduleSaved = afterSave;
     this.scheduleModalCustomerId.set(customerId);
     this.scheduleModalWorkItemId.set(workItemId);
     this.scheduleModalOpen.set(true);
@@ -3995,6 +3848,7 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   closeScheduleModal() {
+    this.afterScheduleSaved = null;
     this.scheduleModalOpen.set(false);
     this.scheduleModalCustomerId.set(null);
     this.scheduleModalWorkItemId.set(null);
@@ -4003,11 +3857,13 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   onScheduleSaved() {
+    const afterSave = this.afterScheduleSaved;
     this.deferInteractivityRestore(260);
     // Let the nested appointment editor modal finish dismissing before closing the schedule modal.
     setTimeout(() => {
       this.closeScheduleModal();
-      this.loadAll();
+      if (afterSave) afterSave();
+      else this.loadAll();
       this.deferInteractivityRestore(320);
       this.forceOverlayInteractivityReset();
     }, 160);
@@ -4177,6 +4033,7 @@ export default class DashboardComponent implements OnDestroy {
     if (!laneId) return;
     const isLead = this.addingLead();
     this.pendingPhoneInquiry = isLead ? this.phoneInquiry().trim() : '';
+    this.customerModalInitialName.set(this.searchTerm());
     this.closeSearch();
     this.customerModalMode.set(isLead ? 'lead' : 'add');
     this.customerModalId.set(null);
@@ -4190,6 +4047,7 @@ export default class DashboardComponent implements OnDestroy {
     this.customerModalMode.set('add');
     this.laneToLinkAfterSave.set(null);
     this.customerModalInitialNotes.set(null);
+    this.customerModalInitialName.set('');
     this.pendingPhoneInquiry = '';
   }
 
@@ -4319,7 +4177,7 @@ export default class DashboardComponent implements OnDestroy {
     return this.getLaneCards(laneId).length;
   }
 
-  onCardsDrop(event: CdkDragDrop<WorkItem[]>, targetLaneId: string, mileage: Partial<WorkItem> | null = null) {
+  onCardsDrop(event: CdkDragDrop<WorkItem[]>, targetLaneId: string, mileage: Partial<WorkItem> | null = null, scheduledMove?: WorkItem) {
     this.deferInteractivityRestore(80);
     const map = { ...this.items() };
     const sourceId = event.previousContainer.id;
@@ -4335,7 +4193,9 @@ export default class DashboardComponent implements OnDestroy {
     } else {
       const sourceRendered = Array.isArray(event.previousContainer.data) ? event.previousContainer.data : (map[sourceId] || []);
       const targetRendered = Array.isArray(event.container.data) ? event.container.data : (map[targetId] || []);
-      const moved = sourceRendered[event.previousIndex] || map[sourceId]?.[event.previousIndex];
+      const moved = scheduledMove
+        ? map[sourceId]?.find(item => item.id === scheduledMove.id)
+        : sourceRendered[event.previousIndex] || map[sourceId]?.[event.previousIndex];
       if (!moved) return;
       const sourceLane = this.lanes().find(lane => lane.id === sourceId) || null;
       const targetLane = this.lanes().find(lane => lane.id === targetLaneId) || null;
@@ -4352,17 +4212,30 @@ export default class DashboardComponent implements OnDestroy {
         }
         return;
       }
-      if (sourceLane && targetLane && this.laneStageKey(sourceLane) === 'invoiced' && this.laneStageKey(targetLane) === 'scheduled') {
-        const invoice = this.linkedDocumentForCard(moved, sourceLane);
+      const isTargetScheduled = targetLaneId === this.scheduledLaneId();
+      if (isTargetScheduled && !scheduledMove) {
         const customerId = this.effectiveCustomerIdForItem(moved);
-        if (!invoice || !this.isInvoicePaidInFull(invoice)) {
-          this.status.set('The invoice must be paid before scheduling this job.');
-        } else if (!customerId) {
-          this.status.set('Select a customer before scheduling this job.');
-        } else {
-          this.openScheduleModal(customerId, moved.jobId ? moved.id : null);
+        const fromInvoice = sourceLane && this.laneStageKey(sourceLane) === 'invoiced';
+        if (fromInvoice) {
+          const invoice = this.linkedDocumentForCard(moved, sourceLane);
+          if (!invoice || !this.isInvoicePaidInFull(invoice)) {
+            this.status.set('The invoice must be paid before scheduling this job.');
+            return;
+          }
         }
-        return;
+        if (!customerId) {
+          this.status.set('Select a customer before scheduling this job.');
+          return;
+        }
+        const hasAppointment = moved.jobId
+          ? this.scheduleItems().some(item => item.workItemId === moved.id && !item.isBlocked && !!item.resource && this.scheduleMillis(item.end) > Date.now())
+          : !fromInvoice && this.hasFutureSchedule(customerId);
+        if (!hasAppointment) {
+          this.openScheduleModal(customerId, moved.jobId ? moved.id : null, () => {
+            this.onCardsDrop(event, targetLaneId, mileage, moved);
+          });
+          return;
+        }
       }
       const mileagePhase = this.isCompletedLaneById(targetLaneId) && !moved.completedAt ? 'out'
         : this.isInProgressLaneById(targetLaneId) && !moved.checkedInAt ? 'in' : null;
@@ -4430,7 +4303,6 @@ export default class DashboardComponent implements OnDestroy {
       const toCompleted = this.isCompletedLaneById(targetLaneId);
       const fromCompleted = this.isCompletedLaneById(sourceId);
       const scheduledId = this.scheduledLaneId();
-      const isTargetScheduled = !!scheduledId && targetLaneId === scheduledId;
       const movedOutOfScheduled = !!(scheduledId && sourceId === scheduledId && targetLaneId !== scheduledId);
       if (movedCustomerId && this.isScheduleRequiredLaneById(targetLaneId) && !this.hasCalendarEvent(movedCustomerId)) {
         if (!toCompleted && !isTargetScheduled) {
@@ -4439,7 +4311,6 @@ export default class DashboardComponent implements OnDestroy {
           return;
         }
       }
-      const needsSchedulePrompt = !!(isTargetScheduled && movedCustomerId && !this.hasFutureSchedule(movedCustomerId));
 
       const duplicateIds = Array.from(new Set([
         ...this.pruneDuplicateDocumentCardsInMap(map, this.lanes()),
@@ -4537,9 +4408,9 @@ export default class DashboardComponent implements OnDestroy {
           if (needsCalendarOverride) {
             this.status.set('Moved to Completed. Click "No appointment required" to confirm override.');
           }
-          if (needsSchedulePrompt && movedCustomerId) {
-            this.status.set('Moved to Scheduled. Select an open calendar slot to place this job.');
-            this.routeToSchedulePlanner(movedCustomerId);
+          if (scheduledMove) {
+            this.status.set('Appointment scheduled.');
+            this.loadAll();
           }
           if (launchQuoteAfterMove && movedCustomerId) {
             this.openQuoteBuilderForCustomer(movedCustomerId);

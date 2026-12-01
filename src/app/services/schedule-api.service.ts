@@ -31,9 +31,12 @@ export type ScheduleItem = {
   appointmentInfoSentScheduleStart?: string;
   appointmentInfoSentScheduleEnd?: string;
   appointmentInfoSentResource?: string;
+  appointmentInfoSentCustomerId?: string;
   createdAt?: string;
   updatedAt?: string;
 };
+
+type ScheduleWriteResult = { ok: boolean; id: string; vehicle?: string };
 
 @Injectable({ providedIn: 'root' })
 export class ScheduleApi {
@@ -49,12 +52,12 @@ export class ScheduleApi {
     return this.http.get<ScheduleItem[]>('/api/schedule');
   }
 
-  create(body: Omit<ScheduleItem, 'id'>): Observable<{ ok: boolean; id: string }> {
-    return this.http.post<{ ok: boolean; id: string }>('/api/schedule', body);
+  create(body: Omit<ScheduleItem, 'id'>): Observable<ScheduleWriteResult> {
+    return this.http.post<ScheduleWriteResult>('/api/schedule', body);
   }
 
-  update(body: Partial<ScheduleItem> & { id: string }): Observable<{ ok: boolean; id: string }> {
-    return this.http.post<{ ok: boolean; id: string }>('/api/schedule', body);
+  update(body: Partial<ScheduleItem> & { id: string }): Observable<ScheduleWriteResult> {
+    return this.http.post<ScheduleWriteResult>('/api/schedule', body);
   }
 
   delete(id: string): Observable<{ ok: boolean }> {

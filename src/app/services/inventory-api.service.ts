@@ -1,8 +1,22 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, catchError, concatMap, from, map, mergeMap, of, reduce, throwError, timeout } from 'rxjs';
 
-export type InventoryItem = {
+export type PartSourcing = {
+  brandId: string;
+  allowedVendorIds: string[] | null;
+  supplierSkus: { vendorId: string; sku: string }[];
+};
+
+export type InventoryBrand = {
+  id: string;
+  name: string;
+  allowedVendorIds: string[];
+  directOnly: boolean;
+  manufacturerVendorId: string;
+};
+
+export type InventoryItem = Partial<PartSourcing> & {
   id: string;
   name: string;
   sku: string;
@@ -194,7 +208,34 @@ export class InventoryApiService {
     );
   }
 
-  upsertItem(payload: Partial<InventoryItem> & { id?: string; name?: string; sku?: string }): Observable<{ ok: boolean; item: InventoryItem }> {
+  listBrands(): Observable<{ ok: boolean; brands: InventoryBrand[] }> {
+    return this.http.get<{ ok: boolean; brands: InventoryBrand[] }>('/api/inventory?scope=brands');
+  }
+
+  saveBrand(brand: InventoryBrand): Observable<{ ok: boolean; brand: InventoryBrand }> {
+    return this.http.post<{ ok: boolean; brand: InventoryBrand }>('/api/inventory', { op: 'save-brand', ...brand });
+  }
+
+  setPartSourcing(id: string, sourcing: PartSourcing): Observable<{ ok: boolean; item: InventoryItem }> {
+    return this.http.post<{ ok: boolean; item: InventoryItem }>('/api/inventory', { op: 'set-part-sourcing', id, sourcing });
+  }
+
+  bulkSetBrand(itemIds: string[], brandId: string): Observable<{ ok: boolean; items: InventoryItem[]; errors: { id: string; error: string }[] }> {
+    return this.http.post<{ ok: boolean; items: InventoryItem[]; errors: { id: string; error: string }[] }>('/api/inventory',
+      { op: 'bulk-set-brand', itemIds, brandId }, { headers: { 'x-skip-action-toast': '1' } });
+  }
+
+  lookupSourcing(value: { sku: string } | { itemId: string }): Observable<{
+    ok: boolean; item: InventoryItem; brand: InventoryBrand | null;
+    suppliers: { id: string; name: string; website: string; supplierSku: string }[]; needsSetup: boolean;
+  }> {
+    return this.http.get<{
+      ok: boolean; item: InventoryItem; brand: InventoryBrand | null;
+      suppliers: { id: string; name: string; website: string; supplierSku: string }[]; needsSetup: boolean;
+    }>('/api/inventory', { params: new HttpParams({ fromObject: { scope: 'sourcing', ...value } }) });
+  }
+
+  upsertItem(payload: Partial<InventoryItem> & { sourcing?: PartSourcing }): Observable<{ ok: boolean; item: InventoryItem }> {
     return this.http.post<{ ok: boolean; item: InventoryItem }>('/api/inventory', {
       op: 'upsertItem',
       ...payload

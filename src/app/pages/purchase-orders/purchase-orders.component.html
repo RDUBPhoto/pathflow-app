@@ -62,6 +62,7 @@
               <h2>{{ order.supplier || 'Purchase Order' }}</h2>
               <div class="panel-meta">
                 {{ orderStatusLabel(order) }} · {{ order.lineCount }} line(s)
+                @if (order.simulated) { · Development only }
               </div>
             </div>
             <div class="po-actions">
@@ -73,22 +74,26 @@
                   Delete Draft
                 </button>
               }
-              @if (order.status === 'draft' || order.status === 'ordered') {
+              @if (!order.simulated && (order.status === 'draft' || order.status === 'ordered')) {
                 <button class="btn ui-button btn-outline-warning btn-sm" type="button" [disabled]="saving()" (click)="cancelOrder(order)">
                   Cancel PO
                 </button>
               }
-              @if (order.status === 'ordered') {
+              @if (!order.simulated && order.status === 'ordered') {
                 <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="saving()" (click)="reopenDraft(order)">
                   Reopen Draft
                 </button>
               }
               @if (order.status === 'draft') {
-                <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving()" (click)="submitOrder(order)">
+                <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving() || !canSubmitDraft()" (click)="submitOrder(order)">
                   Submit PO
                 </button>
               }
-              @if (order.status === 'ordered') {
+              @if (order.receiptSyncPending) {
+                <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving()" (click)="syncJobReceipt(order)">
+                  Sync Job Parts
+                </button>
+              } @else if (order.status === 'ordered') {
                 <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving()" (click)="receiveAll(order)">
                   Receive All
                 </button>
@@ -98,11 +103,29 @@
           <div class="po-meta-grid">
             @if (order.status === 'draft') {
               <div class="po-vendor-field">
-                <app-vendor-picker
-                  [vendorId]="order.vendorId || ''"
-                  [vendorName]="order.supplier || ''"
-                  (vendorChange)="updateOrderVendor(order, $event)">
-                </app-vendor-picker>
+                @if (supplierOptions() === null) {
+                  <app-vendor-picker
+                    [vendorId]="order.vendorId || ''"
+                    [vendorName]="order.supplier || ''"
+                    (vendorChange)="updateOrderVendor(order, $event)">
+                  </app-vendor-picker>
+                } @else if (supplierOptions(); as vendors) {
+                  <label class="native-field">
+                    <span>Allowed Supplier</span>
+                    <select class="form-select" [ngModel]="canSubmitDraft() ? order.vendorId : ''"
+                      [disabled]="saving() || !vendors.length" (ngModelChange)="selectAllowedVendor(order, $event)">
+                      <option value="" disabled>{{ vendors.length ? 'Choose a supplier' : 'No common supplier' }}</option>
+                      @for (vendor of vendors; track vendor.id) {
+                        <option [value]="vendor.id">{{ vendor.name }}</option>
+                      }
+                    </select>
+                  </label>
+                  @if (!vendors.length) {
+                    <span role="alert">Check the brand rules or split the PO.</span>
+                  }
+                } @else {
+                  <span role="status">{{ supplierOptionsError() || 'Checking allowed suppliers...' }}</span>
+                }
               </div>
             } @else {
               <div>
@@ -193,6 +216,8 @@
                     </div>
                     <div class="po-line-meta">
                       {{ line.jobNumber || line.jobId || 'Job TBD' }} · SKU {{ line.sku || 'N/A' }} · {{ line.vendor || order.supplier || 'No supplier' }}
+                      @if (line.supplierSku) { <span> · Supplier SKU {{ line.supplierSku }}</span> }
+                      @if (order.simulated && line.orderNumber) { · {{ line.orderNumber }} }
                     </div>
                     @if (line.needId || line.jobId || line.jobNumber) {
                       <div class="po-line-meta">
@@ -207,7 +232,7 @@
                     <span><small>Unit</small>{{ formatCurrency(line.unitCost || 0) }}</span>
                   </div>
                 </div>
-                @if (order.status === 'draft' || order.status === 'ordered' || order.status === 'received') {
+                @if (!order.simulated && (order.status === 'draft' || order.status === 'ordered' || order.status === 'received')) {
                   <div class="tracking-panel">
                     <div class="tracking-panel-head">
                       <div>
@@ -278,7 +303,7 @@
                     }
                   </div>
                 }
-                @if (order.status === 'ordered' && remainingQty(line) > 0) {
+                @if (order.status === 'ordered' && !order.receiptSyncPending && remainingQty(line) > 0) {
                   <div class="receive-panel">
                     <div class="ui-item receive-field">
                       <span class="ui-label">Receive Qty</span>
@@ -299,7 +324,7 @@
         </article>
       } @else {
         <article class="po-detail empty-state">
-          Select a purchase order.
+          {{ !loading() && selectedOrderId() ? 'Purchase order not found. Select an order from the list.' : 'Select a purchase order.' }}
         </article>
       }
     </section>

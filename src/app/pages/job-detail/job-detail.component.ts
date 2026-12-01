@@ -28,6 +28,7 @@ import { JobDetailPart, JobDetailPayload, JobDetailQuery, JobDetailService } fro
 import { JobTask, JobTaskPayload, JobTasksApiService } from '../../services/job-tasks-api.service';
 import { NotificationsApiService } from '../../services/notifications-api.service';
 import { PurchaseOrderLine, PurchaseOrdersApiService } from '../../services/purchase-orders-api.service';
+import { environment } from '../../../environments/environment';
 
 type AdditionalPartDraft = {
   partName: string;
@@ -95,6 +96,7 @@ type JobPartPoRef = {
   styleUrls: ['./job-detail.component.scss']
 })
 export default class JobDetailComponent implements OnInit, OnDestroy {
+  readonly showSupplierRequests = environment.features.demoTools;
   private readonly route = inject(ActivatedRoute);
   private readonly notificationsApi = inject(NotificationsApiService);
   private readonly router = inject(Router);

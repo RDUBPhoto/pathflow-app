@@ -13,6 +13,7 @@ import { EmailApiService, EmailMessage, EmailTemplate } from '../../services/ema
 import { AppSettingsApiService } from '../../services/app-settings-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { InvoiceCard, InvoiceDetail, InvoicesDataService } from '../../services/invoices-data.service';
+import { CustomerPortalApi } from '../../services/customer-portal-api.service';
 import { AuthService } from '../../auth/auth.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { BrandSettingsService } from '../../services/brand-settings.service';
@@ -122,6 +123,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   private readonly scheduleApi = inject(ScheduleApi);
   private readonly appSettingsApi = inject(AppSettingsApiService);
   private readonly invoicesData = inject(InvoicesDataService);
+  private readonly customerPortal = inject(CustomerPortalApi);
   private readonly auth = inject(AuthService);
   private readonly tenantContext = inject(TenantContextService);
   private readonly branding = inject(BrandSettingsService);
@@ -150,6 +152,28 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   readonly isMobileLayout = signal(false);
   readonly mobileTab = signal<CustomerMobileTab>('profile');
   readonly heroMenuOpen = signal(false);
+  private readonly portalContext = signal<{ customerId: string; tenant: string } | null>(null);
+  private portalRequest = 0;
+  readonly portalOpen = computed(() => {
+    const context = this.portalContext();
+    return !!context && context.customerId === this.customerId() && context.tenant === this.tenantContext.tenantId();
+  });
+  readonly portalDocumentId = signal('');
+  readonly portalUrl = signal('');
+  readonly portalBusy = signal(false);
+  readonly portalFeedback = signal('');
+  readonly portalError = signal('');
+  readonly portalLinkStatus = signal('');
+  readonly portalDocumentsUnavailable = computed(() => !this.invoicesData.documentSyncReady() && !!this.invoicesData.documentSyncError());
+  readonly portalDocumentsLoading = computed(() => !this.invoicesData.documentSyncReady() && !this.portalDocumentsUnavailable());
+  readonly portalDocuments = computed(() => {
+    const customerId = this.customerId();
+    if (!customerId) return [];
+    const documents = this.invoicesData.invoiceDetails().filter(doc => doc.customerId === customerId);
+    const linkedQuotes = new Set(documents.filter(doc => doc.documentType === 'invoice')
+      .map(doc => doc.sourceQuoteId || (doc.id.startsWith('invoice-') ? doc.id.slice(8) : '')));
+    return documents.filter(doc => doc.documentType === 'invoice' || !linkedQuotes.has(doc.id));
+  });
   readonly vehicleDrafts = signal<CustomerVehicle[]>([]);
   readonly selectedVehicleId = signal('');
   readonly primaryVehicleId = signal('');
@@ -554,6 +578,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
 
     this.routeSub = this.route.paramMap.subscribe(params => {
       const id = params.get('id');
+      if (id !== this.customerId()) this.closeCustomerPortal();
       const snapshotTab = (this.route.snapshot.queryParamMap.get('tab') || '').toLowerCase();
       const requestedTab = this.normalizeTab(snapshotTab);
       this.resetTabActivityDismissals(requestedTab || this.activeTab());
@@ -589,6 +614,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.closeCustomerPortal();
     this.routeSub?.unsubscribe();
     this.querySub?.unsubscribe();
     this.addressLookupSub?.unsubscribe();
@@ -900,6 +926,83 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
       return;
     }
     void this.router.navigate(['/invoices', invoiceId]);
+  }
+
+  openCustomerPortal(): void {
+    const customerId = this.customerId();
+    if (!customerId) return;
+    this.closeCustomerPortal();
+    this.portalContext.set({ customerId, tenant: this.tenantContext.tenantId() });
+    const documents = this.portalDocuments();
+    if (documents.length === 1) void this.loadPortalLink(documents[0].id);
+  }
+
+  closeCustomerPortal(): void {
+    this.portalRequest++;
+    this.portalContext.set(null);
+    this.portalDocumentId.set('');
+    this.portalUrl.set('');
+    this.portalBusy.set(false);
+    this.portalFeedback.set('');
+    this.portalError.set('');
+    this.portalLinkStatus.set('');
+  }
+
+  async loadPortalLink(documentId: string): Promise<void> {
+    const customerId = this.customerId();
+    if (!customerId || !this.portalOpen()) return;
+    const request = ++this.portalRequest;
+    const current = () => request === this.portalRequest && this.portalOpen();
+    this.portalDocumentId.set(documentId);
+    this.portalUrl.set('');
+    this.portalError.set('');
+    this.portalFeedback.set('');
+    this.portalLinkStatus.set('');
+    const document = this.portalDocuments().find(doc => doc.id === documentId);
+    this.portalBusy.set(!!document);
+    if (!document) return;
+    try {
+      const access = await this.customerPortal.manage(documentId, 'issue', customerId);
+      if (!current()) return;
+      this.portalLinkStatus.set(access.status);
+      if (access.path) this.portalUrl.set(this.customerPortal.shareUrl(access.path));
+    } catch (error) {
+      if (current()) {
+        this.portalError.set(error instanceof HttpErrorResponse
+          ? String(error.error?.error || 'Could not load the visit link.')
+          : error instanceof Error ? error.message : 'Could not load the visit link.');
+      }
+    } finally {
+      if (current()) this.portalBusy.set(false);
+    }
+  }
+
+  async copyPortalLink(input: HTMLInputElement): Promise<void> {
+    const url = this.portalUrl();
+    if (!this.portalOpen() || !url) return;
+    const request = this.portalRequest;
+    const current = () => request === this.portalRequest && this.portalOpen();
+    try {
+      await navigator.clipboard.writeText(url);
+      if (current()) {
+        this.portalFeedback.set('Link copied.');
+        this.portalError.set('');
+      }
+    } catch {
+      if (current()) {
+        input.focus();
+        input.select();
+        this.portalFeedback.set('');
+        this.portalError.set('Could not copy automatically. Copy the selected link.');
+      }
+    }
+  }
+
+  openPortalDocument(): void {
+    const document = this.portalDocuments().find(doc => doc.id === this.portalDocumentId());
+    if (!document) return;
+    this.closeCustomerPortal();
+    void this.router.navigate([document.documentType === 'quote' ? '/quotes' : '/invoices', document.id]);
   }
 
   hasVehicleData(): boolean {

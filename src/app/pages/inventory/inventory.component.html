@@ -30,7 +30,7 @@
           type="button"
           class="inventory-section-tab"
           [class.active]="activeSection() === section.id"
-          [disabled]="deleting()"
+          [disabled]="deleting() || !!bulkBrandProgress()"
           (click)="setActiveSection(section.id)">
           <span>{{ section.label }}</span>
           <strong>{{ sectionCount(section.id) }}</strong>
@@ -38,19 +38,16 @@
       }
     </section>
 
-    <section class="inventory-section-context app-surface">
-      <div>
-        <p class="section-kicker">Parts Catalog</p>
-        <h1>{{ activeSectionLabel() }}</h1>
-      </div>
-      <p>{{ activeSectionHelper() }}</p>
-    </section>
+    <ng-template #sectionHeading>
+      <p class="section-kicker" aria-hidden="true">Parts Catalog</p>
+      <h2>{{ activeSectionLabel() }}</h2>
+    </ng-template>
 
     @if (activeSection() === 'job-parts' || activeSection() === 'to-order' || activeSection() === 'on-order' || activeSection() === 'received' || activeSection() === 'attention') {
       <section class="job-parts-shell app-surface">
         <div class="panel-head">
           <div>
-            <h2>{{ activeSectionLabel() }}</h2>
+            <ng-container *ngTemplateOutlet="sectionHeading"></ng-container>
             <div class="panel-meta">
               {{ activeJobParts().length }} part(s) · {{ activeSectionDescription() }}
             </div>
@@ -154,33 +151,67 @@
     }
 
     @if (activeSection() === 'catalog' || activeSection() === 'stock') {
-      <section class="inventory-shell app-surface">
+      <section class="inventory-shell inventory-list-shell app-surface">
         <article class="parts-table-pane">
-          <div class="panel-head">
+          <div class="panel-head inventory-list-head">
             <div>
-              <h2>{{ activeSectionLabel() }}</h2>
+              <ng-container *ngTemplateOutlet="sectionHeading"></ng-container>
               <div class="panel-meta">{{ filteredItems().length }} result(s) · {{ activeSectionDescription() }}</div>
             </div>
-          </div>
-          <div class="stock-toolbar">
-            <ui-input label="Search Parts"
+            <ui-input class="inventory-list-search" type="search" aria-label="Search Parts"
               [ngModel]="search()"
-              [disabled]="deleting()"
+              [disabled]="deleting() || !!bulkBrandProgress()"
               (ngModelChange)="setSearch($event)"
-              placeholder="Part name, SKU, category, supplier">
+              placeholder="Search parts">
             </ui-input>
+            @if (showSupplierLookup && activeSection() === 'catalog') {
+              <a class="btn ui-button btn-outline-primary btn-sm" routerLink="/supplier-lookup">Sample Supplier Lookup</a>
+            }
           </div>
+          @if (sourcingError() && activeSection() === 'catalog') {
+            <div class="feedback-row error" role="alert">{{ sourcingError() }}</div>
+          }
           <div class="inventory-selection-bar">
             <label class="inventory-select-all">
               <input type="checkbox" class="inventory-checkbox"
                 [checked]="allInventorySelected()"
                 [indeterminate]="selectedInventoryItems().length > 0 && !allInventorySelected()"
-                [disabled]="loading() || deleting() || !filteredItems().length"
+                [disabled]="loading() || deleting() || !!bulkBrandProgress() || !filteredItems().length"
                 (change)="selectAllInventory($any($event.target).checked)">
               Select all {{ filteredItems().length }} results
             </label>
             @if (selectedInventoryItems().length > 0) {
-              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="deleting()" (click)="selectAllInventory(false)">Clear selection</button>
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="deleting() || !!bulkBrandProgress()" (click)="selectAllInventory(false)">Clear selection</button>
+            }
+            @if (activeSection() === 'catalog') {
+              @if (bulkBrandProgress(); as progress) {
+                <span role="status">Assigning brand: {{ progress.done }} / {{ progress.total }}</span>
+              } @else if (selectedInventoryItems().length && brands().length) {
+                <div class="sourcing-controls">
+                  <select class="form-select form-select-sm" aria-label="Brand for selected parts" [ngModel]="bulkBrandId()" (ngModelChange)="bulkBrandId.set($event)">
+                    <option value="">Choose a brand</option>
+                    @for (brand of brands(); track brand.id) {
+                      <option [value]="brand.id">{{ brand.name }}</option>
+                    }
+                  </select>
+                  <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="!bulkBrandId() || saving() || deleting()" (click)="assignBulkBrand()">Assign brand</button>
+                </div>
+              }
+              <div class="sourcing-controls catalog-filters">
+                <select class="form-select form-select-sm" aria-label="Filter by brand" [ngModel]="brandFilter()" [disabled]="!!bulkBrandProgress()" (ngModelChange)="setSourcingFilter('brand', $event)">
+                  <option value="">All brands</option>
+                  <option value="_untagged">No brand</option>
+                  @for (brand of brands(); track brand.id) {
+                    <option [value]="brand.id">{{ brand.name }}</option>
+                  }
+                </select>
+                <select class="form-select form-select-sm" aria-label="Filter by allowed supplier" [ngModel]="supplierFilter()" [disabled]="!!bulkBrandProgress()" (ngModelChange)="setSourcingFilter('supplier', $event)">
+                  <option value="">All allowed suppliers</option>
+                  @for (vendor of activeVendors(); track vendor.id) {
+                    <option [value]="vendor.id">{{ vendor.name }}</option>
+                  }
+                </select>
+              </div>
             }
             @if (bulkDeleteProgress(); as progress) {
               <span role="status">Deleting parts: {{ progress.done }} / {{ progress.total }}</span>
@@ -198,8 +229,13 @@
                   <th class="inventory-check-cell" scope="col"><span class="visually-hidden">Select part</span></th>
                   <th><button type="button" (click)="sortBy('name')">Part{{ sortIndicator('name') }}</button></th>
                   <th><button type="button" (click)="sortBy('sku')">SKU{{ sortIndicator('sku') }}</button></th>
-                  <th><button type="button" (click)="sortBy('vendor')">Supplier{{ sortIndicator('vendor') }}</button></th>
-                  <th>Contact</th>
+                  @if (activeSection() === 'catalog') {
+                    <th scope="col">Brand</th>
+                    <th scope="col">Allowed Suppliers</th>
+                  } @else {
+                    <th><button type="button" (click)="sortBy('vendor')">Supplier{{ sortIndicator('vendor') }}</button></th>
+                    <th>Contact</th>
+                  }
                   <th><button type="button" (click)="sortBy('category')">Category{{ sortIndicator('category') }}</button></th>
                   <th class="num"><button type="button" (click)="sortBy('onHand')">On Hand{{ sortIndicator('onHand') }}</button></th>
                   <th class="num"><button type="button" (click)="sortBy('onOrder')">On Order{{ sortIndicator('onOrder') }}</button></th>
@@ -245,11 +281,23 @@
                       <input type="checkbox" class="inventory-checkbox"
                         [attr.aria-label]="'Select ' + (item.name || 'part') + (item.sku ? ' (' + item.sku + ')' : '')"
                         [checked]="selectedInventoryIds().has(item.id)"
-                        [disabled]="loading() || deleting()"
+                        [disabled]="loading() || deleting() || !!bulkBrandProgress()"
                         (change)="toggleInventorySelection(item.id, $any($event.target).checked)">
                     </td>
-                    <td class="part-cell"><strong>{{ item.name || 'Untitled part' }}</strong></td>
+                    <td class="part-cell">
+                      <button type="button" class="part-title" (click)="$event.stopPropagation(); openItemDetails(item)">{{ item.name || 'Untitled part' }}</button>
+                    </td>
                     <td>{{ item.sku || '--' }}</td>
+                    @if (activeSection() === 'catalog') {
+                      <td>{{ brandById().get(item.brandId || '')?.name || 'Untagged' }}</td>
+                      <td class="sourcing-cell">
+                        @for (vendor of allowedSuppliers(item); track vendor.id) {
+                          <span>{{ vendor.name }}</span>
+                        } @empty {
+                          <span class="panel-meta">{{ item.brandId ? 'No eligible suppliers' : 'Not set' }}</span>
+                        }
+                      </td>
+                    } @else {
                     <td>{{ item.vendor || '--' }}</td>
                     <td class="contact-cell">
                       @if (vendorForItem(item); as vendor) {
@@ -288,6 +336,7 @@
                         <span>Web --</span>
                       }
                     </td>
+                    }
                     <td>{{ item.category || '--' }}</td>
                     <td class="num">{{ item.onHand || 0 }}</td>
                     <td class="num">{{ item.onOrder || 0 }}</td>
@@ -301,8 +350,8 @@
                 @if (!loading() && !pagedItems().length) {
                   <tr>
                     <td colspan="13" class="table-state">
-                      <strong>{{ search() ? 'No parts match your search' : emptyStateTitle() }}</strong>
-                      <span>{{ search() ? 'Try another part name, SKU, category, or supplier.' : emptyStateBody() }}</span>
+                      <strong>{{ search() || brandFilter() || supplierFilter() ? 'No parts match' : emptyStateTitle() }}</strong>
+                      <span>{{ search() || brandFilter() || supplierFilter() ? 'Try another search or change the filters.' : emptyStateBody() }}</span>
                     </td>
                   </tr>
                 }
@@ -329,6 +378,48 @@
                   </div>
                   <button type="button" class="btn-close app-close-button" [disabled]="deleting()" (click)="closeItemDetails()" aria-label="Close part details" title="Close part details"></button>
                 </div>
+                @if (editor(); as draft) {
+                  <fieldset class="part-sourcing">
+                    <legend>Purchasing</legend>
+                    <label class="sourcing-field">
+                      <span>Brand</span>
+                      <select class="form-select" [ngModel]="draft.brandId" (ngModelChange)="setPartBrand($event)">
+                        <option value="">No brand</option>
+                        @for (brand of brands(); track brand.id) {
+                          <option [value]="brand.id">{{ brand.name }}</option>
+                        }
+                      </select>
+                    </label>
+                    <div class="sourcing-field">
+                      <strong>Allowed Suppliers</strong>
+                      @if (editorBrand(); as brand) {
+                        @if (brand.directOnly) {
+                          <span class="panel-meta">Direct only</span>
+                        } @else {
+                          <label class="sourcing-check"><input type="checkbox" [ngModel]="draft.allowedVendorIds !== null" (ngModelChange)="setPartRestriction($event)"> Limit to a subset of brand suppliers</label>
+                        }
+                        @for (vendor of brandSuppliers(brand); track vendor.id) {
+                          <div class="sourcing-vendor-row">
+                            <label class="sourcing-check">
+                              <input type="checkbox" [checked]="brand.directOnly || draft.allowedVendorIds === null || draft.allowedVendorIds.includes(vendor.id)"
+                                [disabled]="brand.directOnly || draft.allowedVendorIds === null"
+                                (change)="togglePartSupplier(vendor.id, $any($event.target).checked)">
+                              {{ vendor.name }}
+                            </label>
+                            @if (brand.directOnly || draft.allowedVendorIds === null || draft.allowedVendorIds.includes(vendor.id)) {
+                              <input class="form-control form-control-sm" type="text" maxlength="120" placeholder="Supplier SKU (optional)"
+                                [attr.aria-label]="vendor.name + ' SKU'" [ngModel]="supplierSku(draft, vendor.id)" (ngModelChange)="setPartSupplierSku(vendor.id, $event)">
+                            }
+                          </div>
+                        } @empty {
+                          <span class="panel-meta">No active suppliers for this brand.</span>
+                        }
+                      } @else {
+                        <span class="panel-meta">No brand selected.</span>
+                      }
+                    </div>
+                  </fieldset>
+                }
                 <div class="detail-grid">
                   <div class="ui-item detail-item">
                     <span class="ui-label">Part Name</span>
@@ -339,6 +430,7 @@
                     <ui-input aria-label="SKU / Part Number" [ngModel]="editor()?.sku || ''" (ngModelChange)="setEditorText('sku', $event)"></ui-input>
                   </div>
                   <div class="detail-item vendor-detail-item">
+                    <span class="panel-meta">Existing supplier record (not an ordering rule)</span>
                     <app-vendor-picker
                       [vendorId]="editor()?.vendorId || ''"
                       [vendorName]="editor()?.vendor || ''"
@@ -416,7 +508,7 @@
         <article class="parts-table-pane">
           <div class="panel-head">
             <div>
-              <h2>Purchase Orders</h2>
+              <ng-container *ngTemplateOutlet="sectionHeading"></ng-container>
               <div class="panel-meta">{{ purchaseOrders().length }} order(s) · {{ activeSectionDescription() }}</div>
             </div>
             <button class="btn ui-button btn-primary btn-sm" type="button" routerLink="/purchase-orders">Open PO Workspace</button>
@@ -483,12 +575,92 @@
       </section>
     }
 
+    @if (activeSection() === 'brands') {
+      <section class="inventory-shell app-surface">
+        <article class="parts-table-pane">
+          <div class="panel-head">
+            <div>
+              <ng-container *ngTemplateOutlet="sectionHeading"></ng-container>
+              <div class="panel-meta">Purchasing rules inherited by catalog parts.</div>
+            </div>
+            @if (auth.isAdmin()) {
+              <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving()" (click)="editBrand()">Add brand</button>
+            }
+          </div>
+          @if (sourcingError()) {
+            <div class="feedback-row error" role="alert">{{ sourcingError() }}</div>
+          }
+          @if (brandDraft(); as draft) {
+            <form class="brand-rule-editor" (ngSubmit)="saveBrand(draft)">
+              <h3>{{ draft.id ? 'Edit brand rule' : 'New brand rule' }}</h3>
+              <label class="sourcing-field">
+                <span>Brand name</span>
+                <input class="form-control" name="brandName" maxlength="100" required [ngModel]="draft.name" (ngModelChange)="patchBrand({ name: $event })">
+              </label>
+              <label class="sourcing-check"><input type="checkbox" name="directOnly" [ngModel]="draft.directOnly" (ngModelChange)="patchBrand({ directOnly: $event })">
+                Direct only (manufacturer)
+              </label>
+              @if (draft.directOnly) {
+                <label class="sourcing-field">
+                  <span>Manufacturer</span>
+                  <select class="form-select" name="manufacturer" [ngModel]="draft.manufacturerVendorId" (ngModelChange)="patchBrand({ manufacturerVendorId: $event })">
+                    <option value="">Choose manufacturer</option>
+                    @for (vendor of activeVendors(); track vendor.id) {
+                      <option [value]="vendor.id">{{ vendor.name }}</option>
+                    }
+                  </select>
+                </label>
+              } @else {
+                <fieldset class="brand-vendor-options">
+                  <legend>Allowed Suppliers</legend>
+                  @for (vendor of activeVendors(); track vendor.id) {
+                    <label class="sourcing-check">
+                      <input type="checkbox" [checked]="draft.allowedVendorIds.includes(vendor.id)" (change)="toggleBrandVendor(draft, vendor.id, $any($event.target).checked)">
+                      {{ vendor.name }}
+                    </label>
+                  } @empty {
+                    <span class="panel-meta">No active vendor records.</span>
+                  }
+                </fieldset>
+              }
+              <div class="sourcing-controls">
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="saving()" (click)="brandDraft.set(null)">Cancel</button>
+                <button class="btn ui-button btn-primary btn-sm" type="submit" [disabled]="saving() || !draft.name.trim() || (draft.directOnly && !draft.manufacturerVendorId)">Save brand</button>
+              </div>
+            </form>
+          }
+          <div class="inventory-table-wrap">
+            <table class="inventory-table sourcing-table">
+              <thead><tr><th scope="col">Brand</th><th scope="col">Allowed Suppliers</th><th scope="col">Rule</th>@if (auth.isAdmin()) { <th scope="col">Action</th> }</tr></thead>
+              <tbody>
+                @for (brand of brands(); track brand.id) {
+                  <tr>
+                    <td><strong>{{ brand.name }}</strong></td>
+                    <td class="sourcing-cell">
+                      @for (vendor of brandSuppliers(brand); track vendor.id) { <span>{{ vendor.name }}</span> }
+                      @empty { <span>No active suppliers</span> }
+                    </td>
+                    <td>{{ brand.directOnly ? 'Direct only' : 'Approved suppliers' }}</td>
+                    @if (auth.isAdmin()) {
+                      <td><button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="saving()" (click)="editBrand(brand)" [attr.aria-label]="'Edit ' + brand.name">Edit</button></td>
+                    }
+                  </tr>
+                } @empty {
+                  <tr><td class="table-state" [attr.colspan]="auth.isAdmin() ? 4 : 3"><strong>No brand rules yet</strong><span>Add a brand and choose its allowed suppliers.</span></td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    }
+
     @if (activeSection() === 'vendors') {
       <section class="inventory-shell app-surface">
         <article class="parts-table-pane">
           <div class="panel-head">
             <div>
-              <h2>Vendors</h2>
+              <ng-container *ngTemplateOutlet="sectionHeading"></ng-container>
               <div class="panel-meta">{{ vendors().length }} supplier record(s) · {{ activeSectionDescription() }}</div>
             </div>
           </div>
@@ -532,7 +704,26 @@
                         --
                       }
                     </td>
-                    <td>{{ vendor.accountNumber || '--' }}</td>
+                    <td>
+                      @if (vendorDraft(); as draft) {
+                        @if (draft.id === vendor.id) {
+                          <form class="sourcing-controls" (ngSubmit)="saveVendorAccount(draft)">
+                            <input class="form-control form-control-sm" name="accountNumber" [attr.aria-label]="vendor.name + ' account number'"
+                              [ngModel]="draft.accountNumber || ''" (ngModelChange)="vendorDraft.set({ ...draft, accountNumber: $event })">
+                            <button class="btn ui-button btn-primary btn-sm" type="submit" [disabled]="saving()">Save</button>
+                            <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="saving()" (click)="vendorDraft.set(null)">Cancel</button>
+                          </form>
+                        } @else {
+                          {{ vendor.accountNumber || 'Not set' }}
+                        }
+                      } @else {
+                        {{ vendor.accountNumber || 'Not set' }}
+                        @if (auth.isAdmin()) {
+                          <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="vendorDraft.set(vendor)"
+                            [attr.aria-label]="'Edit ' + vendor.name + ' account number'">Edit</button>
+                        }
+                      }
+                    </td>
                   </tr>
                 }
                 @if (!vendors().length) {

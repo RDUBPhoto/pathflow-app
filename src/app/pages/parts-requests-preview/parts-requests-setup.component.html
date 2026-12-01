@@ -1,0 +1,80 @@
+<main class="parts-workspace">
+  <div class="workspace-heading">
+    <h1>Parts Requests Setup</h1>
+    <div class="header-actions">
+      <a routerLink="/parts-requests" class="btn btn-outline-secondary">Parts Requests</a>
+      <a routerLink="/parts-requests/staff" [queryParams]="{ shop: tenantId() }" class="btn btn-outline-primary">Staff Sign-In</a>
+    </div>
+  </div>
+  @if (error()) { <p class="result-notice error-notice" role="alert">{{ error() }}</p> }
+  @if (notice()) { <p class="result-notice" role="status">{{ notice() }}</p> }
+  @if (setup(); as data) {
+    <div class="request-layout">
+      <section class="parts-section">
+        <h2>Approval rules</h2>
+        <form class="request-fields" (ngSubmit)="saveRules()">
+          <div>
+            <label class="form-label" for="foreman-limit">Foreman approval limit per request ($)</label>
+            <input id="foreman-limit" name="limit" type="number" class="form-control" min="0" max="10000" step="0.01"
+              required [ngModel]="limit()" (ngModelChange)="limit.set($event)">
+          </div>
+          <div>
+            <label class="form-label" for="parts-markup">Invoice parts markup (%)</label>
+            <input id="parts-markup" name="markup" type="number" class="form-control" min="0" max="500" step="0.01"
+              required [ngModel]="markup()" (ngModelChange)="markup.set($event)">
+          </div>
+          <button type="submit" class="btn btn-primary justify-self-start" [disabled]="busy()">Save Rules</button>
+        </form>
+      </section>
+      <section class="parts-section">
+        <div class="section-heading">
+          <h2>Staff access</h2>
+          <button type="button" class="btn btn-outline-primary btn-sm" [disabled]="busy()" (click)="edit()">Add Staff</button>
+        </div>
+        <ul class="item-list">
+          @for (member of data.staff; track member.id) {
+            <li class="part-row">
+              <div><strong>{{ member.name }}</strong><div class="parts-muted">{{ member.role === 'tech' ? 'Technician' : 'Foreman' }} · {{ member.active ? 'Active' : 'Inactive' }}</div></div>
+              <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="busy()" [attr.aria-label]="'Edit ' + member.name" (click)="edit(member)">Edit</button>
+            </li>
+          } @empty { <li class="empty-state">No staff accounts yet.</li> }
+        </ul>
+        <form class="request-fields" (ngSubmit)="saveAccount()">
+          <h3 class="mb-0">{{ account().id ? 'Edit staff account' : 'New staff account' }}</h3>
+          <div>
+            <label class="form-label" for="staff-name">Name</label>
+            <input id="staff-name" name="staffName" class="form-control" maxlength="100" required [readonly]="!!account().id"
+              [ngModel]="account().name" (ngModelChange)="patch({ name: $event })">
+          </div>
+          <div>
+            <label class="form-label" for="staff-role">Role</label>
+            <select id="staff-role" name="staffRole" class="form-select" [ngModel]="account().role" (ngModelChange)="patch({ role: $event })">
+              <option value="tech">Technician</option><option value="foreman">Foreman</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="staff-pin">{{ account().id ? 'Replace PIN (optional)' : 'PIN (6 to 10 digits)' }}</label>
+            <input id="staff-pin" name="staffPin" type="password" inputmode="numeric" autocomplete="new-password" class="form-control"
+              pattern="[0-9]{6,10}" maxlength="10" [required]="!account().id" [ngModel]="pin()" (ngModelChange)="pin.set($event)">
+          </div>
+          @if (account().role === 'tech') {
+            <fieldset>
+              <legend class="form-label">Assigned jobs</legend>
+              @for (job of data.jobs; track job.id) {
+                <label class="form-check">
+                  <input type="checkbox" class="form-check-input" [checked]="account().jobs.includes(job.id)" (change)="assign(job.id, $any($event.target).checked)">
+                  <span class="form-check-label">{{ job.number }} · {{ job.vehicle }}</span>
+                </label>
+              } @empty { <p class="parts-muted mb-0">No active jobs with an invoice.</p> }
+            </fieldset>
+          }
+          <label class="form-check mb-0">
+            <input type="checkbox" class="form-check-input" name="staffActive" [ngModel]="account().active" (ngModelChange)="patch({ active: $event })">
+            <span class="form-check-label">Active</span>
+          </label>
+          <button type="submit" class="btn btn-primary justify-self-start" [disabled]="busy()">Save Staff</button>
+        </form>
+      </section>
+    </div>
+  } @else if (busy()) { <p role="status">Loading setup…</p> }
+</main>

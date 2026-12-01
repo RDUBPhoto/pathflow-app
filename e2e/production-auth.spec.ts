@@ -704,7 +704,7 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
   await expect(page.locator('dialog[aria-label="Schedule"][open]')).toBeVisible();
   await expect(page).toHaveURL(/\/dashboard$/);
   await editor.getByRole('button', { name: 'Close appointment', exact: true }).click();
-  await page.getByRole('button', { name: 'Close schedule', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Schedule', exact: true })).toBeHidden();
   await expect(card).toBeVisible();
   const afterCancel = await (await request.get('/api/workitems', { headers })).json();
   expect(afterCancel.find((item: any) => item.id === job.id).laneId).toBe(invoiceLaneId);
@@ -715,6 +715,8 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
   const day = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   await editor.locator('input[type="datetime-local"]').nth(0).fill(day + 'T09:00');
   await editor.locator('input[type="datetime-local"]').nth(1).fill(day + 'T11:00');
+  await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await editor.getByRole('radio', { name: 'Lift 1 Open', exact: true }).check();
   const saved = page.waitForResponse(response => response.url().endsWith('/api/schedule') && response.request().method() === 'POST');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   const savedResponse = await saved;
@@ -727,6 +729,10 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
   expect(appointments).toHaveLength(2);
   expect(appointments.find((item: any) => item.workItemId === job.id)).toMatchObject({ customerId, vehicle: '2024 Jeep Wrangler' });
   expect(appointments.find((item: any) => item.id === oldAppointment.id)).toMatchObject({ start: olderStart, end: olderEnd, workItemId: olderJob.id });
+  await expect.poll(async () => {
+    const appointments = await (await request.get('/api/schedule', { headers })).json();
+    return appointments.find((item: any) => item.workItemId === job.id)?.appointmentInfoSentVia;
+  }).toBe('email');
   const afterSave = await (await request.get('/api/workitems', { headers })).json();
   expect(afterSave.filter((item: any) => item.invoiceId === invoiceId)).toHaveLength(1);
   expect(afterSave.find((item: any) => item.id === job.id).laneId).toBe(scheduledLaneId);

@@ -5,7 +5,7 @@ const { TableClient } = require("../_shared/table-client");
 async function withSmsWebhook(run) {
   const originalClient = TableClient.fromConnectionString;
   const originalEnv = Object.fromEntries(
-    ["STORAGE_CONNECTION_STRING", "SMS_MODE", "ACS_CONNECTION_STRING", "ACS_SMS_FROM", "SMS_WEBHOOK_KEY"]
+    ["STORAGE_CONNECTION_STRING", "SMS_MODE", "ACS_CONNECTION_STRING", "ACS_SMS_FROM", "SMS_WEBHOOK_KEY", "PATHFLOW_ENVIRONMENT"]
       .map(key => [key, process.env[key]])
   );
   const tables = new Map();
@@ -25,7 +25,7 @@ async function withSmsWebhook(run) {
     },
     async getEntity(partitionKey, rowKey) {
       const entity = rows(name).get(`${partitionKey}|${rowKey}`);
-      if (!entity) throw new Error("Not found");
+      if (!entity) throw Object.assign(new Error("Not found"), { statusCode: 404 });
       return { ...entity };
     },
     async upsertEntity(entity) {
@@ -46,6 +46,7 @@ async function withSmsWebhook(run) {
   });
   process.env.STORAGE_CONNECTION_STRING = "UseDevelopmentStorage=true";
   process.env.SMS_MODE = "mock";
+  process.env.PATHFLOW_ENVIRONMENT = "development";
   delete process.env.ACS_CONNECTION_STRING;
   delete process.env.ACS_SMS_FROM;
   delete process.env.SMS_WEBHOOK_KEY;
@@ -75,9 +76,20 @@ async function withSmsWebhook(run) {
     await sms(context, { method: "POST", headers: {}, query: { scope: "webhook" }, body: [event] });
     return context.res;
   };
+  const sendOptedIn = async (to = "+15555550101") => {
+    const context = { log: { info() {}, error() {} }, res: null };
+    await sms(context, {
+      method: "POST",
+      headers: {
+        host: "localhost", "x-tenant-id": "sms-regression", "x-dev-user-email": "sms-regression@example.test"
+      },
+      body: { customerId: "customer-1", to, message: "Appointment confirmation", requireOptIn: true }
+    });
+    return context.res;
+  };
 
   try {
-    await run({ invoke, rows, event, setFailReplySave(value) { failReplySave = value; }, setMode(value) { process.env.SMS_MODE = value; } });
+    await run({ invoke, sendOptedIn, rows, event, setFailReplySave(value) { failReplySave = value; }, setMode(value) { process.env.SMS_MODE = value; } });
   } finally {
     TableClient.fromConnectionString = originalClient;
     for (const [key, value] of Object.entries(originalEnv)) {
@@ -87,6 +99,24 @@ async function withSmsWebhook(run) {
     delete require.cache[require.resolve("../sms")];
   }
 }
+
+test("automatic appointment texts require a matching phone and honor current consent", async () => {
+  await withSmsWebhook(async ({ invoke, sendOptedIn, event, rows }) => {
+    assert.equal((await sendOptedIn()).status, 403);
+    assert.equal((await sendOptedIn("+15555550102")).status, 409);
+    await invoke();
+    const sent = await sendOptedIn();
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.simulated, true);
+    assert.equal(sent.body.customerId, "customer-1");
+    event.id = "stop-event";
+    event.data.messageId = "stop-provider-message";
+    event.data.message = "STOP";
+    await invoke();
+    assert.equal((await sendOptedIn()).status, 403);
+    assert.equal([...rows("smsmessages").values()].filter(row => row.message === "Appointment confirmation").length, 1);
+  });
+});
 
 test("YES updates consent and creates exactly one confirmation on duplicate delivery", async () => {
   await withSmsWebhook(async ({ invoke, rows }) => {

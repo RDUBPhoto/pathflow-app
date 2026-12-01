@@ -113,6 +113,10 @@
             <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="toggleAdditionalPartForm(); openSection('additionalParts')">
               Add Part
             </button>
+            @if (showSupplierRequests && job.invoices.length) {
+              <a class="btn ui-button btn-outline-primary btn-sm" routerLink="/parts-requests"
+                [queryParams]="{ job: currentQuery().workItemId || job.workItems[0]?.id }">Request Supplier Part</a>
+            }
             <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="printPullSheet(job)">
               Print Pull Sheet
             </button>

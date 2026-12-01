@@ -70,6 +70,59 @@ daypilot-scheduler {
   color: var(--ui-color-danger, #ef4444);
 }
 
+.appointment-times, .bay-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 8px;
+}
+
+.bay-picker {
+  margin-block: 12px;
+  min-inline-size: 0;
+}
+
+.bay-picker legend {
+  float: none;
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.bay-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 6px;
+  color: var(--app-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.bay-option.open {
+  cursor: pointer;
+  color: var(--app-text);
+}
+
+.bay-option:has(:checked) {
+  border-color: var(--app-accent, #3b82f6);
+}
+
+.bay-option .form-check-input {
+  margin: 0;
+}
+
+.bay-status {
+  font-size: 12px;
+  color: var(--app-text-muted);
+}
+
+.bay-option.open .bay-status {
+  color: var(--ui-color-success, #22c55e);
+}
+
 .schedule-shell ::ng-deep .holiday-cell {
   background: #2f343a !important;
   color: #ffffff;

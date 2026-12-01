@@ -35,10 +35,10 @@ function qaHeaders(tenantId) {
   };
 }
 
-async function api(method, path, tenantId, body) {
+async function api(method, path, tenantId, body, expectedStatus = 200, roles) {
   const res = await fetch(`${localOnlyBaseUrl()}${path}`, {
     method,
-    headers: qaHeaders(tenantId),
+    headers: { ...qaHeaders(tenantId), ...(roles ? { "x-dev-user-roles": roles } : {}) },
     body: body == null ? undefined : JSON.stringify(body)
   });
   const text = await res.text();
@@ -48,13 +48,126 @@ async function api(method, path, tenantId, body) {
   } catch {
     payload = text;
   }
-  assert.ok(res.ok, `${method} ${path} should succeed: ${res.status} ${text}`);
+  assert.ok(expectedStatus === 200 ? res.ok : res.status === expectedStatus,
+    `${method} ${path} should return ${expectedStatus}: ${res.status} ${text}`);
   return payload;
 }
+
+test("local supplier rules govern catalog lookup, PO submission and receiving", { skip: !BASE_URL }, async () => {
+  const tenant = `sourcing-qa-${crypto.randomBytes(6).toString("hex")}`;
+  const inventory = (op, body, status, roles) => api("POST", "/api/inventory", tenant, { op, ...body }, status, roles);
+  const read = query => api("GET", `/api/inventory?${query}`, tenant);
+  const po = (op, body, status) => api("POST", "/api/purchase-orders", tenant, { op, ...body }, status);
+  const vendorApi = (op, body) => api("POST", "/api/vendors", tenant, { op, ...body });
+
+  await inventory("seed-sourcing-defaults", {}, 403, "authenticated");
+  await inventory("seed-sourcing-defaults");
+  const { brands } = await read("scope=brands");
+  const { vendors } = await api("GET", "/api/vendors", tenant);
+  assert.equal(brands.length, 5);
+  assert.equal(vendors.length, 5);
+  const synergy = brands.find(brand => brand.name === "Synergy");
+  const motobilt = brands.find(brand => brand.name === "Motobilt");
+  const turn14 = vendors.find(vendor => vendor.name === "Turn14");
+  assert.equal(motobilt.directOnly, true);
+  assert.equal(synergy.allowedVendorIds.length, 3);
+  assert.ok(vendors.every(vendor => vendor.website && !vendor.accountNumber));
+
+  const stock = { id: "lift", name: "QA Sourcing Lift", sku: "QA-LIFT", unitCost: 123, onHand: 5 };
+  await inventory("upsertItem", stock);
+  await inventory("upsertItem", { id: "bracket", name: "QA Sourcing Bracket", sku: "QA-BRACKET", sourcing: { brandId: motobilt.id } });
+  assert.equal((await read("scope=sourcing&sku=qa-lift")).needsSetup, true);
+  const bulk = await inventory("bulk-set-brand", { itemIds: ["lift", "not-local"], brandId: synergy.id });
+  assert.equal(bulk.items[0].unitCost, 123);
+  assert.equal(bulk.items[0].onHand, 5);
+  assert.equal(bulk.errors[0].id, "not-local");
+  assert.equal((await read("scope=sourcing&sku=qa-lift")).suppliers.length, 3);
+  await inventory("set-part-sourcing", { id: "lift", sourcing: { brandId: synergy.id, allowedVendorIds: [motobilt.manufacturerVendorId] } }, 400);
+  await inventory("set-part-sourcing", {
+    id: "lift", sourcing: { brandId: synergy.id, allowedVendorIds: [turn14.id], supplierSkus: [{ vendorId: turn14.id, sku: "T14-LIFT" }] }
+  });
+  const lookup = await read("scope=sourcing&sku=qa-lift");
+  assert.deepEqual(lookup.suppliers.map(({ id, supplierSku }) => [id, supplierSku]), [[turn14.id, "T14-LIFT"]]);
+  await inventory("upsertItem", { ...stock, name: "Updated Lift" });
+  assert.equal((await read("scope=sourcing&itemId=lift")).suppliers[0].supplierSku, "T14-LIFT");
+  assert.deepEqual((await read(`scope=items&brandId=${synergy.id}&allowedVendorId=${turn14.id}`)).items.map(item => item.id), ["lift"]);
+  await api("GET", "/api/inventory?scope=sourcing&itemId=lift", `${tenant}-other`, undefined, 404);
+  await api("GET", "/api/inventory?scope=sourcing&sku=QALIFT", tenant, undefined, 404);
+  await inventory("upsertItem", { ...stock, id: "other-lift", sourcing: { brandId: synergy.id } });
+  await api("GET", "/api/inventory?scope=sourcing&sku=QA-LIFT", tenant, undefined, 409);
+
+  const lift = { itemId: "lift", partName: "Lift", sku: stock.sku, qty: 2, unitCost: 123 };
+  const bracket = { partName: "Bracket", sku: "QA-BRACKET", qty: 1 };
+  await po("createDraft", { vendorId: turn14.id, lines: [bracket] }, 400);
+  const mixed = (await po("createDraft", { lines: [lift, bracket] })).order;
+  const eligibility = id => api("GET", `/api/purchase-orders?id=${id}&scope=suppliers`, tenant);
+  assert.deepEqual((await eligibility(mixed.id)).allowedSuppliers, []);
+  await po("submit", { id: mixed.id }, 400);
+  await po("deleteDraft", { id: mixed.id });
+
+  const { order } = await po("createDraft", { supplier: "Legacy Vendor Hint", lines: [lift] });
+  assert.equal(order.supplier, "Unassigned Supplier");
+  await po("submit", { id: order.id }, 400);
+  await po("updateDraft", { id: order.id, vendorId: motobilt.manufacturerVendorId }, 400);
+  const saved = (await po("updateDraft", { id: order.id, vendorId: turn14.id })).order;
+  assert.equal(saved.lines[0].supplierSku, "T14-LIFT");
+  await inventory("save-brand", { ...synergy, allowedVendorIds: synergy.allowedVendorIds.filter(id => id !== turn14.id) });
+  assert.deepEqual((await eligibility(order.id)).allowedSuppliers, []);
+  await po("submit", { id: order.id }, 400);
+  await vendorApi("update", { ...turn14, accountNumber: "QA-PRESERVE" });
+  await inventory("seed-sourcing-defaults");
+  assert.equal((await api("GET", "/api/vendors", tenant)).vendors.find(row => row.id === turn14.id).accountNumber, "QA-PRESERVE");
+  assert.deepEqual((await eligibility(order.id)).allowedSuppliers, []);
+  await inventory("save-brand", synergy);
+  assert.equal((await po("submit", { id: order.id })).order.status, "ordered");
+  const receipt = await po("receive", { id: order.id, receipts: [{ lineId: saved.lines[0].lineId, qtyReceived: 2 }] });
+  assert.equal(receipt.order.status, "received");
+  const receivedPart = (await read("scope=sourcing&itemId=lift")).item;
+  assert.equal(receivedPart.onHand, 7);
+  assert.equal(receivedPart.brandId, synergy.id);
+});
 
 function findNeed(needs, id) {
   return needs.find(need => need.id === id);
 }
+
+test("local schedule rejects busy bays but allows released and adjacent slots", { skip: !BASE_URL }, async () => {
+  const tenantId = `schedule-bays-${crypto.randomBytes(6).toString("hex")}`;
+  const create = (data, expectedStatus) => api("POST", "/api/schedule", tenantId, data, expectedStatus);
+  await api("POST", "/api/settings", tenantId, {
+    op: "set", key: "schedule.settings", value: { timeZone: "America/Los_Angeles" }
+  });
+  const bay = "bay-qa";
+  const first = await create({ resource: bay, start: "2030-01-15T09:00:00", end: "2030-01-15T12:00:00" });
+  await create({ resource: bay, start: "2030-01-15T18:00:00Z", end: "2030-01-15T19:00:00Z" }, 409);
+  await create({ resource: bay, start: "2030-01-15T12:00:00", end: "2030-01-15T13:00:00", isBlocked: true, title: "Inspection" });
+  await create({ id: first.id, end: "2030-01-15T12:15:00" }, 409);
+  await create({ id: first.id, end: "2030-01-15T11:00:00" });
+  await create({ id: first.id, bayReleasedAt: "2030-01-15T18:00:00Z" });
+  await create({ resource: bay, start: "2030-01-15T10:00:00", end: "2030-01-15T11:00:00" });
+  await create({ resource: "other-bay", start: "2030-01-15T10:00:00", end: "2030-01-15T11:00:00" });
+});
+
+test("local schedule keeps the sent marker tied to the appointment details that were delivered", { skip: !BASE_URL }, async () => {
+  const tenantId = `schedule-info-${crypto.randomBytes(6).toString("hex")}`;
+  const write = (data, expectedStatus) => api("POST", "/api/schedule", tenantId, data, expectedStatus);
+  const start = "2030-01-15T09:00:00";
+  const end = "2030-01-15T11:00:00";
+  const resource = "qa-bay";
+  const customerId = "notice-customer";
+  const { id } = await write({ start, end, resource, customerId });
+  const sent = {
+    id, appointmentInfoSentAt: "2030-01-01T10:00:00Z", appointmentInfoSentVia: "email",
+    appointmentInfoSentScheduleStart: start, appointmentInfoSentScheduleEnd: end, appointmentInfoSentResource: resource
+  };
+  await write(sent);
+  await write({ id, customerId: "new-customer" });
+  await write({ ...sent, appointmentInfoSentCustomerId: customerId }, 409);
+  const [slot] = await api("GET", "/api/schedule", tenantId);
+  assert.equal(slot.customerId, "new-customer");
+  assert.equal(slot.appointmentInfoSentCustomerId, customerId);
+  await write({ ...sent, appointmentInfoSentCustomerId: "new-customer" });
+});
 
 function jobDetailCompatiblePayload({ inventory, purchaseOrders, tasks, attachments, jobNumber }) {
   const needs = inventory.needs.filter(need => need.jobNumber === jobNumber);

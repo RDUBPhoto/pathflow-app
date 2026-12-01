@@ -194,6 +194,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
     return this.normalizePaidAmount(this.invoice()?.paidAmount);
   });
   readonly amountDue = computed(() => this.roundCurrency(Math.max(0, this.totals().total - this.paidAmount())));
+  readonly showSupplierLookup = environment.features.demoTools;
   readonly overpaymentAmount = computed(() => this.roundCurrency(Math.max(0, this.paidAmount() - this.totals().total)));
   readonly paylynxRefunds = computed(() => {
     const detail = this.invoice();

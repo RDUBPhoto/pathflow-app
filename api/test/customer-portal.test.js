@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { portalState, publicSummary } = require("../_shared/customer-portal");
+const { managePortal, portalState, publicSummary } = require("../_shared/customer-portal");
 const { visitTimeline } = require("../_shared/visit-timeline");
 const { TableClient } = require("../_shared/table-client");
 
@@ -11,6 +11,33 @@ const settledVisit = {
   invoice: { invoiceDataJson: '{"total":100}', amount: "100.00", paidAmount: 100, paidAt: paid },
   workItem: { pickedUpAt: pickup }
 };
+
+test("profile link retrieval requires the document's customer and reuses the existing link", async t => {
+  const tenant = "portal-profile-test";
+  const document = { id: "invoice-test", customerId: "customer-1", documentType: "invoice", stage: "sent" };
+  const records = new Map();
+  t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
+    async createTable() {},
+    async getEntity(partition, id) {
+      if (partition === tenant) {
+        if (name === "servicedocuments" && id === document.id) return { documentJson: JSON.stringify(document) };
+        if (name === "customerportals" && records.has(id)) return records.get(id);
+      }
+      throw Object.assign(new Error("Not found"), { statusCode: 404 });
+    },
+    async createEntity(row) { records.set(row.rowKey, row); },
+    async upsertEntity(row) { records.set(row.rowKey, { ...records.get(row.rowKey), ...row }); }
+  }));
+  assert.equal(await managePortal(tenant, document.id, "issue", "another-customer"), null);
+  assert.equal(records.size, 0);
+  const invoiceLink = await managePortal(tenant, document.id, "issue");
+  const profileLink = await managePortal(tenant, document.id, "issue", document.customerId);
+  assert.match(profileLink.path, /^\/visit\/portal-profile-test#vp_/);
+  assert.equal(profileLink.path, invoiceLink.path);
+  assert.equal(await managePortal(tenant, document.id, "issue", "another-customer"), null);
+  await managePortal(tenant, document.id, "revoke");
+  assert.deepEqual(await managePortal(tenant, document.id, "issue", document.customerId), { status: "revoked", expiresAt: "" });
+});
 
 test("portal grace period starts when both pickup and payment are done", () => {
   assert.equal(portalState({}, { ...settledVisit, workItem: {} }).status, "active");
@@ -114,4 +141,28 @@ test('public portal paperwork uses published snapshots and excludes unrelated re
   assert.equal(summary.payments[0].reference, 'public-transaction');
   assert.equal(summary.payments[1].reference, 'refund-reference');
   assert.doesNotMatch(JSON.stringify(summary), /PRIVATE|999/);
+});
+
+test("Primary Location visit calendars use the saved appointment from the legacy schedule partition", async t => {
+  t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
+    async createTable() {},
+    async getEntity() { throw Object.assign(new Error("Not found"), { statusCode: 404 }); },
+    async *listEntities({ queryOptions }) {
+      if (name === "schedule") {
+        assert.equal(queryOptions.filter, "PartitionKey eq 'main' and workItemId eq 'visit-job'");
+        const slot = { rowKey: "appointment", start: "2030-12-01T10:00:00", end: "2030-12-01T11:00:00" };
+        yield { ...slot, customerId: "other-customer" };
+        yield { ...slot, customerId: "customer", isBlocked: "true", start: "2030-12-01T09:00:00" };
+        yield { ...slot, customerId: "customer" };
+      }
+    }
+  }));
+  const visit = await publicSummary("primary-location", {
+    invoiceDoc: { id: "doc", customerId: "customer", businessName: "Test Shop", businessAddress: "100 Main St" },
+    workItem: { rowKey: "visit-job" }
+  });
+  assert.equal(visit.appointment.start, "2030-12-01T16:00:00.000Z");
+  assert.match(visit.appointment.calendarFile, /DTSTART:20301201T160000Z\r\nDTEND:20301201T170000Z/);
+  assert.match(visit.appointment.calendarFile, /LOCATION:100 Main St/);
+  assert.equal(visit.appointment.id, undefined);
 });

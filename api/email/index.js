@@ -5,6 +5,8 @@ const { EmailClient } = require("@azure/communication-email");
 const { randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
+const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = require("../_shared/appointment-calendar");
+const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
 
 const EMAIL_TABLE = "emailmessages";
 const EMAIL_TEMPLATE_TABLE = "emailtemplates";
@@ -753,7 +755,7 @@ async function createLeadWorkItem(workItemsClient, tenantId, laneId, customer, s
   return id;
 }
 
-async function sendViaSendgrid(to, subject, message, sender, html) {
+async function sendViaSendgrid(to, subject, message, sender, html, disableClickTracking = false, calendarAttachment) {
   const key = asString(process.env.SENDGRID_API_KEY);
   const from = normalizeEmail(sender && sender.fromEmail);
   if (!key || !from) {
@@ -777,8 +779,12 @@ async function sendViaSendgrid(to, subject, message, sender, html) {
     subject,
     content
   };
+  if (calendarAttachment) attachments.push(calendarAttachment);
   if (attachments.length) payload.attachments = attachments;
   if (replyTo) payload.reply_to = { email: replyTo };
+  if (disableClickTracking) {
+    payload.tracking_settings = { click_tracking: { enable: false, enable_text: false } };
+  }
 
   const response = await fetch("https://api.sendgrid.com/v3/mail/send", {
     method: "POST",
@@ -825,7 +831,7 @@ function isRetryableAzureEmailError(error) {
     || message.includes("timeout");
 }
 
-async function sendViaAzureEmail(to, subject, message, sender, html) {
+async function sendViaAzureEmail(to, subject, message, sender, html, calendarAttachment) {
   const conn = getAzureEmailConnectionString();
   const from = normalizeEmail(sender && sender.fromEmail);
   if (!conn || !from) {
@@ -851,13 +857,14 @@ async function sendViaAzureEmail(to, subject, message, sender, html) {
     attachments = prepared.attachments;
   }
   if (htmlValue) payload.content.html = htmlValue;
+  if (calendarAttachment) attachments.push(calendarAttachment);
   if (attachments.length) {
     payload.attachments = attachments.map((attachment) => ({
       name: asString(attachment.filename) || "logo.png",
       contentType: asString(attachment.type) || "application/octet-stream",
       contentInBase64: asString(attachment.content),
-      contentId: asString(attachment.content_id)
-    })).filter((attachment) => attachment.contentInBase64 && attachment.contentId);
+      ...(attachment.content_id ? { contentId: asString(attachment.content_id) } : {})
+    })).filter((attachment) => attachment.contentInBase64);
   }
 
   let lastError = null;
@@ -887,6 +894,33 @@ async function sendViaAzureEmail(to, subject, message, sender, html) {
     throw new Error("Azure Email is rate limiting sends right now. Please retry in a moment.");
   }
   throw lastError || new Error("Azure Email send failed.");
+}
+
+async function calendarAttachmentFor(tenant, customerId, slot) {
+  if (!customerId || !/^[A-Za-z0-9._:-]{1,128}$/.test(asString(slot?.id))) return null;
+  const schedules = await getTableClient("schedule");
+  let row;
+  try {
+    row = await schedules.getEntity(schedulePartition(tenant), asString(slot.id));
+  } catch (err) {
+    if (err.statusCode === 404) return null;
+    throw err;
+  }
+  if (row.customerId !== customerId || isBlockedAppointment(row) ||
+      row.start !== slot.start || row.end !== slot.end || row.resource !== slot.resource) return null;
+  const [hours, profile] = await Promise.all([
+    readShopHours(process.env.STORAGE_CONNECTION_STRING, tenant),
+    getTableClient(APP_SETTINGS_TABLE).then(async client => {
+      try { return asObject((await client.getEntity(tenant, "business.profile")).valueJson); }
+      catch (err) { if (err.statusCode !== 404) throw err; return {}; }
+    })
+  ]);
+  const calendar = makeShopCalendar(hours);
+  const file = appointmentCalendarFile(tenant, {
+    id: row.rowKey, updatedAt: row.updatedAt,
+    start: calendar.parseAppointment(row.start), end: calendar.parseAppointment(row.end)
+  }, { name: asString(profile?.companyName), address: asString(profile?.companyAddress) });
+  return file ? { filename: "appointment.ics", type: "text/calendar", disposition: "attachment", content: Buffer.from(file).toString("base64") } : null;
 }
 
 function inferContentTypeFromBlobName(blobName) {
@@ -1399,9 +1433,15 @@ module.exports = async function (context, req) {
       return;
     }
 
+    const calendarAttachment = body.calendarAppointment === undefined
+      ? undefined : await calendarAttachmentFor(tenantId, requestedCustomerId, body.calendarAppointment);
+    if (calendarAttachment === null) {
+      context.res = json(409, { error: "The appointment details changed. Reload the appointment before sending its calendar file." });
+      return;
+    }
     const sent = await sendOutboundEmail(context, tenantId, {
       to: requestTo, subject: requestSubject, message: requestMessage, html: requestHtml,
-      customerId: requestedCustomerId, customerName: requestedCustomerName, skipFooterTerms
+      customerId: requestedCustomerId, customerName: requestedCustomerName, skipFooterTerms, calendarAttachment
     });
     context.res = json(200, sent);
   } catch (err) {
@@ -1415,7 +1455,7 @@ module.exports = async function (context, req) {
 
 
 async function sendOutboundEmail(context, tenantId, payload) {
-  const { to, subject, message, html, customerId, customerName, skipFooterTerms } = payload;
+  const { to, subject, message, html, customerId, customerName, skipFooterTerms, disableClickTracking, calendarAttachment } = payload;
   const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
   const sender = await getSenderConfig(templateClient, tenantId);
   const config = await getConfigStatus(templateClient, tenantId);
@@ -1431,8 +1471,8 @@ async function sendOutboundEmail(context, tenantId, payload) {
       ? "EMAIL_MODE is azure but ACS_EMAIL_CONNECTION_STRING (or COMMUNICATION_SERVICES_CONNECTION_STRING) or EMAIL_FROM is missing."
       : "EMAIL_MODE is sendgrid but SENDGRID_API_KEY or EMAIL_FROM is missing.");
     const sent = config.mode === "azure"
-      ? await sendViaAzureEmail(to, subject, composed.message, sender, composed.html)
-      : await sendViaSendgrid(to, subject, composed.message, sender, composed.html);
+      ? await sendViaAzureEmail(to, subject, composed.message, sender, composed.html, calendarAttachment)
+      : await sendViaSendgrid(to, subject, composed.message, sender, composed.html, disableClickTracking === true, calendarAttachment);
     simulated = false;
     provider = sent.provider;
     providerMessageId = sent.providerMessageId;

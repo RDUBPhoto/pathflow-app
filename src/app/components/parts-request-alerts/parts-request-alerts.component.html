@@ -1,0 +1,86 @@
+@if (alerts().approvals.length || alerts().denials.length || followUp()) {
+  <div class="parts-alert-list">
+    @if (alerts().approvals.length) {
+      <button type="button" class="parts-alert approval-alert" (click)="open('approvals')">
+        <ui-icon name="package"></ui-icon>
+        <span>Parts requests awaiting approval ({{ alerts().approvals.length }})</span>
+        <ui-icon name="chevron-right"></ui-icon>
+      </button>
+    }
+    @if (alerts().denials.length) {
+      <button type="button" class="parts-alert denial-alert" (click)="open('denials')">
+        <ui-icon name="alert-circle"></ui-icon>
+        <span>Parts requests denied ({{ alerts().denials.length }})</span>
+        <ui-icon name="chevron-right"></ui-icon>
+      </button>
+    }
+    @if (followUp()) {
+      <div class="follow-up">
+        <span role="status">{{ followUp() }}</span>
+        <a routerLink="/parts-requests" [queryParams]="{ view: 'orders' }">Order status</a>
+        <button type="button" class="btn-close app-close-button" aria-label="Dismiss order follow-up" (click)="followUp.set('')"></button>
+      </div>
+    }
+  </div>
+}
+<span class="visually-hidden" role="status">{{ announcement() }}</span>
+
+<ui-modal [isOpen]="!!selected()" [backdropDismiss]="!saving()" (didDismiss)="close()"
+  [label]="isApproval() ? 'Review parts request' : 'Parts request denied'">
+  <ng-template>
+    @if (selected(); as request) {
+      <header class="modal-header">
+        <h2 class="modal-title">{{ isApproval() ? 'Review parts request' : 'Parts request denied' }}</h2>
+        <button type="button" class="btn-close app-close-button" aria-label="Close parts request" title="Close"
+          [disabled]="saving()" (click)="close()"></button>
+      </header>
+      <div class="modal-body">
+        @if (queue().length > 1) {
+          <label class="form-label" for="dashboard-parts-request">Request</label>
+          <select id="dashboard-parts-request" class="form-select mb-3" [disabled]="saving()"
+            [ngModel]="request.id" (ngModelChange)="selectRequest($event)">
+            @for (entry of queue(); track entry.id) {
+              <option [ngValue]="entry.id">{{ entry.job?.number || entry.job?.invoiceNumber || 'Job' }} · {{ entry.urgency }} · {{ entry.lines[0]?.part?.name }}</option>
+            }
+          </select>
+        }
+        <h3 class="mb-1">{{ request.job?.number || request.job?.invoiceNumber || 'Job' }} · {{ request.job?.vehicle || 'Vehicle not set' }}</h3>
+        <p class="text-secondary mb-3">
+          {{ request.job?.invoiceNumber }} @if (request.requester) { · {{ request.requester }} } · {{ request.urgency }}
+        </p>
+        <ul class="request-lines">
+          @for (line of request.lines; track line.part.sku) {
+            <li><span>{{ line.quantity }} × {{ line.part.name }} <small class="text-secondary">{{ line.part.sku }}</small></span>
+              <span>{{ (line.part.unitCost * line.quantity) / 100 | currency }}</span></li>
+          }
+        </ul>
+        <p class="request-total"><span>Parts cost</span><strong>{{ cost(request.lines) / 100 | currency }}</strong></p>
+        @if (request.note) {
+          <p class="request-note"><strong>Requester’s note:</strong> {{ request.note }}</p>
+        }
+        @if (isApproval()) {
+          <label class="form-label" for="dashboard-parts-note">Reply to requester <span class="text-secondary">(required to deny)</span></label>
+          <textarea id="dashboard-parts-note" class="form-control" rows="3" maxlength="500"
+            [disabled]="saving()" [ngModel]="note()" (ngModelChange)="note.set($event)"></textarea>
+        } @else {
+          <div class="denial-reason">
+            <strong>{{ request.decidedBy ? 'Reason from ' + request.decidedBy : 'Denial reason' }}</strong>
+            <p>{{ request.decisionNote }}</p>
+          </div>
+        }
+        @if (error()) {
+          <p class="text-danger mt-3 mb-0" role="alert">{{ error() }}</p>
+        }
+      </div>
+      <footer class="modal-footer">
+        @if (isApproval()) {
+          <button type="button" class="btn btn-outline-danger" [disabled]="saving() || !note().trim()" (click)="submit('deny')">Deny Request</button>
+          <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="submit('approve')">Approve and Order</button>
+        } @else {
+          <a class="btn btn-outline-secondary" routerLink="/parts-requests" [queryParams]="{ view: 'history' }">My Requests</a>
+          <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="submit('acknowledge')">Mark Read</button>
+        }
+      </footer>
+    }
+  </ng-template>
+</ui-modal>

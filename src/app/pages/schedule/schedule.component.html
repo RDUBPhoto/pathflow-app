@@ -126,13 +126,13 @@
   </div>
 </div>
 
-<ui-modal class="appointment-editor-modal" [isOpen]="editorOpen()" (didDismiss)="closeEditor()" label="Appointment">
+<ui-modal class="appointment-editor-modal" [isOpen]="editorOpen()" [backdropDismiss]="!savingAppointment()" (didDismiss)="closeEditor()" label="Appointment">
   <ng-template>
     <header class="ui-header">
       <div class="ui-toolbar">
         <h1 class="ui-title">Appointment</h1>
         <div class="ui-buttons" slot="end">
-          <button class="btn-close app-close-button" type="button" (click)="closeEditor()" aria-label="Close appointment" title="Close appointment"></button>
+          <button class="btn-close app-close-button" type="button" [disabled]="savingAppointment()" (click)="closeEditor()" aria-label="Close appointment" title="Close appointment"></button>
         </div>
       </div>
     </header>
@@ -253,105 +253,19 @@
       </div>
 
     </div>
-    <footer class="ui-footer modal-form-footer">
-      <div class="ui-toolbar">
-        <div class="modal-footer-row">
-          <div class="modal-footer-left">
-            @if (editorId()) {
-              <button class="btn ui-button btn-outline-danger" type="button" (click)="deleteEditor()">Delete</button>
-            }
-          </div>
-          <div class="modal-footer-right">
-            <button class="btn ui-button btn-outline-primary" type="button" (click)="closeEditor()">Cancel</button>
-            <button class="btn ui-button btn-primary" type="button" (click)="saveEditor()" [disabled]="!canSaveEditor()">Save</button>
-          </div>
-        </div>
-        @if (editorValidationError()) {
-          <div class="validation-error footer-validation">{{ editorValidationError() }}</div>
+    <footer class="ui-footer px-2 px-sm-3 py-2">
+      <div class="d-flex align-items-center justify-content-end gap-2">
+        @if (editorId()) {
+          <button class="btn ui-button btn-outline-danger me-auto" type="button" [disabled]="savingAppointment()" (click)="deleteEditor()">Delete</button>
         }
+        <button class="btn ui-button btn-outline-secondary" type="button" [disabled]="savingAppointment()" (click)="closeEditor()">Cancel</button>
+        <button class="btn ui-button btn-primary" type="button" (click)="saveEditor()" [disabled]="!canSaveEditor()">Save</button>
       </div>
-    </footer>
-  </ng-template>
-</ui-modal>
-
-<ui-modal [isOpen]="appointmentInfoModalOpen()" (didDismiss)="closeAppointmentInfoModal()" label="Send Scheduled Info">
-  <ng-template>
-    <header class="ui-header">
-      <div class="ui-toolbar">
-        <h1 class="ui-title">Send Scheduled Info</h1>
-        <div class="ui-buttons" slot="end">
-          <button class="btn-close app-close-button" type="button" (click)="closeAppointmentInfoModal()" aria-label="Close appointment message" title="Close appointment message"></button>
-        </div>
-      </div>
-    </header>
-    <div class="ui-content app-padding app-content appointment-info-modal">
-      <section class="appointment-summary">
-        <div>
-          <span class="summary-label">Customer</span>
-          <strong>{{ appointmentInfoCustomer()?.name || 'Customer' }}</strong>
-        </div>
-        <div>
-          <span class="summary-label">Appointment</span>
-          <strong>{{ appointmentInfoWhenLabel() }}</strong>
-        </div>
-      </section>
-
-      <section class="appointment-channel-panel">
-        <label class="channel-row" [class.disabled]="!appointmentInfoEmailAddress()">
-          <input class="form-check-input"
-            type="checkbox"
-            [ngModel]="appointmentInfoSendEmail()"
-            (ngModelChange)="appointmentInfoSendEmail.set($event)"
-            [disabled]="!appointmentInfoEmailAddress()" />
-          <span>
-            <strong>Email</strong>
-            <small>{{ appointmentInfoEmailAddress() || 'No customer email on file' }}</small>
-          </span>
-        </label>
-        <label class="channel-row" [class.disabled]="!appointmentInfoPhoneNumber()">
-          <input class="form-check-input"
-            type="checkbox"
-            [ngModel]="appointmentInfoSendSms()"
-            (ngModelChange)="appointmentInfoSendSms.set($event)"
-            [disabled]="!appointmentInfoPhoneNumber()" />
-          <span>
-            <strong>SMS</strong>
-            <small>{{ appointmentInfoPhoneNumber() || 'No customer phone on file' }}</small>
-          </span>
-        </label>
-      </section>
-
-      <section class="appointment-message-panel">
-        <label for="schedule-appointment-message">Message</label>
-        <textarea class="form-control"
-          id="schedule-appointment-message"
-          rows="5"
-          [ngModel]="appointmentInfoMessage()"
-          (ngModelChange)="appointmentInfoMessage.set($event)">
-        </textarea>
-      </section>
-
-      <section class="appointment-preview-grid">
-        <div class="appointment-preview">
-          <div class="preview-title">SMS Preview</div>
-          <p>{{ appointmentInfoSmsPreview() }}</p>
-        </div>
-        <div class="appointment-preview">
-          <div class="preview-title">Email Preview</div>
-          <p>{{ appointmentInfoEmailPreview() }}</p>
-        </div>
-      </section>
-
-      @if (appointmentInfoError()) {
-        <p class="appointment-error">{{ appointmentInfoError() }}</p>
+      @if (editorError()) {
+        <div class="validation-error" role="alert">{{ editorError() }}</div>
+      } @else if (editorValidationError()) {
+        <div class="validation-error">{{ editorValidationError() }}</div>
       }
-
-      <div class="appointment-actions">
-        <button class="btn ui-button btn-outline-primary" type="button" (click)="closeAppointmentInfoModal()">Skip for now</button>
-        <button class="btn ui-button btn-primary" type="button" [disabled]="!appointmentInfoCanSend()" (click)="sendAppointmentInfo()">
-          {{ appointmentInfoSending() ? 'Sending...' : 'Send Info' }}
-        </button>
-      </div>
-    </div>
+    </footer>
   </ng-template>
 </ui-modal>

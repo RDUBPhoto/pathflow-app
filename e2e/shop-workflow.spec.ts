@@ -98,6 +98,109 @@ test('dashboard lanes give long customer and vehicle details room to wrap', asyn
   expect(await board.evaluate(element => element.scrollWidth)).toBe(await board.evaluate(element => element.clientWidth));
 });
 
+test('dragging into Scheduled requires an open bay before moving the card', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-19T15:00:00Z'));
+  await page.addInitScript(() => localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+    role: 'admin', email: 'scheduling-bays@example.test', displayName: 'Scheduling QA'
+  })));
+  const customer = { id: 'bay-customer', name: 'Bay Customer', email: 'bay@example.test', phone: '+15125550101', smsConsentStatus: 'opted-out' };
+  let item = { id: 'bay-card', customerId: customer.id, laneId: 'leads', title: customer.name };
+  const appointments = [
+    { id: 'booking', resource: 'lift-a', start: '2026-11-19T09:00:00', end: '2026-11-19T13:00:00' },
+    { id: 'block', resource: 'lift-b', start: '2026-11-19T09:00:00', end: '2026-11-19T13:00:00', isBlocked: true }
+  ];
+  const writes: Record<string, unknown>[] = [];
+  const deliveries: string[] = [];
+  const sentMarks: Record<string, unknown>[] = [];
+  let slotTaken = false;
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    const body = request.method() === 'POST' ? request.postDataJSON() : null;
+    if (pathname === '/api/lanes') return route.fulfill({ json: [{ id: 'leads', name: 'Leads' }, { id: 'scheduled', name: 'Scheduled' }] });
+    if (pathname === '/api/customers') return route.fulfill({ json: [customer] });
+    if (pathname === '/api/workitems') {
+      if (body?.id === item.id) item = { ...item, ...body };
+      return route.fulfill({ json: body ? { ok: true, id: item.id } : [item] });
+    }
+    if (pathname === '/api/schedule') {
+      if (!body) return route.fulfill({ json: appointments });
+      if (body.appointmentInfoSentAt) {
+        sentMarks.push(body);
+        Object.assign(appointments.find(row => row.id === body.id)!, body);
+        return route.fulfill({ json: { ok: true, id: body.id } });
+      }
+      if (!slotTaken) {
+        slotTaken = true;
+        appointments.push({ id: 'late-booking', resource: body.resource, start: body.start, end: body.end });
+        return route.fulfill({ status: 409, json: { error: 'That bay is unavailable for this time.' } });
+      }
+      writes.push(body);
+      appointments.push({ ...body, id: 'new-appointment' });
+      return route.fulfill({ json: { ok: true, id: 'new-appointment' } });
+    }
+    if (body?.message && (pathname === '/api/email' || pathname === '/api/sms')) deliveries.push(pathname);
+    if (pathname === '/api/settings' && searchParams.get('key') === 'schedule.settings') {
+      return route.fulfill({ json: { value: {
+        timeZone: 'America/Chicago', openHour: 7, closeHour: 16,
+        bays: [{ id: 'lift-a', name: 'Lift A' }, { id: 'lift-b', name: 'Lift B' }, { id: 'lift-c', name: 'Lift C' }]
+      } } });
+    }
+    return route.fulfill({ json: { ok: true, value: true, items: [] } });
+  });
+
+  await page.goto('/dashboard');
+  const card = page.locator('[data-work-item-id="bay-card"]');
+  const drop = async () => {
+    const handle = card.locator('.card-drag-handle');
+    const from = (await handle.boundingBox())!;
+    const to = (await page.locator('#scheduled').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + 50, { steps: 20 });
+    await page.mouse.up();
+  };
+  await expect(card).toBeVisible();
+  await drop();
+  const appointment = page.getByRole('dialog', { name: 'Appointment', exact: true });
+  const booked = appointment.getByRole('radio', { name: 'Lift A Booked' });
+  const blocked = appointment.getByRole('radio', { name: 'Lift B Blocked' });
+  const open = appointment.getByRole('radio', { name: 'Lift C Open' });
+  const save = appointment.getByRole('button', { name: 'Save', exact: true });
+  await expect(booked).toBeDisabled();
+  await expect(blocked).toBeDisabled();
+  await expect(open).toBeEnabled();
+  await expect(save).toBeDisabled();
+  await appointment.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Schedule', exact: true })).toBeHidden();
+  await expect(page.locator('#leads').locator(card)).toHaveCount(1);
+  expect(writes).toHaveLength(0);
+
+  await drop();
+  await appointment.locator('input[aria-label="End"]').fill('2026-11-19T14:00');
+  await appointment.locator('input[aria-label="Start"]').fill('2026-11-19T13:00');
+  await appointment.getByRole('radio', { name: 'Lift A Open' }).check();
+  await save.click();
+  await expect(appointment.getByRole('alert')).toHaveText('That bay is unavailable for this time.');
+  await expect(booked).toBeDisabled();
+  await expect(page.locator('#leads').locator(card)).toHaveCount(1);
+  await expect(save).toBeDisabled();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(appointment).toBeInViewport();
+  const fits = await appointment.evaluate(element => element.scrollWidth <= element.clientWidth);
+  expect(fits).toBe(true);
+  await appointment.getByRole('radio', { name: 'Lift B Open' }).check();
+  await save.click();
+  await expect(appointment).toBeHidden();
+  await expect(page.locator('#scheduled').locator(card)).toHaveCount(1);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ customerId: customer.id, resource: 'lift-b', start: '2026-11-19T13:00:00' });
+  await expect.poll(() => sentMarks.length).toBe(1);
+  expect(deliveries).toEqual(['/api/email']);
+  await expect(card.getByRole('button', { name: 'Send scheduled info', exact: true })).toHaveCount(0);
+});
+
 test('quotes and invoices fill the page and scroll when a lane grows', async ({ page }) => {
   await page.setViewportSize({ width: 1536, height: 800 });
   await page.addInitScript(() => {
@@ -364,7 +467,8 @@ test.describe('shop time zone', () => {
     const customer = { id: 'shop-time-customer', name: 'Time Zone Fixture', email: 'customer@example.test' };
     let appointment = {
       id: 'shop-time-appointment', customerId: customer.id, resource: 'bay-1', notes: '',
-      start: '2026-11-09T09:00:00', end: '2026-11-09T11:00:00'
+      start: '2026-11-09T09:00:00', end: '2026-11-09T11:00:00',
+      appointmentInfoSentAt: '2026-11-08T18:00:00Z'
     };
     let sentEmail = '';
     await page.route('**/api/**', route => {
@@ -412,10 +516,8 @@ test.describe('shop time zone', () => {
     await expect(editor.locator('input[aria-label="Start"]')).toHaveValue('2026-11-09T09:00');
     await editor.locator('input[aria-label="End"]').fill('2026-11-09T12:00');
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
-    const sendDialog = page.getByRole('dialog', { name: 'Send Scheduled Info', exact: true });
-    await expect(sendDialog).toContainText('9:00 AM PST');
-    await sendDialog.getByRole('button', { name: 'Send Info', exact: true }).click();
     await expect.poll(() => sentEmail).toContain('20261109T170000Z%2F20261109T200000Z');
+    expect(sentEmail).toContain('updated appointment');
     expect(sentEmail).toContain('startdt=2026-11-09T17%3A00%3A00.000Z');
 
     await page.goto(`/schedule?customerId=${customer.id}`);
@@ -804,8 +906,9 @@ test.describe('month scheduling', () => {
       if (url.pathname === '/api/customers') return route.fulfill({ json: [customer] });
       if (url.pathname === '/api/schedule') {
         if (!body) return route.fulfill({ json: appointments });
-        writes.push(body);
-        appointments.push({ ...body, id: 'month-appointment' });
+        if (!body.appointmentInfoSentAt) writes.push(body);
+        if (body.id) Object.assign(appointments.find(item => item.id === body.id), body);
+        else appointments.push({ ...body, id: 'month-appointment' });
         return route.fulfill({ json: { ok: true, id: 'month-appointment' } });
       }
       if (body && (url.pathname === '/api/email' || url.pathname === '/api/sms')) messages.push(url.pathname);
@@ -831,13 +934,27 @@ test.describe('month scheduling', () => {
     expect(writes[0]).toMatchObject({ customerId: customer.id, resource: 'bay-2', notes: 'Created from Month view' });
     expect(writes[0].start).toMatch(/^2026-11-20T09:00/);
     expect(writes[0].end).toMatch(/^2026-11-20T13:00/);
-    await page.getByRole('button', { name: 'Close appointment message', exact: true }).click();
+    await expect.poll(() => messages).toEqual(['/api/email']);
+    await expect.poll(() => appointments[0].appointmentInfoSentCustomerId).toBe(customer.id);
     await month.locator('.month_default_event').filter({ hasText: customer.name }).click();
     await expect(editor.locator('input[aria-label="Start"]')).toHaveValue('2026-11-20T09:00');
     await expect(editor.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('Created from Month view');
     await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-    await editor.getByRole('button', { name: 'Close appointment', exact: true }).click();
+    for (const width of [768, 320]) {
+      await page.setViewportSize({ width, height: 788 });
+      await expect.poll(() => editor.locator('footer').evaluate(footer => {
+        const [remove, cancel, save] = [...footer.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        const bounds = footer.getBoundingClientRect();
+        return Math.abs(remove.top - save.top) < 1 && Math.abs(cancel.top - save.top) < 1 &&
+          remove.left >= bounds.left && save.right <= bounds.right &&
+          cancel.left > remove.right && save.left > cancel.right;
+      })).toBe(true);
+    }
+    await editor.getByRole('textbox', { name: 'Notes', exact: true }).fill('Internal note changed');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editor).toBeHidden();
 
+    await page.setViewportSize({ width: 1280, height: 720 });
     await cell(23).locator('.month_default_cell_header').click();
     await expect(editor.locator('input[aria-label="Start"]')).toHaveValue('2026-11-23T09:00');
     await expect(editor.locator('select[aria-label="Customer"] option:checked')).toHaveText('Unassigned');
@@ -850,8 +967,8 @@ test.describe('month scheduling', () => {
     await cell(25).click({ position: { x: 10, y: 50 } });
     await expect(editor.locator('input[aria-label="Start"]')).toHaveValue('2026-11-25T09:00');
     await editor.getByRole('button', { name: 'Close appointment', exact: true }).click();
-    expect(writes).toHaveLength(1);
-    expect(messages).toEqual([]);
+    expect(writes).toHaveLength(2);
+    expect(messages).toEqual(['/api/email']);
   });
 });
 
@@ -1077,17 +1194,14 @@ test('the invoice lane creates and opens the correct invoice for a returning cus
 
   await page.goto('/dashboard');
   await add.click();
+  await page.getByRole('textbox', { name: 'Search customers' }).fill('New InvoiceCustomer');
   await page.getByRole('button', { name: 'Add New Customer' }).click();
-  await page.route('https://nominatim.openstreetmap.org/**', route => route.fulfill({ json: [] }));
   const customerForm = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Add Customer', exact: true }) });
   await expectCloseAlignment(customerForm.getByRole('button',{name:'Close customer form',exact:true}));
-  for (const [field, value] of Object.entries({
-    'First Name *': 'First-time', 'Last Name *': 'Invoice Customer', 'Phone *': '5125550106',
-    'Email *': 'first-invoice@example.test', 'Address *': '100 Example Street',
-    'Make *': 'Jeep', 'Model *': 'Gladiator', 'Year *': '2024'
-  })) {
-    await customerForm.getByRole('textbox', { name: field, exact: true }).fill(value);
-  }
+  await expect(customerForm.getByRole('textbox', { name: 'First Name *', exact: true })).toHaveValue('New');
+  await expect(customerForm.getByRole('textbox', { name: 'Last Name *', exact: true })).toHaveValue('InvoiceCustomer');
+  await customerForm.getByRole('textbox', { name: 'Phone *', exact: true }).fill('5125550106');
+  await customerForm.getByRole('textbox', { name: 'Email *', exact: true }).fill('first-invoice@example.test');
   await customerForm.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'New Invoice Wizard' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
@@ -1307,8 +1421,10 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     const cards = await (await page.request.get('/api/workitems', { headers })).json();
     const job = cards.find((item: { invoiceId?: string }) => item.invoiceId === invoiceId);
     expect(job).toBeTruthy();
+    const appointmentStart = new Date(Date.now() + 3600000).toISOString();
+    const appointmentEnd = new Date(Date.now() + 7200000).toISOString();
     await post('schedule', {
-      start: new Date(Date.now() + 3600000).toISOString(), end: new Date(Date.now() + 7200000).toISOString(),
+      start: appointmentStart, end: appointmentEnd,
       resource: 'bay-1', customerId, workItemId: job.id
     });
     await page.goto('/dashboard');
@@ -1320,9 +1436,23 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     const appointmentResponse = await appointmentDelivery;
     expect(appointmentResponse.ok()).toBeTruthy();
     expect(appointmentResponse.request().postDataJSON().message).toContain(link.href);
+    expect(appointmentResponse.request().postDataJSON().calendarAppointment).toMatchObject({ start: appointmentStart, end: appointmentEnd });
     await expect(appointmentDialog).toBeHidden();
     await customer.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(customer.getByRole('heading', { name: 'Appointment', exact: true })).toBeVisible();
+    const calendarActions = customer.locator('.appointment');
+    const google = new URL((await calendarActions.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href'))!);
+    const outlook = new URL((await calendarActions.getByRole('link', { name: 'Add to Outlook' }).getAttribute('href'))!);
+    const icalTime = (value: string) => value.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    expect(google.searchParams.get('dates')).toBe(`${icalTime(appointmentStart)}/${icalTime(appointmentEnd)}`);
+    expect(outlook.searchParams.get('startdt')).toBe(appointmentStart);
+    const calendarDownload = customer.waitForEvent('download');
+    await calendarActions.getByRole('button', { name: 'Download calendar file' }).click();
+    const calendarFile = await calendarDownload;
+    expect(calendarFile.suggestedFilename()).toBe('appointment.ics');
+    const ics = await readFile((await calendarFile.path())!, 'utf8');
+    expect(ics).toContain(`DTSTART:${icalTime(appointmentStart)}\r\nDTEND:${icalTime(appointmentEnd)}\r\n`);
+    expect(ics).not.toContain(link.hash.slice(1));
     await expect(customer.getByRole('heading', { name: 'Payment history', exact: true })).toBeVisible();
     await expect(timeline.locator('[aria-current="step"]')).toContainText('Scheduled');
     await downloadPdf(customer, customer.getByRole('button', { name: 'Download receipt' }), /^receipt-.*\.pdf$/);
@@ -1343,6 +1473,27 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     await downloadPdf(customer, timeline.getByRole('button', { name: /^Receipt ·/ }), /^receipt-.*\.pdf$/);
     await expect(customer.getByText('Paperwork is available through', { exact: false })).toBeVisible();
     await expect(customer.getByRole('link', { name: 'Pay Invoice', exact: true })).toHaveCount(0);
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const staffViewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/customers/${customerId}`);
+    await page.getByRole('button', { name: 'Customer Portal', exact: true }).click();
+    const profilePortal = page.getByRole('dialog', { name: 'Customer Portal', exact: true });
+    const visit = profilePortal.getByRole('combobox', { name: 'Visit', exact: true });
+    await expect(visit.locator('option')).toHaveCount(3);
+    await visit.selectOption(invoiceId);
+    await expect(profilePortal.getByRole('textbox', { name: 'Visit link' })).toHaveValue(link.href);
+    await profilePortal.getByRole('button', { name: 'Copy link', exact: true }).click();
+    await expect(profilePortal.getByRole('status')).toHaveText('Link copied.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link.href);
+    const otherCustomer = await page.request.post('/api/customer-portal', { headers, data: {
+      action: 'issue', documentId: invoiceId, expectedCustomerId: randomUUID()
+    } });
+    expect(otherCustomer.status()).toBe(404);
+    await profilePortal.getByRole('button', { name: 'Close customer portal', exact: true }).click();
+
+    await page.setViewportSize(staffViewport);
     await page.goto(invoicePath);
     await page.getByRole('button', { name: 'Customer Portal', exact: true }).click();
     const access = page.getByRole('dialog', { name: 'Customer Portal' });

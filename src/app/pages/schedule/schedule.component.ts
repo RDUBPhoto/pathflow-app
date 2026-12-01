@@ -13,16 +13,11 @@ import { AppSettingsApiService } from '../../services/app-settings-api.service';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { toLocalDateTimeInput, toLocalDateTimeStorage } from '../../utils/datetime-local';
 import {
-  DEFAULT_SHOP_TIME_ZONE, formatShopAppointment, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY,
-  shopCalendarIso, shopTimeMillis, shopWallTime
+  DEFAULT_SHOP_TIME_ZONE, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY, shopTimeMillis, shopWallTime
 } from '../../utils/shop-time';
 import { UserScopedSettingsService } from '../../services/user-scoped-settings.service';
 import { InvoicesDataService, InvoiceDetail } from '../../services/invoices-data.service';
-import { CustomerPortalApi } from '../../services/customer-portal-api.service';
-import { SmsApiService } from '../../services/sms-api.service';
-import { EmailApiService } from '../../services/email-api.service';
-import { BusinessProfileService } from '../../services/business-profile.service';
-import { firstValueFrom } from 'rxjs';
+import { AppointmentInfoService } from '../../services/appointment-info.service';
 
 type UICustomer = Customer & {
   vehicleYear?: string;
@@ -123,13 +118,6 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
   editorRepeatCount = signal(1);
   editorError = signal('');
   private editorInitialSnapshot = signal('');
-  appointmentInfoModalOpen = signal(false);
-  appointmentInfoSchedule = signal<ScheduleItem | null>(null);
-  appointmentInfoSendEmail = signal(true);
-  appointmentInfoSendSms = signal(true);
-  appointmentInfoMessage = signal('');
-  appointmentInfoSending = signal(false);
-  appointmentInfoError = signal('');
 
   settingsOpen = signal(false);
   settingsBays = signal<Bay[]>([]);
@@ -477,10 +465,7 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     private settingsApi: AppSettingsApiService,
     private userSettings: UserScopedSettingsService,
     private invoicesData: InvoicesDataService,
-    private smsApi: SmsApiService,
-    private emailApi: EmailApiService,
-    private businessProfile: BusinessProfileService,
-    private customerPortal: CustomerPortalApi,
+    private appointmentInfo: AppointmentInfoService,
     private route: ActivatedRoute
   ) {
     this.loadPersistedSettings();
@@ -1128,7 +1113,7 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
         this.editorOpen.set(false);
         this.loadAll();
         this.setStatusSuccess('Appointment scheduled from suggested slot.');
-        if (firstCreatedSchedule) this.queueAppointmentInfoPrompt(firstCreatedSchedule);
+        if (firstCreatedSchedule) this.sendSavedAppointmentInfo(firstCreatedSchedule);
         return;
       }
 
@@ -1509,6 +1494,7 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
   }
 
   saveEditor() {
+    if (this.savingAppointment()) return;
     const validationMessage = this.editorValidationError();
     if (validationMessage) {
       this.editorError.set(validationMessage);
@@ -1533,333 +1519,60 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
 
     const base = { start, end, resource, customerId, isBlocked, title, notes, partRequests };
     const id = this.editorId();
+    const saveError = (err: { error?: { error?: string } }) => {
+      this.savingAppointment.set(false);
+      this.editorError.set(err.error?.error || 'Could not save appointment. Try again.');
+    };
+    this.savingAppointment.set(true);
 
     if (id) {
       const existing = this.items().find(item => String(item.id || '') === String(id)) || null;
       this.scheduleApi.update({ id, ...base }).subscribe({
         next: () => {
+          this.savingAppointment.set(false);
           this.loadAll();
           this.editorOpen.set(false);
           this.setStatusSuccess('Appointment saved.');
-          this.queueAppointmentInfoPrompt({
-            id,
-            ...base,
-            appointmentInfoSentAt: existing?.appointmentInfoSentAt || '',
-            appointmentInfoSentVia: existing?.appointmentInfoSentVia || '',
-            appointmentInfoMessage: existing?.appointmentInfoMessage || '',
-            appointmentInfoSentScheduleStart: existing?.appointmentInfoSentScheduleStart || '',
-            appointmentInfoSentScheduleEnd: existing?.appointmentInfoSentScheduleEnd || '',
-            appointmentInfoSentResource: existing?.appointmentInfoSentResource || ''
-          });
+          this.sendSavedAppointmentInfo({ ...existing, id, ...base }, existing);
         },
-        error: () => {
-          this.editorError.set('Could not save appointment. Try again.');
-          this.setStatusError('Could not save appointment.');
-        }
+        error: saveError
       });
       return;
     }
 
-    let firstCreatedSchedule: ScheduleItem | null = null;
-    const createOne = (s: string, e: string) =>
-      this.scheduleApi.create({ ...base, start: s, end: e }).subscribe({
-        next: res => {
-          if (!firstCreatedSchedule) {
-            firstCreatedSchedule = {
-              id: String(res?.id || ''),
-              ...base,
-              start: s,
-              end: e
-            };
-            this.queueAppointmentInfoPrompt(firstCreatedSchedule);
+    this.scheduleApi.create(base).subscribe({
+      next: res => {
+        this.savingAppointment.set(false);
+        this.editorOpen.set(false);
+        this.editorPartsSourceHint.set('');
+        if (customerId && customerId === this.planningCustomerId()) this.clearPlanningCustomer();
+        this.setStatusSuccess('Appointment saved.');
+        this.sendSavedAppointmentInfo({ id: String(res?.id || ''), ...base });
+        this.loadAll();
+        if (repeatEvery > 0 && repeatCount > 1) {
+          const s0 = new DayPilot.Date(start);
+          const e0 = new DayPilot.Date(end);
+          for (let i = 1; i < repeatCount; i++) {
+            const offset = repeatEvery * i;
+            this.scheduleApi.create({ ...base, start: s0.addDays(offset).toString(), end: e0.addDays(offset).toString() }).subscribe({
+              next: () => this.loadAll(),
+              error: () => this.setStatusError('Appointment saved, but at least one repeat could not be booked.')
+            });
           }
-          this.loadAll();
-        },
-        error: () => {
-          this.editorError.set('Could not save appointment. Try again.');
-          this.setStatusError('Could not save appointment.');
         }
-      });
-
-    createOne(start, end);
-    if (!id && customerId && customerId === this.planningCustomerId()) {
-      this.clearPlanningCustomer();
-    }
-
-    if (repeatEvery > 0 && repeatCount > 1) {
-      const s0 = new DayPilot.Date(start);
-      const e0 = new DayPilot.Date(end);
-      for (let i = 1; i < repeatCount; i++) {
-        const offset = repeatEvery * i;
-        const s = s0.addDays(offset);
-        const e = e0.addDays(offset);
-        createOne(s.toString(), e.toString());
-      }
-    }
-
-    this.editorOpen.set(false);
-    this.editorPartsSourceHint.set('');
-    this.setStatusSuccess('Appointment saved.');
-  }
-
-  private queueAppointmentInfoPrompt(schedule: ScheduleItem): void {
-    if (!schedule || schedule.isBlocked || !String(schedule.customerId || '').trim()) return;
-    if (this.isAppointmentInfoCurrent(schedule)) return;
-    window.setTimeout(() => this.openAppointmentInfoPrompt(schedule), 180);
-  }
-
-  private openAppointmentInfoPrompt(schedule: ScheduleItem): void {
-    const customer = this.customerForSchedule(schedule);
-    if (!customer) return;
-    this.appointmentInfoSchedule.set(schedule);
-    this.appointmentInfoSendEmail.set(!!String(customer.email || '').trim());
-    this.appointmentInfoSendSms.set(!!String(customer.phone || '').trim());
-    this.appointmentInfoMessage.set(this.defaultAppointmentInfoMessage(schedule));
-    this.appointmentInfoError.set('');
-    this.appointmentInfoModalOpen.set(true);
-  }
-
-  closeAppointmentInfoModal(): void {
-    if (this.appointmentInfoSending()) return;
-    this.appointmentInfoModalOpen.set(false);
-    this.appointmentInfoSchedule.set(null);
-    this.appointmentInfoError.set('');
-  }
-
-  appointmentInfoCustomer(): UICustomer | null {
-    const schedule = this.appointmentInfoSchedule();
-    return schedule ? this.customerForSchedule(schedule) : null;
-  }
-
-  appointmentInfoEmailAddress(): string {
-    return String(this.appointmentInfoCustomer()?.email || '').trim();
-  }
-
-  appointmentInfoPhoneNumber(): string {
-    return String(this.appointmentInfoCustomer()?.phone || '').trim();
-  }
-
-  appointmentInfoWhenLabel(): string {
-    const schedule = this.appointmentInfoSchedule();
-    return schedule ? this.appointmentTimeLabel(schedule) : '';
-  }
-
-  appointmentInfoSmsPreview(): string {
-    const message = String(this.appointmentInfoMessage() || '').trim();
-    return message;
-  }
-
-  appointmentInfoEmailPreview(): string {
-    const schedule = this.appointmentInfoSchedule();
-    const message = String(this.appointmentInfoMessage() || '').trim();
-    if (!schedule) return message;
-    return `${message}\n\nAppointment: ${this.appointmentTimeLabel(schedule)}\nGoogle Calendar and Outlook add-to-calendar links will be included.`;
-  }
-
-  appointmentInfoCanSend(): boolean {
-    if (this.appointmentInfoSending()) return false;
-    if (!this.appointmentInfoSchedule()) return false;
-    if (!String(this.appointmentInfoMessage() || '').trim()) return false;
-    return (this.appointmentInfoSendEmail() && !!this.appointmentInfoEmailAddress())
-      || (this.appointmentInfoSendSms() && !!this.appointmentInfoPhoneNumber());
-  }
-
-  private customerForSchedule(schedule: ScheduleItem | null): UICustomer | null {
-    const id = String(schedule?.customerId || '').trim();
-    return id ? (this.customersById()[id] || null) : null;
-  }
-
-  private isAppointmentInfoCurrent(schedule: ScheduleItem | null): boolean {
-    return !!schedule?.appointmentInfoSentAt;
-  }
-
-  private defaultAppointmentInfoMessage(schedule: ScheduleItem): string {
-    const customer = this.customerForSchedule(schedule);
-    const firstName = String(customer?.firstName || customer?.name?.split(/\s+/)[0] || 'there').trim();
-    return `Hi ${firstName}, your appointment with ${this.businessDisplayName()} is ${this.appointmentTimeLabel(schedule)}. If you need to change it, please call us.`;
-  }
-
-  private businessDisplayName(): string {
-    return String(this.businessProfile.companyName() || 'our team').trim() || 'our team';
-  }
-
-  private businessLocation(): string {
-    return String(this.businessProfile.companyAddress() || '').trim();
-  }
-
-  private appointmentTimeLabel(schedule: ScheduleItem): string {
-    return formatShopAppointment(schedule.start, schedule.end, this.shopTimeZone());
-  }
-
-  private calendarDateParam(value: string): string {
-    return shopCalendarIso(value, this.shopTimeZone()).replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  }
-
-  private calendarDetails(schedule: ScheduleItem): string {
-    const customer = this.customerForSchedule(schedule);
-    const vehicle = schedule.vehicle || (customer ? this.vehicleLabel(customer) : '');
-    const lines = [
-      `Appointment with ${this.businessDisplayName()}.`,
-      customer?.name ? `Customer: ${customer.name}` : '',
-      vehicle ? `Vehicle: ${vehicle}` : '',
-      String(schedule.notes || '').trim() ? `Notes: ${String(schedule.notes || '').trim()}` : '',
-      'Call us if you need to change this appointment.'
-    ];
-    return lines.filter(Boolean).join('\n');
-  }
-
-  private googleCalendarUrl(schedule: ScheduleItem): string {
-    const start = this.calendarDateParam(schedule.start || '');
-    const end = this.calendarDateParam(schedule.end || schedule.start || '');
-    const params = new URLSearchParams({
-      action: 'TEMPLATE',
-      text: `${this.businessDisplayName()} appointment`,
-      dates: `${start}/${end}`,
-      details: this.calendarDetails(schedule),
-      location: this.businessLocation()
+      },
+      error: saveError
     });
-    return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
-  private outlookCalendarUrl(schedule: ScheduleItem): string {
-    const timeZone = this.shopTimeZone();
-    const params = new URLSearchParams({
-      path: '/calendar/action/compose',
-      rru: 'addevent',
-      subject: `${this.businessDisplayName()} appointment`,
-      startdt: shopCalendarIso(schedule.start, timeZone),
-      enddt: shopCalendarIso(schedule.end || schedule.start, timeZone),
-      body: this.calendarDetails(schedule),
-      location: this.businessLocation()
+  private sendSavedAppointmentInfo(schedule: ScheduleItem, previous: ScheduleItem | null = null): void {
+    const customer = this.customersById()[schedule.customerId || ''] || null;
+    void this.appointmentInfo.sendAfterSave(schedule, previous, customer, this.shopTimeZone()).then(result => {
+      if (result.patch) this.items.update(rows => rows.map(item => item.id === schedule.id ? { ...item, ...result.patch } : item));
+      if (!result.message) return;
+      if (result.warning) this.setStatusError(result.message);
+      else this.setStatusSuccess(result.message);
     });
-    return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
-  }
-
-  private appointmentEmailHtml(message: string, schedule: ScheduleItem, portalUrl: string): string {
-    const customer = this.customerForSchedule(schedule);
-    const vehicle = schedule.vehicle || (customer ? this.vehicleLabel(customer) : '');
-    const googleUrl = this.googleCalendarUrl(schedule);
-    const outlookUrl = this.outlookCalendarUrl(schedule);
-    return `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.55;color:#111827;">
-      <p>${this.escapeHtml(message)}</p>
-      <table style="border-collapse:collapse;margin:18px 0;width:100%;max-width:560px;">
-        <tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Appointment</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(this.appointmentTimeLabel(schedule))}</td></tr>
-        ${vehicle ? `<tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Vehicle</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(vehicle)}</td></tr>` : ''}
-        ${this.businessLocation() ? `<tr><td style="padding:8px 10px;border:1px solid #e5e7eb;font-weight:700;">Location</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">${this.escapeHtml(this.businessLocation())}</td></tr>` : ''}
-      </table>
-      ${portalUrl ? `<p><a href="${this.escapeHtml(portalUrl)}">Open your service visit</a></p>` : ''}
-      <p>
-        <a href="${this.escapeHtml(googleUrl)}" style="display:inline-block;margin:0 10px 10px 0;padding:10px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Add to Google Calendar</a>
-        <a href="${this.escapeHtml(outlookUrl)}" style="display:inline-block;margin:0 10px 10px 0;padding:10px 14px;background:#111827;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Add to Outlook Calendar</a>
-      </p>
-    </div>`;
-  }
-
-  async sendAppointmentInfo(): Promise<void> {
-    const schedule = this.appointmentInfoSchedule();
-    const customer = this.appointmentInfoCustomer();
-    if (!schedule || !customer) {
-      this.appointmentInfoError.set('Missing appointment details.');
-      return;
-    }
-    const message = String(this.appointmentInfoMessage() || '').trim();
-    if (!message) {
-      this.appointmentInfoError.set('Enter a message before sending.');
-      return;
-    }
-    if (this.appointmentInfoSending()) return;
-    const sendEmail = this.appointmentInfoSendEmail();
-    const sendSms = this.appointmentInfoSendSms();
-    const email = this.appointmentInfoEmailAddress();
-    const phone = this.appointmentInfoPhoneNumber();
-    if ((sendEmail && !email) || (sendSms && !phone)) {
-      this.appointmentInfoError.set('A selected channel is missing customer contact information.');
-      return;
-    }
-    if (!sendEmail && !sendSms) {
-      this.appointmentInfoError.set('Choose Email, SMS, or both.');
-      return;
-    }
-    this.appointmentInfoSending.set(true);
-    this.appointmentInfoError.set('');
-    const portalUrl = await this.customerPortal.appointmentUrl(schedule.workItemId);
-    const visitMessage = portalUrl ? `\n\nYour visit: ${portalUrl}` : '';
-    const sends: Array<Promise<'email' | 'sms'>> = [];
-    const customerId = String(customer.id || '').trim();
-    const customerName = String(customer.name || '').trim() || 'Customer';
-
-    if (sendEmail) {
-      const plain = `${message}\n\nAppointment: ${this.appointmentTimeLabel(schedule)}\n\nAdd to Google Calendar: ${this.googleCalendarUrl(schedule)}\nAdd to Outlook Calendar: ${this.outlookCalendarUrl(schedule)}${visitMessage}`;
-      sends.push(firstValueFrom(this.emailApi.sendToCustomer({
-        customerId,
-        customerName,
-        to: email,
-        subject: `${this.businessDisplayName()} appointment details`,
-        message: plain,
-        html: this.appointmentEmailHtml(message, schedule, portalUrl),
-        skipFooterTerms: true
-      })).then(() => 'email' as const));
-    }
-
-    if (sendSms) {
-      sends.push(firstValueFrom(this.smsApi.sendToCustomer({
-        customerId,
-        customerName,
-        to: phone,
-        message: message + visitMessage
-      })).then(() => 'sms' as const));
-    }
-
-    const settled = await Promise.allSettled(sends);
-    const sentVia = settled
-      .filter((result): result is PromiseFulfilledResult<'email' | 'sms'> => result.status === 'fulfilled')
-      .map(result => result.value);
-
-    if (!sentVia.length) {
-      const reason = settled.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined;
-      this.appointmentInfoSending.set(false);
-      this.appointmentInfoError.set(String(reason?.reason?.message || reason?.reason || 'Could not send appointment info.'));
-      return;
-    }
-
-    const partialFailure = sentVia.length < sends.length
-      ? (settled.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined)
-      : null;
-
-    try {
-      const sentAt = new Date().toISOString();
-      await firstValueFrom(this.scheduleApi.update({
-        id: schedule.id,
-        appointmentInfoSentAt: sentAt,
-        appointmentInfoSentVia: sentVia.join(','),
-        appointmentInfoMessage: message,
-        appointmentInfoSentScheduleStart: String(schedule.start || ''),
-        appointmentInfoSentScheduleEnd: String(schedule.end || ''),
-        appointmentInfoSentResource: String(schedule.resource || '')
-      }));
-      this.items.update(rows => (rows || []).map(row => String(row.id || '').trim() === String(schedule.id || '').trim()
-        ? {
-            ...row,
-            appointmentInfoSentAt: sentAt,
-            appointmentInfoSentVia: sentVia.join(','),
-            appointmentInfoMessage: message,
-            appointmentInfoSentScheduleStart: String(schedule.start || ''),
-            appointmentInfoSentScheduleEnd: String(schedule.end || ''),
-            appointmentInfoSentResource: String(schedule.resource || '')
-          }
-        : row
-      ));
-      this.appointmentInfoSending.set(false);
-      this.closeAppointmentInfoModal();
-      this.loadAll();
-      this.setStatusSuccess(partialFailure
-        ? `Scheduled info sent by ${sentVia.join(' and ')}. Another channel failed: ${String(partialFailure.reason?.message || partialFailure.reason || 'Unknown error')}.`
-        : 'Scheduled info sent.');
-    } catch (error: any) {
-      this.appointmentInfoError.set(error?.message || 'Sent, but could not update the schedule record.');
-    } finally {
-      this.appointmentInfoSending.set(false);
-    }
   }
 
   deleteEditor() {
@@ -1877,9 +1590,17 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
   }
 
   private updateEventTime(id: string, start: DayPilot.Date, end: DayPilot.Date, resource: string) {
-    this.scheduleApi.update({ id, start: start.toString(), end: end.toString(), resource: String(resource) }).subscribe({
-      next: () => { this.loadAll(); },
-      error: () => this.setStatusError('Could not update appointment.')
+    const existing = this.items().find(item => item.id === id);
+    const slot = { id, start: start.toString(), end: end.toString(), resource: String(resource) };
+    this.scheduleApi.update(slot).subscribe({
+      next: () => {
+        this.loadAll();
+        if (existing) this.sendSavedAppointmentInfo({ ...existing, ...slot }, existing);
+      },
+      error: err => {
+        this.refreshEvents();
+        this.setStatusError(err.error?.error || 'Could not update appointment.');
+      }
     });
   }
 
@@ -2029,7 +1750,10 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     return '';
   }
 
+  readonly savingAppointment = signal(false);
+
   canSaveEditor(): boolean {
+    if (this.savingAppointment()) return false;
     if (this.editorValidationError()) return false;
     // New appointments (no existing id) should be saveable immediately after selecting a suggested slot.
     if (!this.editorId()) return true;

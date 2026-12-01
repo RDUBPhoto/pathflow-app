@@ -31,10 +31,14 @@ module.exports = async function (context, req) {
       context.res = response(actor ? 403 : 401, { error: "Authorized staff session required." });
       return;
     }
-    const { documentId, workItemId, action } = req.body || {};
+    const { documentId, workItemId, action, expectedCustomerId } = req.body || {};
     const canResolveAppointment = action === "issue" && /^[A-Za-z0-9._:-]{1,128}$/.test(workItemId || "");
     if ((typeof documentId !== "string" && !canResolveAppointment) || !["issue", "revoke", "rotate"].includes(action)) {
       context.res = response(400, { error: "Provide a quote or invoice and a valid portal action." });
+      return;
+    }
+    if (expectedCustomerId !== undefined && (typeof expectedCustomerId !== "string" || !expectedCustomerId.trim() || action !== "issue")) {
+      context.res = response(400, { error: "Provide a linked customer to retrieve this visit link." });
       return;
     }
     let id = documentId;
@@ -46,7 +50,7 @@ module.exports = async function (context, req) {
         if (error.statusCode !== 404) throw error;
       }
     }
-    const result = id ? await managePortal(tenant, id, action) : null;
+    const result = id ? await managePortal(tenant, id, action, expectedCustomerId) : null;
     context.res = result ? response(200, result) : response(404, { error: "Save this document and link a customer before sharing the visit." });
   } catch {
     context.log?.error?.("Customer portal request failed.");

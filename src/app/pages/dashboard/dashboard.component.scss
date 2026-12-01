@@ -50,13 +50,17 @@
 }
 
 .board-load-error button:disabled { opacity: .6; cursor: not-allowed; }
-.board-load-error + .board { height: calc(100% - 58px); }
-
 .board {
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0 4px;
+}
+
+@media (min-width: 901px) {
+  .ui-content#board-content { display: flex; flex-direction: column; }
+  .board-load-error { flex: none; }
+  .board { flex: 1 1 auto; height: auto; min-height: 0; }
 }
 
 .lanes {

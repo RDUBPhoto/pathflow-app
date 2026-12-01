@@ -2,6 +2,8 @@ const { TableClient } = require("../_shared/table-client");
 const { randomUUID } = require("crypto");
 const { resolveTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
+const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
+const { schedulePartition } = require("../_shared/appointment-calendar");
 
 const TABLE = "schedule";
 const CUSTOMERS_TABLE = "customers";
@@ -135,6 +137,26 @@ async function getTableClient(conn, tableName) {
   const client = TableClient.fromConnectionString(conn, tableName);
   try { await client.createTable(); } catch (_) {}
   return client;
+}
+
+async function validateBaySlot(client, conn, tenantId, settingsTenantId, slot) {
+  const calendar = makeShopCalendar(await readShopHours(conn, settingsTenantId));
+  const millis = value => calendar.parseAppointment(value)?.getTime() ?? NaN;
+  const start = millis(slot.start);
+  const end = millis(slot.end);
+  if (!(start < end)) return { status: 400, body: { error: "End must be after start." } };
+
+  const resource = slot.resource.replace(/'/g, "''");
+  const iter = client.listEntities({ queryOptions: { filter: `PartitionKey eq '${tenantId}' and resource eq '${resource}'` } });
+  for await (const row of iter) {
+    if (row.rowKey === slot.id) continue;
+    const bayStart = millis(row.start);
+    const bayEnd = Math.min(millis(row.end), millis(row.actualEnd) || Infinity, millis(row.bayReleasedAt) || Infinity);
+    if (bayStart < end && start < bayEnd && bayStart < bayEnd) {
+      return { status: 409, body: { error: "That bay is unavailable for this time. Choose another bay or time." } };
+    }
+  }
+  return null;
 }
 
 async function listNeedsForSchedule(needsClient, tenantId, scheduleId) {
@@ -273,9 +295,7 @@ module.exports = async function (context, req) {
   const method = (req.method || "GET").toUpperCase();
   const id = context.bindingData && context.bindingData.id ? String(context.bindingData.id) : "";
   const resolvedTenantId = resolveTenantId(req, req && req.body ? req.body : {});
-  // Legacy compatibility: existing schedule rows were historically stored in "main".
-  // Keep "primary-location" mapped to that partition until schedule data is fully migrated.
-  const tenantId = resolvedTenantId === "primary-location" ? "main" : resolvedTenantId;
+  const tenantId = schedulePartition(resolvedTenantId);
 
   if (method === "OPTIONS") { context.res = { status: 204 }; return; }
   const principal = await requirePrincipal(context, req);
@@ -312,6 +332,7 @@ module.exports = async function (context, req) {
           appointmentInfoSentScheduleStart: pick(e.appointmentInfoSentScheduleStart),
           appointmentInfoSentScheduleEnd: pick(e.appointmentInfoSentScheduleEnd),
           appointmentInfoSentResource: pick(e.appointmentInfoSentResource),
+          appointmentInfoSentCustomerId: pick(e.appointmentInfoSentCustomerId) || undefined,
           createdAt: pick(e.createdAt),
           updatedAt: pick(e.updatedAt)
         });
@@ -361,6 +382,8 @@ module.exports = async function (context, req) {
       }
 
       if (!rid) {
+        const unavailable = await validateBaySlot(client, conn, tenantId, resolvedTenantId, { start, end, resource });
+        if (unavailable) { context.res = unavailable; return; }
         const rowKey = randomUUID();
         const now = new Date().toISOString();
         const entity = {
@@ -398,13 +421,23 @@ module.exports = async function (context, req) {
           isBlocked,
           partRequests: requestedPartRequests || []
         });
-        context.res = { status: 200, headers: { "content-type": "application/json" }, body: { ok: true, id: rowKey } };
+        context.res = { status: 200, headers: { "content-type": "application/json" }, body: { ok: true, id: rowKey, vehicle: entity.vehicle } };
         return;
       } else {
         let current = null;
         try {
           current = await client.getEntity(tenantId, rid);
-        } catch (_) {}
+        } catch (error) {
+          if (error.statusCode !== 404) throw error;
+          context.res = { status: 404, body: { error: "Appointment not found." } };
+          return;
+        }
+        if ((start && start !== current.start) || (end && end !== current.end) || (resource && resource !== current.resource)) {
+          const unavailable = await validateBaySlot(client, conn, tenantId, resolvedTenantId, {
+            id: rid, start: start || current.start, end: end || current.end, resource: resource || current.resource
+          });
+          if (unavailable) { context.res = unavailable; return; }
+        }
         const effectivePartRequests = requestedPartRequests != null
           ? requestedPartRequests
           : parsePartRequests(current && current.partRequests);
@@ -433,8 +466,27 @@ module.exports = async function (context, req) {
         if (Object.prototype.hasOwnProperty.call(b, "appointmentInfoSentScheduleStart")) patch.appointmentInfoSentScheduleStart = pick(b.appointmentInfoSentScheduleStart).trim();
         if (Object.prototype.hasOwnProperty.call(b, "appointmentInfoSentScheduleEnd")) patch.appointmentInfoSentScheduleEnd = pick(b.appointmentInfoSentScheduleEnd).trim();
         if (Object.prototype.hasOwnProperty.call(b, "appointmentInfoSentResource")) patch.appointmentInfoSentResource = pick(b.appointmentInfoSentResource).trim();
+        if (Object.prototype.hasOwnProperty.call(b, "appointmentInfoSentCustomerId")) {
+          const sentCustomerId = pick(b.appointmentInfoSentCustomerId).trim();
+          if (sentCustomerId !== pick(current.customerId) || patch.appointmentInfoSentScheduleStart !== current.start ||
+              patch.appointmentInfoSentScheduleEnd !== current.end || patch.appointmentInfoSentResource !== current.resource || bool(current.isBlocked)) {
+            context.res = { status: 409, body: { error: "The appointment changed while the message was sending." } };
+            return;
+          }
+          patch.appointmentInfoSentCustomerId = sentCustomerId;
+        } else if (current.appointmentInfoSentAt) {
+          // Anchor legacy sent markers before applying edits so they cannot hide an unsent update.
+          if (!current.appointmentInfoSentCustomerId) patch.appointmentInfoSentCustomerId = pick(current.customerId);
+          if (!current.appointmentInfoSentScheduleStart && !patch.appointmentInfoSentScheduleStart) patch.appointmentInfoSentScheduleStart = pick(current.start);
+          if (!current.appointmentInfoSentScheduleEnd && !patch.appointmentInfoSentScheduleEnd) patch.appointmentInfoSentScheduleEnd = pick(current.end);
+          if (!current.appointmentInfoSentResource && !patch.appointmentInfoSentResource) patch.appointmentInfoSentResource = pick(current.resource);
+        }
         await client.upsertEntity(patch, "Merge");
 
+        if (Object.prototype.hasOwnProperty.call(b, "appointmentInfoSentCustomerId")) {
+          context.res = { status: 200, body: { ok: true, id: rid } };
+          return;
+        }
         await syncScheduleNeeds(conn, tenantId, {
           id: rid,
           start: start || pick(current && current.start),

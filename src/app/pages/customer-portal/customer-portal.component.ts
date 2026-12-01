@@ -7,6 +7,7 @@ import { combineLatest, firstValueFrom } from 'rxjs';
 import { CustomerPortalApi, CustomerVisit, PortalVisitStep } from '../../services/customer-portal-api.service';
 import { QuoteResponseAction, QuoteResponseApiService } from '../../services/quote-response-api.service';
 import { UiIcon } from '../../ui/icons';
+import { appointmentCalendarLinks } from '../../utils/appointment-calendar-links';
 import { downloadPortalDocument, portalDocument, PortalDocumentKind } from './portal-document';
 
 @Component({
@@ -33,6 +34,15 @@ export default class CustomerPortalComponent {
   readonly expandedStep = signal<string | null>(null);
   readonly downloadBusy = signal('');
   readonly downloadError = signal('');
+  readonly calendarLinks = computed(() => {
+    const visit = this.visit();
+    if (!visit?.appointment) return null;
+    return appointmentCalendarLinks({
+      ...visit.appointment,
+      title: visit.businessName ? `${visit.businessName} appointment` : 'Service appointment',
+      location: visit.businessContact?.address
+    });
+  });
   private loadGeneration = 0;
 
   constructor() {
@@ -129,6 +139,17 @@ export default class CustomerPortalComponent {
     } finally {
       this.downloadBusy.set('');
     }
+  }
+
+  downloadCalendar(file: string): void {
+    const url = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'appointment.ics';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   private errorMessage(error: unknown, fallback: string): string {

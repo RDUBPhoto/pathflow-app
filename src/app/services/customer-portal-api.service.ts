@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { InvoicesDataService } from './invoices-data.service';
+import { TenantContextService } from './tenant-context.service';
+import { environment } from '../../environments/environment';
 
 type PortalLine = { description: string; quantity: number; total: number; subtotal?: number; unitPrice?: number };
 export type PortalPayment = { kind: string; date: string; amount: number; reference?: string };
@@ -22,7 +24,7 @@ export type CustomerVisit = {
   progress: string;
   status: 'active' | 'read-only';
   expiresAt: string;
-  appointment: { start: string; end: string; timeZone: string } | null;
+  appointment: { start: string; end: string; timeZone: string; calendarFile?: string } | null;
   activity: PortalActivity[];
   timeline: PortalVisitStep[];
   quote: (PortalDocument & { stage: string; canRespond: boolean }) | null;
@@ -40,6 +42,7 @@ type PortalAccess = {
 export class CustomerPortalApi {
   private readonly http = inject(HttpClient);
   private readonly documents = inject(InvoicesDataService);
+  private readonly tenant = inject(TenantContextService);
 
   read(tenantId: string, token: string) {
     return firstValueFrom(this.http.get<CustomerVisit>('/api/customer-portal', {
@@ -47,11 +50,16 @@ export class CustomerPortalApi {
     }));
   }
 
-  async manage(documentId: string, action: 'issue' | 'rotate' | 'revoke'): Promise<PortalAccess> {
+  async manage(documentId: string, action: 'issue' | 'rotate' | 'revoke', expectedCustomerId?: string): Promise<PortalAccess> {
+    const tenantId = this.tenant.tenantId();
     if (action !== 'revoke') await this.documents.waitForSharedDocument(documentId);
-    return firstValueFrom(this.http.post<PortalAccess>('/api/customer-portal', { documentId, action }, {
-      headers: { 'x-skip-action-toast': '1' }
+    return firstValueFrom(this.http.post<PortalAccess>('/api/customer-portal', { documentId, action, expectedCustomerId }, {
+      headers: { 'x-tenant-id': tenantId, 'x-skip-action-toast': '1' }
     }));
+  }
+
+  shareUrl(path: string): string {
+    return new URL(path, environment.publicAppUrl || window.location.origin).href;
   }
 
   async issueLink(documentId: string): Promise<string> {

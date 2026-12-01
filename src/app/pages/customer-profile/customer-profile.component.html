@@ -73,17 +73,25 @@
     </div>
 
     <div class="hero-actions-wrap">
-      @if (!isMobileLayout()) {
+      @if (customerId() || !isMobileLayout()) {
         <div class="hero-actions">
-          <button class="btn ui-button btn-primary" type="button" (click)="saveCustomer()" [disabled]="saving() || loading() || !canSaveCustomer()">
-            @if (saving()) {
-              <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
-            }
-            @if (!saving()) {
-              <ui-icon name="device-floppy" slot="start"></ui-icon>
-            }
-            {{ saving() ? 'Saving...' : 'Save Customer' }}
-          </button>
+          @if (customerId()) {
+            <button class="btn ui-button btn-outline-secondary" type="button" (click)="openCustomerPortal()" [disabled]="loading()">
+              <ui-icon name="link" aria-hidden="true"></ui-icon>
+              Customer Portal
+            </button>
+          }
+          @if (!isMobileLayout()) {
+            <button class="btn ui-button btn-primary" type="button" (click)="saveCustomer()" [disabled]="saving() || loading() || !canSaveCustomer()">
+              @if (saving()) {
+                <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+              }
+              @if (!saving()) {
+                <ui-icon name="device-floppy" slot="start"></ui-icon>
+              }
+              {{ saving() ? 'Saving...' : 'Save Customer' }}
+            </button>
+          }
         </div>
       }
       @if (status()) {
@@ -1125,6 +1133,54 @@
   }
 
 </div>
+
+<ui-modal [isOpen]="portalOpen()" (didDismiss)="closeCustomerPortal()" label="Customer Portal">
+  <ng-template>
+    <header class="ui-header">
+      <div class="ui-toolbar">
+        <h2 class="ui-title">Customer Portal</h2>
+        <button class="btn-close app-close-button" type="button" (click)="closeCustomerPortal()" aria-label="Close customer portal" title="Close customer portal"></button>
+      </div>
+    </header>
+    <div class="ui-content app-padding">
+      @if (portalDocuments().length) {
+        <label class="form-label" for="profile-portal-document">Visit</label>
+        <select id="profile-portal-document" class="form-select" [ngModel]="portalDocumentId()" (ngModelChange)="loadPortalLink($event)">
+          <option value="">Choose a quote or invoice</option>
+          @for (doc of portalDocuments(); track doc.id) {
+            <option [value]="doc.id">
+              {{ doc.invoiceNumber || (doc.documentType === 'quote' ? 'Quote' : 'Invoice') }}
+              {{ doc.vehicle && doc.vehicle !== 'Vehicle TBD' ? ' · ' + doc.vehicle : '' }}
+              {{ doc.stage === 'draft' ? ' (Draft)' : '' }}
+            </option>
+          }
+        </select>
+        @if (portalBusy()) { <p class="text-secondary mt-3 mb-0" role="status">Loading visit link...</p> }
+        @if (portalError()) { <p class="alert alert-danger mt-3 mb-0" role="alert">{{ portalError() }}</p> }
+        @if (portalUrl(); as url) {
+          <label class="form-label mt-3" for="profile-portal-link">Visit link</label>
+          <input #portalLink id="profile-portal-link" class="form-control" [value]="url" readonly (focus)="portalLink.select()">
+          <div class="d-flex align-items-center justify-content-end flex-wrap gap-2 mt-3">
+            @if (portalFeedback()) { <span class="text-success me-auto" role="status">{{ portalFeedback() }}</span> }
+            <button class="btn ui-button btn-primary" type="button" (click)="copyPortalLink(portalLink)">
+              <ui-icon name="copy" aria-hidden="true"></ui-icon>
+              Copy link
+            </button>
+          </div>
+        } @else if (portalLinkStatus() === 'expired' || portalLinkStatus() === 'revoked') {
+          <p class="text-secondary mt-3">This link is {{ portalLinkStatus() }}. Open the document to create a new link.</p>
+          <button class="btn ui-button btn-outline-secondary" type="button" (click)="openPortalDocument()">Open document</button>
+        } @else if (portalError() && portalDocumentId() && !portalBusy()) {
+          <button class="btn ui-button btn-outline-secondary mt-3" type="button" (click)="loadPortalLink(portalDocumentId())">Try again</button>
+        }
+      } @else if (portalDocumentsLoading()) {
+        <p class="text-secondary mb-0" role="status">Loading quotes and invoices...</p>
+      } @else {
+        <p class="text-secondary mb-0">{{ portalDocumentsUnavailable() ? 'Quotes and invoices could not be loaded.' : 'No quotes or invoices linked to this customer yet.' }}</p>
+      }
+    </div>
+  </ng-template>
+</ui-modal>
 
 <ui-modal [isOpen]="deleteModalOpen()" (didDismiss)="cancelDeleteCustomerModal()" label="Delete Customer">
   <ng-template>

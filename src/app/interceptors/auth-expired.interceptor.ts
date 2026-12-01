@@ -7,7 +7,8 @@ import { AuthService } from '../auth/auth.service';
 export const authExpiredInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  if (!isApiRequest(req.url) || isAuthBootstrapRequest(req.url)) return next(req);
+  if (!isApiRequest(req.url) || isAuthBootstrapRequest(req.url) ||
+      req.url === '/api/parts-requests' && req.headers.get('x-parts-staff') === '1') return next(req);
 
   return next(req).pipe(
     catchError((err: unknown) => {

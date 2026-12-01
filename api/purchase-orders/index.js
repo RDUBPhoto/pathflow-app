@@ -1,7 +1,12 @@
 const { TableClient } = require("../_shared/table-client");
+const {
+  effectiveSuppliers, getPart, intersectSuppliers, loadSourcing, readPartSourcing, sourcingError
+} = require("../_shared/inventory-sourcing");
 const { randomUUID } = require("crypto");
 const { resolveTenantId } = require("../_shared/tenant");
-const { requirePrincipal } = require("../_shared/auth");
+const { isLocalDevelopmentRequest, requirePrincipal } = require("../_shared/auth");
+const { replaceRevision } = require("../_shared/parts-request-workflow");
+const { syncSimulatedReceipts } = require("../_shared/parts-request-purchase-order");
 
 const PURCHASE_ORDER_TABLE = "purchaseorders";
 const INVENTORY_TABLE = "inventoryitems";
@@ -118,6 +123,7 @@ function normalizeLine(raw, index) {
     jobNumber: asString(source.jobNumber),
     partName,
     sku,
+    supplierSku: asString(source.supplierSku),
     vendorId: asString(source.vendorId),
     vendor: asString(source.vendor || source.vendorHint || source.supplier),
     qty,
@@ -174,6 +180,7 @@ function toPurchaseOrder(entity) {
     supplier: asString(entity.supplier),
     vendorId: asString(entity.vendorId),
     status: normalizeOrderStatus(entity.status),
+    ...(entity.simulated === true ? { simulated: true, receiptSyncPending: entity.receiptSyncPending === true } : {}),
     currency: asString(entity.currency) || "USD",
     note: asString(entity.note),
     lines,
@@ -374,6 +381,65 @@ async function listInventoryItems(inventoryClient, tenantId) {
 
 function skuKey(value) {
   return asString(value).toLowerCase();
+}
+
+async function orderSourcing(clients, tenantId, lines) {
+  const policy = await loadSourcing(tenantId);
+  if (!policy.brands.size) return { allowedSuppliers: null, tagged: new Map() };
+  let bySku;
+  const tagged = new Map();
+  for (const [index, line] of lines.entries()) {
+    const need = line.needId ? await getPart(clients.needsClient, tenantId, line.needId) : null;
+    const itemId = asString(need?.relatedInventoryItemId || line.relatedInventoryItemId || line.itemId);
+    const key = skuKey(need?.sku || line.sku);
+    let item = itemId ? await getPart(clients.inventoryClient, tenantId, itemId) : null;
+    if (!item && key) {
+      if (!bySku) {
+        bySku = new Map();
+        for (const row of await listInventoryItems(clients.inventoryClient, tenantId)) {
+          const rowSku = skuKey(row.sku);
+          if (!rowSku) continue;
+          const matches = bySku.get(rowSku) || [];
+          matches.push(row);
+          bySku.set(rowSku, matches);
+        }
+      }
+      const matches = bySku.get(key) || [];
+      if (matches.length > 1 && matches.some(row => row.brandId)) {
+        throw sourcingError(`"${line.partName}" matches multiple catalog parts. Link the correct part before ordering.`, 409);
+      }
+      item = matches.length === 1 ? matches[0] : null;
+    }
+    if (!item?.brandId) continue;
+    tagged.set(index, { item, suppliers: effectiveSuppliers(readPartSourcing(item), policy) });
+  }
+  return { allowedSuppliers: intersectSuppliers([...tagged.values()].map(entry => entry.suppliers)), tagged };
+}
+
+function applyOrderSourcing(lines, policy, vendorId, mustChoose = false) {
+  if (!policy.allowedSuppliers) return null;
+  const vendor = policy.allowedSuppliers.find(candidate => candidate.id === vendorId);
+  if (!vendor && (vendorId || mustChoose)) {
+    const message = !policy.allowedSuppliers.length
+      ? "These parts have no eligible supplier in common. Check the brand rules or split the PO."
+      : "Choose a supplier allowed for all tagged parts on this purchase order.";
+    throw sourcingError(message);
+  }
+  return {
+    vendorId: vendor?.id || "",
+    supplier: vendor?.name || "Unassigned Supplier",
+    lines: lines.map((line, index) => {
+      const entry = policy.tagged.get(index);
+      const supplierSku = entry?.suppliers.find(candidate => candidate.id === vendorId)?.supplierSku || "";
+      return {
+        ...line,
+        ...(entry ? { itemId: entry.item.rowKey, relatedInventoryItemId: entry.item.rowKey, sku: asString(entry.item.sku) || line.sku } : {}),
+        vendorId: vendor?.id || "",
+        vendor: vendor?.name || "",
+        supplierSku
+      };
+    })
+  };
 }
 
 async function applyInventoryAdjustments(inventoryClient, tenantId, lines, mode) {
@@ -796,16 +862,26 @@ module.exports = async function (context, req) {
     const purchaseClient = await getTableClient(PURCHASE_ORDER_TABLE);
     const inventoryClient = await getTableClient(INVENTORY_TABLE);
     const needsClient = await getTableClient(NEEDS_TABLE);
+    const resolveSourcing = lines => orderSourcing({ inventoryClient, needsClient }, tenantId, lines);
 
     if (method === "GET") {
       const id = queryParam(req, "id");
       const status = asString(queryParam(req, "status")).toLowerCase();
       if (id) {
+        let entity;
         try {
-          const entity = await purchaseClient.getEntity(tenantId, id);
-          context.res = json(200, { ok: true, order: toPurchaseOrder(entity) });
-        } catch (_) {
+          entity = await purchaseClient.getEntity(tenantId, id);
+        } catch (error) {
+          if (error.statusCode !== 404) throw error;
           context.res = json(404, { error: "Purchase order not found." });
+          return;
+        }
+        const order = toPurchaseOrder(entity);
+        if (queryParam(req, "scope") === "suppliers" && order.status === "draft") {
+          const { allowedSuppliers } = await resolveSourcing(order.lines);
+          context.res = json(200, { ok: true, allowedSuppliers: allowedSuppliers?.map(({ id, name }) => ({ id, name })) ?? null });
+        } else {
+          context.res = json(200, { ok: true, order });
         }
         return;
       }
@@ -842,8 +918,10 @@ module.exports = async function (context, req) {
         return;
       }
 
-      const supplier = asString(body.supplier || lines[0].vendor) || "Unassigned Supplier";
-      const vendorId = asString(body.vendorId || lines[0].vendorId);
+      const sourced = applyOrderSourcing(lines, await resolveSourcing(lines), asString(body.vendorId));
+      if (sourced) lines = sourced.lines;
+      const supplier = sourced?.supplier ?? (asString(body.supplier || lines[0].vendor) || "Unassigned Supplier");
+      const vendorId = sourced?.vendorId ?? asString(body.vendorId || lines[0].vendorId);
       const note = asString(body.note);
       const currency = asString(body.currency || "USD").toUpperCase();
       const id = randomUUID();
@@ -897,14 +975,17 @@ module.exports = async function (context, req) {
         return;
       }
 
-      const lines = body.lines != null ? parseLines(body.lines) : current.lines;
+      let lines = body.lines != null ? parseLines(body.lines) : current.lines;
       if (!lines.length) {
         context.res = json(400, { error: "At least one line is required." });
         return;
       }
 
-      const supplier = asString(body.supplier) || current.supplier;
-      const vendorId = Object.prototype.hasOwnProperty.call(body, "vendorId") ? asString(body.vendorId) : asString(current.vendorId);
+      const requestedVendorId = Object.prototype.hasOwnProperty.call(body, "vendorId") ? asString(body.vendorId) : asString(current.vendorId);
+      const sourced = applyOrderSourcing(lines, await resolveSourcing(lines), requestedVendorId);
+      if (sourced) lines = sourced.lines;
+      const supplier = sourced?.supplier ?? (asString(body.supplier) || current.supplier);
+      const vendorId = sourced?.vendorId ?? requestedVendorId;
       const note = Object.prototype.hasOwnProperty.call(body, "note") ? asString(body.note) : current.note;
       const currency = asString(body.currency || current.currency || "USD").toUpperCase();
       const now = new Date().toISOString();
@@ -955,6 +1036,10 @@ module.exports = async function (context, req) {
       }
 
       const order = toPurchaseOrder(existing);
+      if (order.simulated) {
+        context.res = json(400, { error: "Simulated purchase orders do not use carrier tracking." });
+        return;
+      }
       if (!["draft", "ordered", "received"].includes(order.status)) {
         context.res = json(400, { error: "Purchase order tracking can only be updated on active orders." });
         return;
@@ -1000,6 +1085,10 @@ module.exports = async function (context, req) {
       }
 
       const order = toPurchaseOrder(existing);
+      if (order.simulated) {
+        context.res = json(400, { error: "Simulated purchase orders do not use carrier tracking." });
+        return;
+      }
       if (!["draft", "ordered", "received"].includes(order.status)) {
         context.res = json(400, { error: "Purchase order tracking can only be refreshed on active orders." });
         return;
@@ -1050,8 +1139,9 @@ module.exports = async function (context, req) {
         return;
       }
 
+      const sourced = applyOrderSourcing(order.lines, await resolveSourcing(order.lines), order.vendorId, true);
       const now = new Date().toISOString();
-      const submittedLines = order.lines.map(line => ({
+      const submittedLines = (sourced?.lines ?? order.lines).map(line => ({
         ...line,
         status: asNumber(line.qtyReceived, 0) >= asNumber(line.qty, 0)
           ? "received"
@@ -1062,6 +1152,7 @@ module.exports = async function (context, req) {
           partitionKey: tenantId,
           rowKey: id,
           status: "ordered",
+          ...(sourced ? { supplier: sourced.supplier, vendorId: sourced.vendorId } : {}),
           linesJson: JSON.stringify(submittedLines),
           submittedAt: now,
           updatedAt: now
@@ -1072,16 +1163,16 @@ module.exports = async function (context, req) {
       const needIds = needIdsFromLines(order.lines);
       if (needIds.length) {
         await updateNeedStates(needsClient, tenantId, needIds, "ordered", id);
-        await updateNeedOrderedQuantities(needsClient, tenantId, order.lines, id);
+        await updateNeedOrderedQuantities(needsClient, tenantId, submittedLines, id);
       }
-      await applyInventoryAdjustments(inventoryClient, tenantId, order.lines, "submit");
+      await applyInventoryAdjustments(inventoryClient, tenantId, submittedLines, "submit");
 
       const saved = await purchaseClient.getEntity(tenantId, id);
       context.res = json(200, { ok: true, order: toPurchaseOrder(saved) });
       return;
     }
 
-    if (op === "receive" || op === "mark-received") {
+    if (op === "receive" || op === "mark-received" || op === "sync-simulated-receipt") {
       const id = asString(body.id);
       if (!id) {
         context.res = json(400, { error: "id is required." });
@@ -1096,6 +1187,55 @@ module.exports = async function (context, req) {
       }
 
       const order = toPurchaseOrder(existing);
+      if (order.simulated) {
+        if (!isLocalDevelopmentRequest(req)) {
+          context.res = json(403, { error: "Simulated receipts are only available in local development." });
+          return;
+        }
+        const now = new Date().toISOString();
+        let saved = existing;
+        const receiptId = asString(body.receiptId).slice(0, 80);
+        const priorIds = asArray(existing.receiptIdsJson);
+        const replay = receiptId && priorIds.includes(receiptId);
+        if (!order.receiptSyncPending && !replay && op !== "sync-simulated-receipt") {
+          if (order.status !== "ordered") {
+            context.res = json(400, { error: "Only ordered purchase orders can be received." });
+            return;
+          }
+          const receipts = receiptRequestsFromBody(body, order.lines)
+            .map(line => ({ ...line, receiveQty: Math.floor(line.receiveQty) }))
+            .filter(line => line.receiveQty > 0);
+          if (!receipts.length) {
+            context.res = json(400, { error: "Enter a whole quantity of at least one part to receive." });
+            return;
+          }
+          const lines = applyReceiptsToLines(order.lines, receipts);
+          const complete = lines.every(line => line.qtyReceived >= line.qty);
+          saved = await replaceRevision(purchaseClient, existing, {
+            ...existing, linesJson: JSON.stringify(lines), status: complete ? "received" : "ordered",
+            receivedAt: complete ? now : "", updatedAt: now, receiptSyncPending: true,
+            receiptIdsJson: JSON.stringify(receiptId ? [...priorIds, receiptId] : priorIds)
+          });
+        }
+        if (saved.receiptSyncPending) {
+          try {
+            // Project absolute receipt totals to the linked job, never to shop inventory.
+            const current = await purchaseClient.getEntity(tenantId, id);
+            await syncSimulatedReceipts(needsClient, tenantId, id, parseLinesFromEntity(current), now);
+            saved = current.receiptSyncPending
+              ? await replaceRevision(purchaseClient, current, { ...current, receiptSyncPending: false })
+              : current;
+          } catch (_) {
+            context.log?.warn?.("Simulated receipt was saved; job quantities need to be synced.");
+          }
+        }
+        context.res = json(200, { ok: true, order: toPurchaseOrder(saved) });
+        return;
+      }
+      if (op === "sync-simulated-receipt") {
+        context.res = json(400, { error: "This action is only for simulated receipts." });
+        return;
+      }
       if (order.status !== "ordered") {
         context.res = json(400, { error: "Only ordered purchase orders can be received." });
         return;
@@ -1152,6 +1292,10 @@ module.exports = async function (context, req) {
       }
 
       const order = toPurchaseOrder(existing);
+      if (order.simulated) {
+        context.res = json(400, { error: "A confirmed simulated purchase order cannot be cancelled here." });
+        return;
+      }
       if (!["draft", "ordered"].includes(order.status)) {
         context.res = json(400, { error: "Only draft or ordered purchase orders can be cancelled." });
         return;
@@ -1207,6 +1351,10 @@ module.exports = async function (context, req) {
       }
 
       const order = toPurchaseOrder(existing);
+      if (order.simulated) {
+        context.res = json(400, { error: "A confirmed simulated purchase order cannot be reopened." });
+        return;
+      }
       if (order.status !== "ordered") {
         context.res = json(400, { error: "Only ordered purchase orders can be reopened as drafts." });
         return;
@@ -1274,6 +1422,14 @@ module.exports = async function (context, req) {
 
     context.res = json(400, { error: "Unknown operation." });
   } catch (err) {
+    if (err.sourcing) {
+      context.res = json(err.statusCode, { error: err.message });
+      return;
+    }
+    if ([409, 412].includes(err?.statusCode)) {
+      context.res = json(409, { error: "The purchase order changed. Refresh before receiving again." });
+      return;
+    }
     if (context.log && typeof context.log.error === "function") {
       context.log.error(err);
     }

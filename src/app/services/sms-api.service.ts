@@ -141,6 +141,7 @@ export class SmsApiService {
     customerName?: string;
     to: string;
     message: string;
+    requireOptIn?: boolean;
   }): Observable<SmsSendResponse> {
     return this.http.post<SmsSendResponse>('/api/sms', payload);
   }

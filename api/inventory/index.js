@@ -2,6 +2,10 @@ const { TableClient } = require("../_shared/table-client");
 const { randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal, isLocalDevelopmentRequest } = require("../_shared/auth");
+const {
+  effectiveSuppliers, findBySku, getPart, loadSourcing, partSourcingFields,
+  readPartSourcing, saveBrand, seedSourcingDefaults, sourcingError, updateSourcingFields
+} = require("../_shared/inventory-sourcing");
 
 const INVENTORY_TABLE = "inventoryitems";
 const NEEDS_TABLE = "inventoryneeds";
@@ -162,6 +166,7 @@ function toInventoryItem(entity) {
     id: asString(entity.rowKey),
     name: asString(entity.name),
     sku: asString(entity.sku),
+    ...readPartSourcing(entity),
     vendorId: asString(entity.vendorId),
     vendor: asString(entity.vendor),
     category: asString(entity.category),
@@ -623,7 +628,10 @@ module.exports = async function (context, req) {
       const scope = queryParam(req, "scope").toLowerCase();
       const statusFilter = queryParam(req, "status").toLowerCase();
 
-      const tenantIds = tenantReadCandidates(req, tenantId);
+      const brandId = queryParam(req, "brandId");
+      const allowedVendorId = queryParam(req, "allowedVendorId");
+      const sourcingFilter = scope === "items" && (brandId || allowedVendorId);
+      const tenantIds = sourcingFilter ? [tenantId] : tenantReadCandidates(req, tenantId);
       const listItems = async () => {
         const outByKey = new Map();
         const outByNaturalKey = new Map();
@@ -637,11 +645,13 @@ module.exports = async function (context, req) {
               outByKey.set(key, item);
 
               const naturalKey = `${normalizedSku(item.sku)}::${normalizeKey(item.name)}::${normalizeKey(item.vendor)}`;
-              if (!outByNaturalKey.has(naturalKey)) {
-                outByNaturalKey.set(naturalKey, item);
+              const listKey = sourcingFilter ? key : naturalKey;
+              if (!outByNaturalKey.has(listKey)) {
+                outByNaturalKey.set(listKey, item);
               }
             }
           } catch (error) {
+            if (sourcingFilter) throw error;
             if (context && typeof context.log === "function") {
               context.log(`[inventory] skipping tenant candidate '${activeTenant}' during listItems: ${error && error.message ? error.message : error}`);
             }
@@ -672,7 +682,35 @@ module.exports = async function (context, req) {
       };
 
       if (scope === "items") {
-        context.res = json(200, { ok: true, scope, items: await listItems() });
+        let items = await listItems();
+        if (brandId) items = items.filter(item => item.brandId === brandId);
+        if (allowedVendorId) {
+          const policy = await loadSourcing(tenantId);
+          items = items.filter(item => effectiveSuppliers(item, policy).some(vendor => vendor.id === allowedVendorId));
+        }
+        context.res = json(200, { ok: true, scope, items });
+        return;
+      }
+      if (scope === "brands") {
+        const policy = await loadSourcing(tenantId);
+        const brands = [...policy.brands.values()].sort((a, b) => a.name.localeCompare(b.name));
+        context.res = json(200, { ok: true, brands });
+        return;
+      }
+      if (scope === "sourcing") {
+        const itemId = queryParam(req, "itemId");
+        const sku = queryParam(req, "sku");
+        if (!itemId && !sku) throw sourcingError("Enter a catalog SKU or select a part.");
+        const matches = itemId
+          ? [await getPart(inventoryClient, tenantId, itemId)].filter(Boolean)
+          : await findBySku(inventoryClient, tenantId, sku);
+        if (!matches.length) throw sourcingError("No matching part in this shop's catalog.", 404);
+        if (matches.length > 1) throw sourcingError("More than one part has this SKU. Open sourcing from the part row instead.", 409);
+        const item = toInventoryItem(matches[0]);
+        const policy = await loadSourcing(tenantId);
+        const brand = policy.brands.get(item.brandId) ?? null;
+        const suppliers = effectiveSuppliers(item, policy);
+        context.res = json(200, { ok: true, item, brand, suppliers, needsSetup: suppliers.length === 0 });
         return;
       }
       if (scope === "needs") {
@@ -731,6 +769,50 @@ module.exports = async function (context, req) {
 
     const op = asString(body.op || body.operation || body.action).toLowerCase();
 
+    if (op === "save-brand" || op === "seed-sourcing-defaults") {
+      if (!(principal.userRoles || []).includes("admin")) throw sourcingError("Shop admin access is required.", 403);
+      if (op === "save-brand") {
+        context.res = json(200, { ok: true, brand: await saveBrand(tenantId, body) });
+      } else {
+        await seedSourcingDefaults(tenantId);
+        context.res = json(200, { ok: true });
+      }
+      return;
+    }
+
+    if (op === "bulk-set-brand") {
+      const itemIds = [...new Set(asArray(body.itemIds).map(asString).filter(Boolean))];
+      if (!itemIds.length || itemIds.length > 100) throw sourcingError("Select between 1 and 100 parts per batch.");
+      const policy = await loadSourcing(tenantId);
+      const fields = partSourcingFields({ brandId: body.brandId }, policy);
+      const items = [];
+      const errors = [];
+      for (let i = 0; i < itemIds.length; i += 8) {
+        await Promise.all(itemIds.slice(i, i + 8).map(async id => {
+          try {
+            const entity = await getPart(inventoryClient, tenantId, id);
+            if (!entity) throw sourcingError("Part is not in this shop's catalog.");
+            if (asString(entity.brandId) !== fields.brandId) await updateSourcingFields(inventoryClient, entity, fields);
+            items.push(toInventoryItem(asString(entity.brandId) === fields.brandId ? entity : { ...entity, ...fields }));
+          } catch (error) {
+            errors.push({ id, error: error.sourcing ? error.message : "Could not update this part. Reload and try again." });
+          }
+        }));
+      }
+      context.res = json(200, { ok: true, items, errors });
+      return;
+    }
+
+    if (op === "set-part-sourcing") {
+      const id = asString(body.id);
+      const entity = id ? await getPart(inventoryClient, tenantId, id) : null;
+      if (!entity) throw sourcingError("Part is not in this shop's catalog.", 404);
+      const fields = partSourcingFields(asObject(body.sourcing), await loadSourcing(tenantId));
+      await updateSourcingFields(inventoryClient, entity, fields);
+      context.res = json(200, { ok: true, item: toInventoryItem({ ...entity, ...fields }) });
+      return;
+    }
+
     if (op === "upsertitem" || op === "upsert-item") {
       const requestedId = asString(body.id);
       const id = requestedId || randomUUID();
@@ -739,6 +821,11 @@ module.exports = async function (context, req) {
         ? await findEntityInAnyTenant(inventoryClient, readTenants, requestedId)
         : null;
       const writeTenantId = asString(existingInTenant && existingInTenant.tenantId) || tenantId;
+      let sourcingFields = {};
+      if (Object.prototype.hasOwnProperty.call(body, "sourcing")) {
+        if (writeTenantId !== tenantId) throw sourcingError("Sourcing can only be edited in this shop's catalog.");
+        sourcingFields = partSourcingFields(asObject(body.sourcing), await loadSourcing(tenantId));
+      }
       const now = new Date().toISOString();
       const name = asString(body.name || body.description);
       const sku = asString(body.sku || body.partLaborCode || body.itemCode);
@@ -773,7 +860,8 @@ module.exports = async function (context, req) {
         onOrder: asNumber(body.onOrder),
         unitCost: asNumber(rawUnitCost),
         lastUpdated: now,
-        updatedAt: now
+        updatedAt: now,
+        ...sourcingFields
       };
       if (!asString(body.createdAt)) {
         entity.createdAt = now;
@@ -782,7 +870,7 @@ module.exports = async function (context, req) {
       }
 
       await inventoryClient.upsertEntity(entity, "Merge");
-      context.res = json(200, { ok: true, item: toInventoryItem({ ...entity, rowKey: id }) });
+      context.res = json(200, { ok: true, item: toInventoryItem({ ...existingInTenant?.entity, ...entity }) });
       return;
     }
 
@@ -1201,6 +1289,10 @@ module.exports = async function (context, req) {
 
     context.res = json(400, { error: "Unknown operation." });
   } catch (err) {
+    if (err.sourcing) {
+      context.res = json(err.statusCode, { error: err.message });
+      return;
+    }
     if (context.log && typeof context.log.error === "function") {
       context.log.error(err);
     }

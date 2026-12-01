@@ -171,6 +171,7 @@ type AdminSectionKey =
   | 'sms'
   | 'widget'
   | 'email'
+  | 'backlog'
   | 'integrations';
 
 type AdminSection = {
@@ -502,6 +503,12 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       label: 'Connected Apps',
       description: 'Core and supplier connector status',
       icon: 'settings'
+    },
+    {
+      key: 'backlog',
+      label: 'Product Backlog',
+      description: 'Improvements planned for future releases',
+      icon: 'checks'
     }
   ];
 

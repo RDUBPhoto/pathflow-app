@@ -72,6 +72,19 @@ npm run migrate:table-to-sql
 
 This copies existing data from Azure Table Storage (`STORAGE_CONNECTION_STRING`) into SQL entity storage table `dbo.PathflowEntities`.
 
+## Catalog Supplier Rules
+
+Manage brands in **Parts Catalog > Brands**. Assign a brand on a part or use **Assign brand** on a catalog selection. Parts inherit that brand's supplier rules; a part can restrict the list but cannot add a supplier. A direct-only brand uses its manufacturer. Maintain supplier account numbers in **Parts Catalog > Vendors**.
+
+The authenticated inventory API uses the active workspace:
+
+- `GET /api/inventory?scope=brands` lists brands and their rules.
+- `GET /api/inventory?scope=items&brandId=...&allowedVendorId=...` filters by brand, effective supplier, or both.
+- `GET /api/inventory?scope=sourcing&sku=...` returns eligible suppliers and any supplier-specific SKU. A duplicate SKU returns 409; use `itemId` to select the exact catalog record. Treat `needsSetup` as a stop, not permission to fall back to a legacy supplier.
+- `POST /api/inventory` with `{"op":"seed-sourcing-defaults"}` is an admin-only, opt-in setup for the Exodus 4x4 rules. It does not reassign catalog parts or replace saved rules or account numbers.
+
+Tagged PO lines must share an eligible supplier. Draft selection and submission are checked against current rules. This does not call any supplier to check price, stock, or place orders.
+
 ## Auth Provider Runtime Config (Prod-friendly)
 
 `/api/access?op=auth-config` now exposes safe auth provider flags so login/signup can be controlled by Azure App Settings (without rebuilding frontend).

@@ -2,6 +2,7 @@ import { CanDeactivateFn, Routes } from '@angular/router';
 import { areaAccessGuard, registeredGuard, registrationGuard, roleGuard } from './auth/auth.guards';
 import { customerProfileUnsavedGuard } from './pages/customer-profile/customer-profile.unsaved.guard';
 import InvoiceDetailComponent from './pages/invoice-detail/invoice-detail.component';
+import { environment } from '../environments/environment';
 
 const pendingPublicActionGuard: CanDeactivateFn<{ hasPendingAction(): boolean }> = component =>
   !component.hasPendingAction();
@@ -88,6 +89,44 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./pages/sms-opt-in/sms-opt-in.component').then(m => m.default)
   },
+  ...(environment.features.demoTools ? [
+    ...['parts-requests', 'parts-requests/shop'].map(path => ({
+      path,
+      title: 'Parts Requests | Pathflow',
+      data: { connected: true },
+      canActivate: [registeredGuard],
+      loadComponent: () =>
+        import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
+    })),
+    {
+      path: 'parts-requests/staff',
+      title: 'Staff Parts Requests | Pathflow',
+      data: { connected: true, staffOnly: true },
+      loadComponent: () =>
+        import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
+    },
+    {
+      path: 'parts-requests/setup',
+      title: 'Parts Requests Setup | Pathflow',
+      canActivate: [registeredGuard],
+      loadComponent: () =>
+        import('./pages/parts-requests-preview/parts-requests-setup.component').then(m => m.default)
+    },
+    {
+      path: 'parts-requests/sample',
+      title: 'Parts Requests Sample | Pathflow',
+      loadComponent: () =>
+        import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
+    },
+    {
+      path: 'supplier-lookup',
+      title: 'Supplier Lookup | Pathflow',
+      data: { lookup: true },
+      canActivate: [registeredGuard],
+      loadComponent: () =>
+        import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
+    }
+  ] : []),
   {
     canActivate: [registeredGuard],
     path: '',

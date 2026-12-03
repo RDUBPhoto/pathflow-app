@@ -89,6 +89,14 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./pages/sms-opt-in/sms-opt-in.component').then(m => m.default)
   },
+  {
+    path: 'job-portal',
+    title: 'Job Portal | Pathflow',
+    data: { connected: true, staffOnly: true },
+    canActivate: [registeredGuard],
+    loadComponent: () =>
+      import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
+  },
   ...(environment.features.demoTools ? [
     ...['parts-requests', 'parts-requests/shop'].map(path => ({
       path,
@@ -98,14 +106,14 @@ export const routes: Routes = [
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
     })),
-    ...['job-portal', 'parts-requests/staff'].map(path => ({
-      path,
+    {
+      path: 'parts-requests/staff',
       title: 'Job Portal | Pathflow',
       data: { connected: true, staffOnly: true },
       canActivate: [registeredGuard],
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
-    })),
+    },
     {
       path: 'parts-requests/setup',
       title: 'Job Portal Setup | Pathflow',

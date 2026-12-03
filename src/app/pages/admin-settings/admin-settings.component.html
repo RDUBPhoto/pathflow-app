@@ -614,20 +614,14 @@
                             <span>{{ area.label }}</span>
                           </label>
                         }
-                        @if (jobPortalEnabled) {
-                          @if (user.foreman) {
-                            <span class="area-access-option">Job Portal: Foreman</span>
-                          } @else {
-                            <label class="area-access-option">
-                              <ui-checkbox
-                                [checked]="user.technician === true"
-                                [disabled]="user.status === 'disabled' || isUserAccessSaving(user)"
-                                (controlChange)="setTechnicianAccess(user, $event.detail.checked)">
-                              </ui-checkbox>
-                              <span>Technician (Job Portal)</span>
-                            </label>
-                          }
-                        }
+                        <label class="area-access-option">
+                          <ui-checkbox
+                            [checked]="user.technician === true"
+                            [disabled]="user.status === 'disabled' || isUserAccessSaving(user)"
+                            (controlChange)="setTechnicianAccess(user, $event.detail.checked)">
+                          </ui-checkbox>
+                          <span>Technician (Job Portal)</span>
+                        </label>
                       </div>
                     } @else {
                       <div class="area-access-admin-note">Admin users can access every app area.</div>

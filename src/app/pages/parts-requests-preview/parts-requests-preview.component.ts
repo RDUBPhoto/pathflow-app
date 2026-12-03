@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, injec
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
 import { AuthService } from '../../auth/auth.service';
 import { UiIcon } from '../../ui/icons';
 import { JobAppointment, PartsRequestsApiService, PortalWorkOrder, ShopRequestsState } from './parts-requests-api.service';
@@ -33,6 +34,7 @@ export default class PartsRequestsPreviewComponent implements OnInit {
   readonly connected = this.route.snapshot.data['connected'] === true;
   readonly lookup = this.route.snapshot.data['lookup'] === true;
   readonly staffOnly = this.route.snapshot.data['staffOnly'] === true;
+  readonly jobsOnly = this.staffOnly && !environment.features.demoTools;
   readonly staffShop = this.staffOnly ? this.route.snapshot.queryParamMap.get('shop')?.trim() || this.tenant.tenantId() : undefined;
   readonly staffName = computed(() => this.shop()?.staffName || '');
   readonly portalReady = computed(() => !this.connected || !!this.shop());
@@ -108,7 +110,8 @@ export default class PartsRequestsPreviewComponent implements OnInit {
       const query = this.route.snapshot.queryParamMap;
       this.jobId.set(query.get('job') || '');
       const view = query.get('view');
-      if (view === 'history' || view === 'orders' || view === 'photos' || view === 'request' || view === 'jobs') this.view.set(view);
+      if (view === 'photos' || view === 'jobs' ||
+          (!this.jobsOnly && (view === 'history' || view === 'orders' || view === 'request'))) this.view.set(view);
       if (this.view() === 'jobs') this.openJobId.set(this.jobId());
       void this.reloadShop();
       if (this.staffOnly) {
@@ -142,7 +145,7 @@ export default class PartsRequestsPreviewComponent implements OnInit {
       this.error.set('');
     }
     try {
-      const state = await firstValueFrom(this.api.get(this.staffShop));
+      const state = await firstValueFrom(this.api.get(this.staffShop, this.jobsOnly));
       if (this.destroy.destroyed) return;
       this.shop.set(state);
       this.role.set(state.role);
@@ -224,7 +227,7 @@ export default class PartsRequestsPreviewComponent implements OnInit {
     this.saving.set(true);
     this.error.set('');
     try {
-      const result = await firstValueFrom(this.api.moveLift(job.id, current, next, this.staffShop));
+      const result = await firstValueFrom(this.api.moveLift(job.id, current, next, this.staffShop, this.jobsOnly));
       this.closeLift();
       this.feedback.set(result.warning || 'Lift updated.');
       await this.reloadShop();
@@ -272,11 +275,11 @@ export default class PartsRequestsPreviewComponent implements OnInit {
       if (!this.savedPhoto()) {
         const compressed = await compactJobPhoto(file);
         const dataUrl = await this.attachments.fileToDataUrl(compressed);
-        const saved = await firstValueFrom(this.api.saveJobPhoto(job.id, dataUrl, this.staffShop));
+        const saved = await firstValueFrom(this.api.saveJobPhoto(job.id, dataUrl, this.staffShop, this.jobsOnly));
         this.savedPhoto.set(saved.id);
       }
       if (share) {
-        const result = await firstValueFrom(this.api.shareJobPhoto(job.id, this.savedPhoto(), this.staffShop));
+        const result = await firstValueFrom(this.api.shareJobPhoto(job.id, this.savedPhoto(), this.staffShop, this.jobsOnly));
         this.feedback.set(result.simulated ? 'Photo shared. Mock SMS logged.' : 'Photo shared. Portal link sent.');
       } else {
         this.feedback.set('Photo saved privately to the job.');

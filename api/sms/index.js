@@ -829,13 +829,17 @@ function chooseCanonicalCustomer(current, byPhone) {
   return current;
 }
 
-async function buildCustomerPhoneIndex(customersClient, tenantId) {
+async function buildCustomerPhoneIndex(customersClient, tenantId, unique = false) {
   const out = new Map();
   const safeTenant = escapedFilterValue(tenantId);
   const iter = customersClient.listEntities({ queryOptions: { filter: `PartitionKey eq '${safeTenant}'` } });
   for await (const entity of iter) {
     const customer = normalizedCustomerFromEntity(entity);
     if (!customer || !customer.phoneKey) continue;
+    if (unique && out.has(customer.phoneKey)) {
+      out.set(customer.phoneKey, null);
+      continue;
+    }
     const existing = out.get(customer.phoneKey);
     if (!existing || (Number(customer.updatedTs) || 0) >= (Number(existing.updatedTs) || 0)) {
       out.set(customer.phoneKey, customer);
@@ -969,10 +973,10 @@ async function clearTenantSmsHistory(client, tenantId) {
   return deleted;
 }
 
-async function findCustomerByPhone(customersClient, tenantId, phone) {
+async function findCustomerByPhone(customersClient, tenantId, phone, unique = false) {
   const key = phoneLookupKey(phone);
   if (!key) return null;
-  const phoneIndex = await buildCustomerPhoneIndex(customersClient, tenantId);
+  const phoneIndex = await buildCustomerPhoneIndex(customersClient, tenantId, unique);
   return phoneIndex.get(key) || null;
 }
 
@@ -1980,7 +1984,7 @@ module.exports = async function (context, req) {
 
 async function sendOutboundSms(context, {
   tenantId, smsTable, senderTable, customersTable, consentsTable, status, to, message,
-  customerId, customerName, requireOptIn
+  customerId, customerName, requireOptIn, requireUniquePhone = false
 }) {
 
     if (!to || !message) {
@@ -1997,8 +2001,12 @@ async function sendOutboundSms(context, {
     }
 
     const requestedCustomerRecord = customerId ? await findCustomerById(customersTable, tenantId, customerId) : null;
-    const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to);
+    const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to, requireUniquePhone);
     if (requireOptIn) {
+      if (requireUniquePhone && !phoneCustomerRecord) {
+        context.res = json(409, { error: "The phone must belong to just this customer before a portal link can be sent." });
+        return;
+      }
       if (!requestedCustomerRecord || phoneLookupKey(requestedCustomerRecord.phone) !== phoneLookupKey(to) ||
           (phoneCustomerRecord && phoneCustomerRecord.id !== requestedCustomerRecord.id)) {
         context.res = json(409, { error: "The phone no longer matches this customer." });
@@ -2007,7 +2015,8 @@ async function sendOutboundSms(context, {
       let consent;
       try { consent = await consentsTable.getEntity(tenantId, phoneConsentRowKey(to)); }
       catch (error) { if (error.statusCode !== 404) throw error; }
-      if (!isOptedInStatus(requestedCustomerRecord.smsConsentStatus) || isOptedOutStatus(consent?.status)) {
+      if (!isOptedInStatus(requestedCustomerRecord.smsConsentStatus) || isOptedOutStatus(consent?.status) ||
+          (requireUniquePhone && consent?.customerId && consent.customerId !== customerId)) {
         context.res = json(403, { error: "The customer has not opted in to SMS updates." });
         return;
       }
@@ -2108,7 +2117,7 @@ async function sendOutboundSms(context, {
     });
 }
 
-// Only called by an authenticated local staff job workflow with a proven customer.
+// The authenticated job workflow resolves the exact customer and visit before calling this.
 module.exports.sendStaffPhotoLink = async function (context, tenantId, customerId, path, origin) {
   const [smsTable, senderTable, customersTable, consentsTable] = await Promise.all([
     getSmsTableClient(), getSenderTableClient(), getCustomersTableClient(), getSmsConsentsTableClient()
@@ -2116,10 +2125,14 @@ module.exports.sendStaffPhotoLink = async function (context, tenantId, customerI
   const status = getConfigStatus(tenantId, await getTenantSenderConfig(senderTable, tenantId));
   const customer = await findCustomerById(customersTable, tenantId, customerId);
   const to = normalizeE164(customer?.phone);
+  if (!to) {
+    context.res = json(409, { error: "No valid phone number is on file for this customer." });
+    return;
+  }
   const url = new URL(path, origin).href;
   await sendOutboundSms(context, {
     tenantId, smsTable, senderTable, customersTable, consentsTable, status,
-    customerId, to, requireOptIn: true,
+    customerId, to, requireOptIn: true, requireUniquePhone: true,
     message: `We shared new photos of your vehicle. View them in your portal: ${url}`
   });
 };

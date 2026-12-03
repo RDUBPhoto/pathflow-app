@@ -23,6 +23,86 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('the production Jobs link opens the staff portal without simulated purchasing', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  async function post(path: string, data: object) {
+    const response = await request.post('/api/' + path, { headers, data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  }
+  const { id: customerId } = await post('customers', {
+    name: 'Job Portal Customer', phone: '+15125550189'
+  });
+  const invoiceId = randomUUID();
+  const invoiceNumber = 'INV-PORTAL-QA';
+  const invoiceData = { total: 100, lineItems: [{ id: 'qa-line', type: 'labor', description: 'Inspection',
+    quantity: 1, unitPrice: 100, lineSubtotal: 100, lineTotal: 100 }] };
+  await post('service-documents', { id: invoiceId, document: {
+    id: invoiceId, documentType: 'invoice', invoiceNumber, stage: 'sent', customerId,
+    customerName: 'Job Portal Customer', vehicle: '2023 Ford Bronco', ...invoiceData
+  } });
+  await post('invoice-response', { op: 'publish-snapshot', invoiceId, invoiceNumber, publicToken: randomUUID(),
+    customerId, amount: '100.00', invoiceData, paymentProvider: 'stripe' });
+  expect((await request.get('/api/lanes', { headers })).ok()).toBeTruthy();
+  await post('invoice-response', { op: 'record-manual-payment', action: 'pay', invoiceId, invoiceNumber, customerId, paymentAmount: 100 });
+  const work = await (await request.get('/api/workitems', { headers })).json();
+  const job = work.find((row: { invoiceId: string }) => row.invoiceId === invoiceId);
+  expect(job?.id).toBeTruthy();
+  await post('settings', { op: 'set', key: 'schedule.settings', value: {
+    timeZone: 'America/Chicago', openHour: 7, closeHour: 17,
+    bays: [{ id: 'lift-a', name: 'Lift A' }, { id: 'lift-b', name: 'Lift B' }, { id: 'lift-c', name: 'Lift C' }]
+  } });
+  const start = '2099-01-15T09:00:00';
+  const end = '2099-01-15T11:00:00';
+  const { id: slotId } = await post('schedule', { start, end, resource: 'lift-a', customerId, workItemId: job.id });
+  await post('schedule', { start, end, resource: 'lift-b', isBlocked: true, title: 'Inspection block' });
+  expect((await request.get('/api/parts-requests?scope=catalog', { headers })).status()).toBe(404);
+  const visit = await post('customer-portal', { action: 'issue', documentId: invoiceId });
+  const visitHeaders = { ...headers, 'x-visit-token': visit.path.split('#')[1] };
+  const photo = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+  const privatePhoto = await post('job-portal', { op: 'save-job-photo', jobId: job.id, dataUrl: photo });
+  expect(privatePhoto.id).toBeTruthy();
+  expect((await (await request.get('/api/customer-portal', { headers: visitHeaders })).json()).photos).toEqual([]);
+
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/tasks');
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('link', { name: /Open Job Portal/ }).click();
+  const portal = await popup;
+  await expect(portal.getByRole('heading', { name: 'Job Portal', exact: true })).toBeVisible();
+  await expect(portal.getByRole('button', { name: /Parts Requests|Approvals|Order status/ })).toHaveCount(0);
+  await portal.getByRole('button', { name: /2023 Ford Bronco/ }).click();
+  await portal.getByRole('button', { name: 'Change Lift', exact: true }).click();
+  const lift = portal.getByRole('combobox', { name: 'New lift' });
+  await expect(lift.getByRole('option', { name: 'Lift B (Booked)' })).toBeDisabled();
+  await lift.selectOption('lift-c');
+  await portal.getByRole('button', { name: 'Save Lift', exact: true }).click();
+  await expect(portal.getByText('Lift updated.')).toBeVisible();
+  const calendar = await (await request.get('/api/schedule', { headers })).json();
+  expect(calendar.find((row: { id: string }) => row.id === slotId)).toMatchObject({ resource: 'lift-c', start, end });
+
+  await portal.getByRole('button', { name: 'Job Photos', exact: true }).last().click();
+  await portal.getByLabel('Choose from library').setInputFiles('public/exodus-logo.png');
+  await portal.getByRole('button', { name: 'Share & Text Link', exact: true }).click();
+  await expect(portal.getByRole('alert')).toContainText('has not opted in');
+  const shared = (await (await request.get('/api/customer-portal', { headers: visitHeaders })).json()).photos;
+  expect(shared).toHaveLength(1);
+  expect(shared[0].id).not.toBe(privatePhoto.id);
+  const photoMessages = async () => {
+    const thread = await (await request.get('/api/sms', { headers, params: { scope: 'customer', customerId } })).json();
+    return thread.items.filter((row: { message: string }) => row.message.includes('We shared new photos'));
+  };
+  expect(await photoMessages()).toEqual([]);
+  await post('customers', { id: customerId, smsConsentStatus: 'opted-in', smsConsentConfirmedAt: new Date().toISOString() });
+  await portal.getByRole('button', { name: 'Retry Text', exact: true }).click();
+  await expect(portal.getByText('Photo shared. Mock SMS logged.')).toBeVisible();
+  const [text] = await photoMessages();
+  expect(text).toMatchObject({ customerId, to: '+15125550189', simulated: true });
+  expect(text.message).toContain('https://www.pathflow-app.com' + visit.path);
+});
+
 test('inventory bulk delete selects all search results across pages and requires confirmation', async ({ page, request }) => {
   const account = await workspace(request);
   const matching = Array.from({ length: 31 }, (_, i) => ({

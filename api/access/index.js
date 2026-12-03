@@ -1297,11 +1297,9 @@ async function sendPasswordResetEmail(context, req, payload) {
   });
 }
 
-async function listWorkspaceUsers(userClient, tenantId, req) {
+async function listWorkspaceUsers(userClient, tenantId, connectionString) {
   const out = [];
-  const grants = isLocalDevelopmentRequest(req)
-    ? await listStaff(await getTableClient(asString(process.env.STORAGE_CONNECTION_STRING), STAFF_TABLE), tenantId)
-    : new Map();
+  const grants = await listStaff(await getTableClient(connectionString, STAFF_TABLE), tenantId);
   const filter = `PartitionKey eq '${escapedFilterValue(USERS_PARTITION)}'`;
   const iter = userClient.listEntities({ queryOptions: { filter } });
   for await (const entity of iter) {
@@ -1827,7 +1825,7 @@ module.exports = async function (context, req) {
           context.res = json(403, { ok: false, error: "You do not have access to manage users for this location." });
           return;
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, req);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
@@ -2065,7 +2063,7 @@ module.exports = async function (context, req) {
           text: inviteMarkup.text,
           html: inviteMarkup.html
         });
-        const users = await listWorkspaceUsers(userClient, tenantId, req);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
         if (!emailSent) {
           context.res = json(503, {
             ok: false, code: "INVITATION_EMAIL_FAILED", emailSent: false, items: users, tenantId,
@@ -2088,7 +2086,8 @@ module.exports = async function (context, req) {
             context.res = json(400, { ok: false, error: "Choose whether to enable Technician access." });
             return;
           }
-          if (!isLocalDevelopmentRequest(req) || !workspaceMember(userEntity, tenantId) || !workspaceMember(targetUser, tenantId) ||
+          if (!(principal.source === "session" || isLocalDevelopmentRequest(req)) ||
+              !workspaceMember(userEntity, tenantId) || !workspaceMember(targetUser, tenantId) ||
               userHasAdminRole(targetUser) || asBool(targetUser.isSuperAdmin)) {
             context.res = json(403, { ok: false, error: "Technician access can only be changed for staff at this location." });
             return;
@@ -2106,7 +2105,7 @@ module.exports = async function (context, req) {
             "Merge"
           );
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, req);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
@@ -2128,7 +2127,7 @@ module.exports = async function (context, req) {
           },
           "Merge"
         );
-        const users = await listWorkspaceUsers(userClient, tenantId, req);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
@@ -2145,7 +2144,7 @@ module.exports = async function (context, req) {
           context.res = json(500, { ok: false, error: "Could not delete user." });
           return;
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, req);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }

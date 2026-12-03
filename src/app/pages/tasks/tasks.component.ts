@@ -3,7 +3,6 @@ import { TrailBlock } from '../../ui/trail-loader';
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { environment } from '../../../environments/environment';
 import { AuthService } from '../../auth/auth.service';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
@@ -37,7 +36,6 @@ export default class TasksComponent implements OnInit {
   private readonly purchaseOrdersApi = inject(PurchaseOrdersApiService);
   private readonly auth = inject(AuthService);
 
-  readonly jobPortalEnabled = environment.features.demoTools;
   readonly tenantId = inject(TenantContextService).tenantId;
   readonly loading = signal(false);
   readonly saving = signal(false);

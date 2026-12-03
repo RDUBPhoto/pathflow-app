@@ -554,7 +554,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   readonly usersLoading = signal(false);
   readonly userAccessSaving = signal<Record<string, boolean>>({});
   readonly appAreaAccessOptions = APP_AREA_ACCESS_OPTIONS;
-  readonly jobPortalEnabled = environment.features.demoTools;
   passwordStatus = '';
   passwordError = '';
   passwordCurrent = '';
@@ -1272,7 +1271,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   setTechnicianAccess(user: WorkspaceUser, checked: boolean): void {
-    if (!this.jobPortalEnabled || user.role === 'admin' || user.status === 'disabled') return;
+    if (user.role === 'admin' || user.status === 'disabled') return;
     this.saveUserAccess(user, { technician: checked });
   }
 

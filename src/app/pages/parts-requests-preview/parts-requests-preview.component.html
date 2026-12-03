@@ -52,13 +52,15 @@
       @if (connected) {
         <button type="button" [attr.aria-pressed]="view() === 'jobs'" [disabled]="saving()" (click)="switchView('jobs')">Jobs</button>
       }
-      <button type="button" [attr.aria-pressed]="view() === 'request'" [disabled]="saving()" (click)="switchView('request')">Parts Requests</button>
-      <button type="button" [attr.aria-pressed]="view() === 'history'" [disabled]="saving()" (click)="switchView('history')">Request History ({{ history().length }})</button>
+      @if (!jobsOnly) {
+        <button type="button" [attr.aria-pressed]="view() === 'request'" [disabled]="saving()" (click)="switchView('request')">Parts Requests</button>
+        <button type="button" [attr.aria-pressed]="view() === 'history'" [disabled]="saving()" (click)="switchView('history')">Request History ({{ history().length }})</button>
+      }
       @if (connected && !lookup) {
         <button type="button" [attr.aria-pressed]="view() === 'photos'" [disabled]="saving()" (click)="switchView('photos')">Job Photos</button>
       }
     }
-    @if (role() !== 'tech') {
+    @if (!jobsOnly && role() !== 'tech') {
       @if (!connected || staffOnly) {
         <button type="button" [attr.aria-pressed]="view() === 'approvals'" [disabled]="saving()" (click)="switchView('approvals')">Approvals ({{ approvals().length }})</button>
       }
@@ -73,7 +75,7 @@
     <div class="result-notice error-notice" role="alert">{{ error() }}</div>
   }
   @if (loading()) {
-    <p class="parts-muted trail-loader" role="status">{{ lookup ? 'Loading sample supplier catalog...' : 'Loading jobs and requests...' }}</p>
+    <p class="parts-muted trail-loader" role="status">{{ lookup ? 'Loading sample supplier catalog...' : jobsOnly ? 'Loading jobs...' : 'Loading jobs and requests...' }}</p>
   }
 
   @if (portalReady()) {
@@ -93,7 +95,9 @@
           </div>
           @if (jobFor(job.id)) {
             <div class="job-actions">
-              <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'request')">Request Parts</button>
+              @if (!jobsOnly) {
+                <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'request')">Request Parts</button>
+              }
               <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'photos')">Job Photos</button>
             </div>
           }

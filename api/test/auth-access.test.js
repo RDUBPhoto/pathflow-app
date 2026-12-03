@@ -1,9 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TableClient } = require("../_shared/table-client");
-const { hashPassword, requirePrincipal } = require("../_shared/auth");
+const { hashPassword, issueSession, requirePrincipal } = require("../_shared/auth");
 const { issuePasswordReset, issuePasswordSetupInvitation, claimPasswordReset } = require("../_shared/password-reset");
 const access = require("../access");
+const jobPortal = require("../job-portal");
+const simulator = require("../parts-requests");
 
 async function fixture(run) {
   const environment = {
@@ -120,6 +122,40 @@ test("technician permission can be managed per location without changing other a
   assert.equal(revoked.status, 200);
   assert.notEqual(member(revoked).technician, true);
   assert.equal(rows("useraccess").get("v1|" + technician).rolesJson, '["authenticated"]');
+}));
+
+test("in production, the Job Portal requires a current session and a location-specific technician grant", () => fixture(async ({ request, put, rows, log }) => {
+  const admin = "admin@example.test";
+  const tech = "tech@example.test";
+  for (const email of [admin, tech]) put("useraccess", { partitionKey: "v1", rowKey: email, email,
+    status: "active", rolesJson: email === admin ? '["authenticated","admin"]' : '["authenticated"]',
+    locationIdsJson: '["shop-a","shop-b"]' });
+  const session = async email => "pf_session=" + (await issueSession({ email, userId: email })).token;
+  const adminCookie = await session(admin);
+  const techCookie = await session(tech);
+  const update = (cookie, technician) => request("POST", {
+    op: "update-user-access", email: tech, technician
+  }, { cookie, "x-tenant-id": "shop-a" });
+  const call = async (headers, body, handler = jobPortal) => {
+    const context = { log };
+    await handler(context, { method: body ? "POST" : "GET", body, headers: { host: "app.example.test", "x-tenant-id": "shop-a", ...headers } });
+    return context.res;
+  };
+  const techHeaders = { cookie: techCookie };
+  const forged = { "x-ms-client-principal": Buffer.from(JSON.stringify({ userId: admin, userDetails: admin, userRoles: ["admin"] })).toString("base64") };
+  assert.equal((await call({})).status, 401);
+  assert.equal((await call(forged)).status, 401);
+  assert.equal((await call(techHeaders)).status, 403);
+  assert.equal((await update(techCookie, true)).status, 403);
+  assert.equal((await update(adminCookie, true)).body.items.find(row => row.email === tech).technician, true);
+  assert.equal((await call(techHeaders)).body.role, "tech");
+  assert.equal((await call({ ...techHeaders, "x-tenant-id": "shop-b" })).status, 403);
+  assert.equal((await call(techHeaders, { op: "create" })).status, 400);
+  assert.equal((await call(techHeaders, { op: "move-lift", jobId: "other-job" })).status, 404);
+  assert.equal((await call({ cookie: adminCookie }, { op: "create" }, simulator)).status, 404);
+  assert.equal(rows("partsrequests").size, 0);
+  assert.equal((await update(adminCookie, false)).status, 200);
+  assert.equal((await call(techHeaders)).status, 403);
 }));
 
 test("an invitation email sets up a password once and activates only the invited shop membership", () => invitationFixture(async ({ request, headers, messages, rows }) => {

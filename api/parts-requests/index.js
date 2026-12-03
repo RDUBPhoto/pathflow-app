@@ -6,10 +6,8 @@ const { LIMIT, catalog, fail, cost, canSee, canReview, validateLines, activeJob,
 const { purchaseOrderId, ensureSimulatedPurchaseOrder, purchaseOrderSummary } = require("../_shared/parts-request-purchase-order");
 const { STAFF_TABLE, RULES_TABLE, RULES_KEY, workspaceMember, workspaceAdmin, readStaff, listStaff, saveStaff,
   staffProfile, rulesFrom, validateRules } = require("../_shared/parts-request-access");
-const { saveJobPhoto, sharePhotos } = require("../_shared/portal-photos");
-const { sendStaffPhotoLink } = require("../sms");
-const { listWorkOrders, moveLift } = require("../_shared/job-portal-jobs");
-const { syncScheduleNeeds, parsePartRequests } = require("../schedule");
+const { listWorkOrders } = require("../_shared/job-portal-jobs");
+const { operations, jobInfo, runJobAction } = require("../_shared/job-portal-actions");
 
 const REQUESTS = "partsrequests";
 const DOCUMENTS = "servicedocuments";
@@ -37,16 +35,6 @@ async function rows(client, tenant) {
 
 function document(row) {
   return row && !row.deleted && row.documentJson ? JSON.parse(row.documentJson) : null;
-}
-
-function jobInfo(work, invoice) {
-  invoice ||= {};
-  return {
-    id: work.rowKey, number: invoice.jobNumber || work.jobId || invoice.invoiceNumber,
-    vehicle: invoice.vehicle || [work.vehicleYear, work.vehicleMake, work.vehicleModel].filter(Boolean).join(" ") || "Vehicle not set",
-    vin: invoice.vehicleVin || work.vin || "", invoiceNumber: invoice.invoiceNumber || "",
-    customer: invoice.customerName || work.customerName || ""
-  };
 }
 
 function publicRequest(request) {
@@ -169,57 +157,12 @@ function createHandler({ table = getTableClient, authorize = requirePrincipal, i
       }
 
       if (req.method !== "POST") return respond(context, 405, { error: "Method not allowed." });
-      if (body.op === "move-lift") {
-        if (!canWorkJobs) fail(403, "Technician access is required to change a lift.");
-        if (![body.jobId, body.appointmentId, body.resource].every(value => typeof value === "string" && KEY.test(value))) {
-          fail(400, "Select a job, appointment, and lift.");
-        }
-        const work = await find(workitems, tenant, body.jobId);
-        if (!work) fail(404, "Job not found.");
-        const invoice = document(await find(documents, tenant, work.invoiceId));
-        if ((!work.jobId && invoice?.documentType !== "invoice") ||
-            (invoice?.customerId && work.customerId && work.customerId !== invoice.customerId)) fail(404, "Job not found.");
-        const moved = await moveLift({ table, tenant, work, invoice, input: body });
-        if (moved && parsePartRequests(moved.partRequests).length) {
-          try {
-            await syncScheduleNeeds(process.env.STORAGE_CONNECTION_STRING, moved.partitionKey, moved);
-          } catch {
-            context.log?.warn?.("Lift saved; schedule parts metadata could not be refreshed.");
-            return respond(context, 200, { ok: true, warning: "Lift changed, but related parts could not be refreshed." });
-          }
-        }
-        return respond(context, 200, { ok: true });
-      }
-      if (["save-job-photo", "share-job-photo"].includes(body.op)) {
-        if (!canWorkJobs) fail(403, "Technician access is required to share job photos.");
-        if (typeof body.jobId !== "string" || !KEY.test(body.jobId)) fail(400, "Select an active job.");
-        const work = await find(workitems, tenant, body.jobId);
-        if (!work) fail(404, "Job not found.");
-        const invoice = document(await find(documents, tenant, work.invoiceId));
-        if (!activeJob(work, invoice) || !invoice.customerId || work.customerId !== invoice.customerId) {
-          fail(409, "This job no longer has an active linked invoice and customer.");
-        }
-        if (body.op === "save-job-photo") {
-          const saved = await saveJobPhoto(await table("attachments"), tenant, work, invoice, actor, body.dataUrl);
-          return respond(context, saved.status, saved.body);
-        }
-        if (typeof body.photoId !== "string" || !UUID.test(body.photoId)) fail(400, "Select a job photo.");
-        const shared = await sharePhotos(tenant, invoice.customerId, invoice.id, [body.photoId]);
-        if (shared.status !== 200) return respond(context, shared.status, shared.body);
-        let origin = "http://localhost:4200";
-        try {
-          const candidate = new URL(req.headers?.origin);
-          if (["http:", "https:"].includes(candidate.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(candidate.hostname)) {
-            origin = candidate.origin;
-          }
-        } catch { /* The local UI normally supplies its origin. */ }
-        try {
-          await sendStaffPhotoLink(context, tenant, invoice.customerId, shared.body.path, origin);
-        } catch {
-          return respond(context, 502, { shared: true, error: "The photo was shared in the portal, but the text could not be confirmed." });
-        }
-        if (context.res.status !== 200) context.res.body = { ...context.res.body, shared: true };
-        return;
+      if (operations.has(body.op)) {
+        if (!canWorkJobs) fail(403, body.op === "move-lift"
+          ? "Technician access is required to change a lift." : "Technician access is required to share job photos.");
+        const result = await runJobAction({ context, table, tenant, actor, body, local: true,
+          origin: req.headers?.origin, documents, workitems });
+        return respond(context, result.status, result.body);
       }
       if (typeof body.id !== "string" || !UUID.test(body.id)) fail(400, "A valid request ID is required.");
       const current = await find(requests, tenant, body.id);

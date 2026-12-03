@@ -4,6 +4,8 @@ const { resolveTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
 const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
 const { schedulePartition } = require("../_shared/appointment-calendar");
+const { isSchedulableInvoice } = require("../_shared/invoice-balances");
+const { appointmentInterval, bayOverlaps } = require("../_shared/schedule-bays");
 
 const TABLE = "schedule";
 const CUSTOMERS_TABLE = "customers";
@@ -118,16 +120,21 @@ function vehicleLabel(customer) {
     .join(" ");
 }
 
-async function jobVehicle(conn, tenantId, item) {
+async function linkedInvoice(conn, tenantId, item) {
   const invoiceId = asString(item.invoiceId) || asString(item.title).match(/\[doc=([^\]]+)\]/i)?.[1];
   if (invoiceId) {
     try {
       const row = await (await getTableClient(conn, "servicedocuments")).getEntity(tenantId, invoiceId);
       const document = !row.deleted && JSON.parse(row.documentJson || "null");
-      if (document?.vehicle && document.vehicle !== "Vehicle TBD") {
-        return { vehicle: asString(document.vehicle), vehicleId: asString(document.vehicleId) };
-      }
+      if (document?.documentType === "invoice") return document;
     } catch (error) { if (error.statusCode !== 404) throw error; }
+  }
+  return null;
+}
+
+function workItemVehicle(item, invoice) {
+  if (invoice?.vehicle && invoice.vehicle !== "Vehicle TBD") {
+    return { vehicle: asString(invoice.vehicle), vehicleId: asString(invoice.vehicleId) };
   }
   const vehicle = asString(item.vehicle) || vehicleLabel(item) || asString(item.title).match(/\(([^)]+)\)/)?.[1] || "";
   return { vehicle, vehicleId: asString(item.vehicleId) };
@@ -141,18 +148,13 @@ async function getTableClient(conn, tableName) {
 
 async function validateBaySlot(client, conn, tenantId, settingsTenantId, slot) {
   const calendar = makeShopCalendar(await readShopHours(conn, settingsTenantId));
-  const millis = value => calendar.parseAppointment(value)?.getTime() ?? NaN;
-  const start = millis(slot.start);
-  const end = millis(slot.end);
-  if (!(start < end)) return { status: 400, body: { error: "End must be after start." } };
+  const proposed = appointmentInterval({ ...slot, rowKey: slot.id }, calendar);
+  if (!(proposed.start < proposed.end)) return { status: 400, body: { error: "End must be after start." } };
 
   const resource = slot.resource.replace(/'/g, "''");
   const iter = client.listEntities({ queryOptions: { filter: `PartitionKey eq '${tenantId}' and resource eq '${resource}'` } });
   for await (const row of iter) {
-    if (row.rowKey === slot.id) continue;
-    const bayStart = millis(row.start);
-    const bayEnd = Math.min(millis(row.end), millis(row.actualEnd) || Infinity, millis(row.bayReleasedAt) || Infinity);
-    if (bayStart < end && start < bayEnd && bayStart < bayEnd) {
+    if (bayOverlaps(proposed, appointmentInterval(row, calendar))) {
       return { status: 409, body: { error: "That bay is unavailable for this time. Choose another bay or time." } };
     }
   }
@@ -366,17 +368,21 @@ module.exports = async function (context, req) {
         return;
       }
       let linkedVehicle = null;
+      let linkedInvoiceId = "";
       if (workItemId) {
         try {
           const item = await (await getTableClient(conn, "workitems")).getEntity(resolvedTenantId, workItemId);
-          if (!item.jobId || item.customerId !== customerId || isBlocked) {
-            context.res = { status: 409, body: { error: "Select the paid job's customer to schedule this appointment." } };
+          const invoice = await linkedInvoice(conn, resolvedTenantId, item);
+          const schedulableInvoice = invoice?.customerId === customerId && isSchedulableInvoice(invoice);
+          if ((!item.jobId && !schedulableInvoice) || item.customerId !== customerId || isBlocked) {
+            context.res = { status: 409, body: { error: "Select the work order's customer to schedule this appointment." } };
             return;
           }
-          linkedVehicle = await jobVehicle(conn, resolvedTenantId, item);
+          linkedVehicle = workItemVehicle(item, invoice?.customerId === customerId ? invoice : null);
+          if (schedulableInvoice) linkedInvoiceId = invoice.id;
         } catch (error) {
           if (error.statusCode !== 404) throw error;
-          context.res = { status: 404, body: { error: "The paid job could not be found." } };
+          context.res = { status: 404, body: { error: "The work order could not be found." } };
           return;
         }
       }
@@ -394,6 +400,7 @@ module.exports = async function (context, req) {
           resource,
           customerId,
           workItemId,
+          ...(linkedInvoiceId ? { invoiceId: linkedInvoiceId } : {}),
           ...(linkedVehicle || {}),
           isBlocked,
           title,
@@ -519,3 +526,6 @@ module.exports = async function (context, req) {
     context.res = { status: 500, headers: { "content-type": "application/json" }, body: { error: "Server error", detail: String(err && err.message || err) } };
   }
 };
+
+module.exports.syncScheduleNeeds = syncScheduleNeeds;
+module.exports.parsePartRequests = parsePartRequests;

@@ -71,7 +71,7 @@
         </div>
 
         @if (searchLoading()) {
-          <div class="global-search-state">Loading search index...</div>
+          <div class="global-search-state trail-loader" role="status">Loading search index...</div>
         }
         @if (searchError()) {
           <div class="global-search-state error">{{ searchError() }}</div>

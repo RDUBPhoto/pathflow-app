@@ -90,6 +90,7 @@ export type InvoiceRefundTransaction = {
 export type InvoiceDetail = {
   id: string;
   sourceQuoteId?: string;
+  billingPlan?: 'parts-then-labor';
   documentType: InvoiceDocumentType;
   invoiceNumber: string;
   jobNumber?: string;
@@ -150,6 +151,7 @@ type InvoiceCustomerLookup = {
 export type InvoiceDraftPayload = {
   documentType?: InvoiceDocumentType | null;
   sourceQuoteId?: string;
+  billingPlan?: InvoiceDetail['billingPlan'];
   jobNumber?: string | null;
   customerId?: string | null;
   customerName?: string | null;
@@ -187,6 +189,29 @@ export type InvoiceDraftPayload = {
   paidAmount?: number | null;
   stage?: InvoiceStage | null;
 };
+
+export function isIssuedInvoice(invoice: InvoiceDetail | null | undefined): invoice is InvoiceDetail & { documentType: 'invoice'; stage: 'sent' | 'accepted' | 'completed' } {
+  return invoice?.documentType === 'invoice' && ['sent', 'accepted', 'completed'].includes(invoice.stage);
+}
+
+export function isPartsThenLabor(invoice: InvoiceDetail | null | undefined): boolean {
+  return invoice?.documentType === 'invoice' && invoice.billingPlan === 'parts-then-labor';
+}
+
+export function canScheduleInvoiceDocument(invoice: InvoiceDetail | null | undefined): invoice is InvoiceDetail {
+  const noUpfrontBalance = isPartsThenLabor(invoice) && invoice?.stage === 'draft' && !invoice.total
+    && !invoice.lineItems.some(line => line.type === 'labor');
+  return isIssuedInvoice(invoice) || noUpfrontBalance;
+}
+
+export function partsBalanceDue(invoice: InvoiceDetail): number {
+  const partsTotal = invoice.lineItems.reduce((total, line) => total + (line.type === 'part' ? line.lineTotal : 0), 0);
+  return Math.max(0, Math.round((partsTotal - Number(invoice.returnCreditAmount || 0) - Number(invoice.paidAmount || 0)) * 100) / 100);
+}
+
+export function invoiceBalanceDue(invoice: Pick<InvoiceDetail, 'total' | 'paidAmount'>): number {
+  return Math.max(0, Math.round((Number(invoice.total || 0) - Number(invoice.paidAmount || 0)) * 100) / 100);
+}
 
 export const INVOICE_LANES: InvoiceLane[] = [
   { id: 'draft', title: 'Drafts', color: '#ef4444' },
@@ -637,6 +662,7 @@ export class InvoicesDataService {
       id: payload.sourceQuoteId ? `invoice-${payload.sourceQuoteId}` : this.generateDocumentId(),
       documentType,
       sourceQuoteId: payload.sourceQuoteId,
+      billingPlan: payload.billingPlan,
       invoiceNumber: `${numberPrefix}-${sequence}`,
       jobNumber,
       stage: payload.stage || 'draft',
@@ -1169,6 +1195,7 @@ export class InvoicesDataService {
     return this.createDraftInvoice({
       documentType: 'invoice',
       sourceQuoteId: quote.id,
+      billingPlan: 'parts-then-labor',
       jobNumber: quote.jobNumber,
       customerId: quote.customerId,
       customerName: quote.customerName,
@@ -1190,7 +1217,7 @@ export class InvoicesDataService {
       referralSource: quote.referralSource,
       staffNote: quote.staffNote,
       customerNote: quote.customerNote,
-      lineItems: quote.lineItems.map(item => ({ ...item })),
+      lineItems: quote.lineItems.filter(item => item.type === 'part').map(item => ({ ...item })),
       includePaymentLink: true,
       stage: 'draft',
       paidAmount: 0
@@ -1292,9 +1319,9 @@ export class InvoicesDataService {
     const total = this.roundCurrency(Math.max(0, subtotal + taxTotal - returnCreditAmount));
     const requestedStage = this.normalizeStage(invoice.stage);
     const rawPaidAmount = Number((invoice as any).paidAmount);
-    const hasExplicitPaidAmount = Number.isFinite(rawPaidAmount);
+    const hasExplicitPaidAmount = invoice.paidAmount != null && Number.isFinite(rawPaidAmount);
     let paidAmount = this.roundCurrency(Math.max(0, this.safeNumber((invoice as any).paidAmount, 0)));
-    if (normalizedDocumentType === 'invoice' && requestedStage === 'accepted' && !hasExplicitPaidAmount) {
+    if (normalizedDocumentType === 'invoice' && (requestedStage === 'accepted' || requestedStage === 'completed') && !hasExplicitPaidAmount) {
       // Backfill legacy paid invoices that had stage but no paidAmount persisted.
       paidAmount = total;
     }
@@ -1348,7 +1375,7 @@ export class InvoicesDataService {
       paidAmount,
       paymentTransactions,
       refundTransactions,
-      paymentDate: normalizedStage === 'accepted' ? this.safeText(invoice.paymentDate) : '',
+      paymentDate: normalizedStage === 'accepted' || normalizedStage === 'completed' ? this.safeText(invoice.paymentDate) : '',
       createdAt: this.safeText(invoice.createdAt) || new Date().toISOString(),
       updatedAt: this.safeText(invoice.updatedAt) || new Date().toISOString(),
       timeline: this.normalizeTimeline(invoice.timeline || [])
@@ -1624,6 +1651,10 @@ export class InvoicesDataService {
       await new Promise(resolve => setTimeout(resolve, 150));
     }
     throw new Error('Could not sync the document. Try sharing the portal again.');
+  }
+
+  refreshSharedDocuments(): Promise<void> {
+    return this.syncDocuments(this.storageTenantId());
   }
 
   private async syncDocuments(tenant: string): Promise<void> {

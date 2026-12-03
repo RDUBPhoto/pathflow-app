@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading purchase orders..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -13,11 +15,8 @@
 
 <div class="ui-content app-padding app-content purchase-orders-content">
   <div class="po-stack">
-    @if (loading() || status() || error()) {
+    @if (!loading() && (status() || error())) {
       <section class="po-feedback">
-        @if (loading()) {
-          <div class="feedback-row">Loading purchase orders...</div>
-        }
         @if (!loading() && status()) {
           <div class="feedback-row success">{{ status() }}</div>
         }
@@ -124,7 +123,7 @@
                     <span role="alert">Check the brand rules or split the PO.</span>
                   }
                 } @else {
-                  <span role="status">{{ supplierOptionsError() || 'Checking allowed suppliers...' }}</span>
+                  <span [class.trail-loader]="!supplierOptionsError()" role="status">{{ supplierOptionsError() || 'Checking allowed suppliers...' }}</span>
                 }
               </div>
             } @else {

@@ -1,4 +1,5 @@
 import { ToastController, UiModal } from '../../ui/overlays';
+import { UiIcon } from '../../ui/icons';
 import { CommonModule } from '@angular/common';
 import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -32,6 +33,7 @@ import { SmsApiService } from '../../services/sms-api.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { WorkItem, WorkItemsApi, workItemDocumentRef } from '../../services/workitems-api.service';
 import { normalizePhoneToE164 } from '../../utils/phone-format';
+import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { environment } from '../../../environments/environment';
 import { CustomerVehicle, customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
 
@@ -74,6 +76,7 @@ type CustomerPrefill = {
   imports: [
     CommonModule,
     FormsModule,
+    UiIcon,
     CustomerModalComponent,
     UiModal,
     PageBackButtonComponent,
@@ -1654,7 +1657,8 @@ export default class InvoicesNewComponent {
       </div>`;
     };
 
-    return `<div style="display:block;width:100%;margin:20px 0;">${renderSection('Parts', parts)}${renderSection('Labor', labor)}</div>`;
+    const quote = this.documentType() === 'quote';
+    return `<div style="display:block;width:100%;margin:20px 0;">${renderSection('Parts', parts)}${renderSection(quote ? 'Labor estimate' : 'Labor', labor)}${quote && labor.length ? `<p>${this.escapeHtml(QUOTE_LABOR_NOTICE)}</p>` : ''}</div>`;
   }
 
   private renderTotalsHtml(): string {

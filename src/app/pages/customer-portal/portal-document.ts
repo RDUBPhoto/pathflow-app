@@ -1,5 +1,6 @@
 import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces';
 import type { CustomerVisit } from '../../services/customer-portal-api.service';
+import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 
 export type PortalDocumentKind = 'quote' | 'invoice' | 'receipt';
 const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value || 0);
@@ -49,6 +50,9 @@ export function portalDocument(visit: CustomerVisit, kind: PortalDocumentKind, p
     summary.push({ columns: [{ text: '', width: '*' }, { width: 250, table: { widths: ['*', 'auto'], body: totals.map(([label, value], index) => [
       { text: label, bold: index === totals.length - 1 }, { text: value, alignment: 'right', bold: index === totals.length - 1 }
     ]) }, layout: 'noBorders' }] });
+    if (kind === 'quote' && visit.quote?.hasEstimatedLabor) {
+      summary.push({ text: QUOTE_LABOR_NOTICE, margin: [0, 16, 0, 0], color: '#475569' });
+    }
     if (document.note) summary.push({ text: document.note, margin: [0, 24, 0, 0], color: '#475569' });
   }
   return {

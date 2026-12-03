@@ -132,10 +132,10 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
       ...(method === "GET" ? { query: input } : { body: input }) });
     return context.res;
   };
-  const snapshot = async () => {
+  const snapshot = async (publicToken = invoice.publicToken) => {
     const context = { log: { error() {} } };
     await invoiceResponse(context, { method: "GET", headers: { "x-tenant-id": tenant },
-      query: { invoiceId: invoice.rowKey, publicToken: invoice.publicToken } });
+      query: { invoiceId: invoice.rowKey, publicToken } });
     return context.res.body.item;
   };
   const addSharedInvoice = (overrides = {}) => put("servicedocuments", { partitionKey: tenant, rowKey: invoice.rowKey, revision: "fixture",
@@ -161,6 +161,82 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
     }
   }
 }
+
+test("an active visit can pay for a saved add-on without resending the invoice", () => fixture(async ({ request, rows, snapshot, invoice, addSharedInvoice, processorCalls }) => {
+  const { managePortal, openPortal, publicSummary } = require("../_shared/customer-portal");
+  const firstPaidAt = "2026-11-30T19:04:26.557Z";
+  const changes = new Date().toISOString();
+  Object.assign(invoice, { paidAmount: 125, paidAt: firstPaidAt, snapshotUpdatedAt: firstPaidAt, stage: "accepted" });
+  rows("paymentledger").set("shop-a|original", { partitionKey: "shop-a", rowKey: "original", invoiceId: invoice.rowKey,
+    amount: 125, paidAt: firstPaidAt, provider: "manual", paymentKind: "initial" });
+  addSharedInvoice({ customerId: "customer-a", stage: "sent", total: 175, subtotal: 175, paidAmount: 125,
+    staffNote: "shop-only", updatedAt: changes,
+    lineItems: [{ id: "original-work", description: "Original work", type: "labor", quantity: 1, unitPrice: 125, lineTotal: 125 },
+      { id: "add-on", description: "Requested add-on", type: "part", quantity: 1, unitPrice: 50, lineTotal: 50, staffNote: "shop-only" }],
+    timeline: [{ id: "poll", message: "Payment recorded on invoice.", createdAt: changes }] });
+  const { path } = await managePortal("shop-a", "invoice-a", "issue");
+  const publicToken = path.split("#")[1];
+  const summary = await publicSummary("shop-a", await openPortal("shop-a", publicToken));
+  assert.equal(summary.invoice.balance, 50);
+  assert.equal(summary.invoice.canPay, true);
+  assert.equal(summary.invoice.lines[1].description, "Requested add-on");
+  assert.doesNotMatch(JSON.stringify(summary), /shop-only/);
+  assert.equal((await snapshot(publicToken)).amount, "50");
+  assert.equal((await snapshot()).amount, "0", "the older email link still has the original settled amount before portal checkout");
+  assert.equal((await request({ publicToken, amount: "25" })).status, 409);
+  assert.equal(processorCalls.length, 0);
+  const pending = request({ publicToken, amount: "50" });
+  await new Promise(resolve => setImmediate(resolve));
+  if (!processorCalls.length) assert.fail(JSON.stringify(await pending));
+  assert.equal(processorCalls[0].payload.amount, 50);
+  processorCalls[0].respond({ status: "Approved", status_code: "A", reference_number: 83001, auth_amount: 50, last_4: "1111" });
+  assert.equal((await pending).body.paidAmount, 175);
+  const settled = await publicSummary("shop-a", await openPortal("shop-a", publicToken));
+  assert.equal(settled.invoice.balance, 0);
+  assert.equal(settled.invoice.canPay, false);
+  const documents = await listDocuments("shop-a");
+  assert.equal(documents[0].document.stage, "accepted");
+  assert.equal(documents[0].document.paidAmount, 175);
+  assert.deepEqual(documents[0].document.timeline.map(entry => entry.message), ["$125.00 payment received.", "$50.00 payment received."]);
+  assert.equal(documents[0].document.timeline[0].createdAt, firstPaidAt);
+  assert.equal((await request({ publicToken, amount: "50" })).status, 200);
+  assert.equal(processorCalls.length, 1);
+  assert.equal((await request({ publicToken, invoiceId: "unrelated-invoice", amount: "50" })).status, 404);
+  await managePortal("shop-a", "invoice-a", "revoke");
+  assert.equal((await request({ publicToken, amount: "50" })).status, 404);
+}, "paylynx"));
+
+test("an issued invoice can start portal checkout without a previous payment link; drafts cannot", () => fixture(async ({ rows, snapshot, addSharedInvoice, request }) => {
+  const { managePortal, openPortal, publicSummary } = require("../_shared/customer-portal");
+  rows("invoiceresponses").clear();
+  addSharedInvoice({ customerId: "customer-a", stage: "sent", paidAmount: 0 });
+  const { path } = await managePortal("shop-a", "invoice-a", "issue");
+  const publicToken = path.split("#")[1];
+  const visit = await publicSummary("shop-a", await openPortal("shop-a", publicToken));
+  assert.equal(visit.invoice.canPay, true);
+  assert.equal((await snapshot(publicToken)).amount, "125");
+  assert.equal((await request({ publicToken }, "GET")).status, 200);
+  addSharedInvoice({ customerId: "customer-a", stage: "draft", paidAmount: 0 });
+  assert.equal(await snapshot(publicToken), undefined);
+  assert.equal((await request({ publicToken }, "GET")).status, 404);
+}, "paylynx"));
+
+test("staff recording an add-on payment without an emailed link keeps the original paid amount", () => fixture(async ({ rows, invoice, addSharedInvoice }) => {
+  delete invoice.publicToken;
+  Object.assign(invoice, { paidAmount: 125, paymentAmount: 125, paymentProvider: "manual", paidAt: "2026-11-30T19:04:26.557Z", stage: "accepted" });
+  addSharedInvoice({ customerId: "customer-a", stage: "sent", total: 175, paidAmount: 125 });
+  const body = { op: "record-manual-payment", action: "pay", invoiceId: "invoice-a", invoiceNumber: "INV-A", customerId: "customer-a", paymentAmount: 50 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const context = { log: { error() {} } };
+    await invoiceResponse(context, { method: "POST", body, headers: { host: "localhost:4200",
+      "x-dev-user-email": "staff@example.test", "x-tenant-id": "shop-a" } });
+    assert.equal(context.res.status, 200);
+  }
+  const saved = rows("invoiceresponses").get("shop-a|invoice-a");
+  assert.equal(saved.paidAmount, 175);
+  assert.equal(saved.paymentKind, "final");
+  assert.equal(rows("paymentledger").size, 1);
+}, "paylynx"));
 
 test("charge uses the published balance and a confirmed response creates one job and ledger entry", () => fixture(async ({ request, rows, processorCalls }) => {
   assert.equal((await request({ amount: "124.99" })).status, 409);

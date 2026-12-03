@@ -17,6 +17,9 @@
       @if (data(); as report) {
         <div class="reports-meta">Updated {{ formatDateTime(report.generatedAt) }}</div>
       }
+      @if (loading()) {
+        <div class="reports-meta trail-loader" role="status">Loading report...</div>
+      }
       <label class="reports-select-wrap">
         <span>Start</span>
         <input class="form-control"

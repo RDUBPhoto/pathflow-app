@@ -144,7 +144,7 @@
       }
 
       @if (notificationsLoading()) {
-        <div class="notifications-loading">Loading notifications...</div>
+        <div class="notifications-loading trail-loader" role="status">Loading notifications...</div>
       }
       <section class="notifications-body">
         @if (!notificationsLoading() && notificationsError()) {
@@ -192,7 +192,7 @@
               </button>
             }
             @if (loadingMoreNotifications()) {
-              <div class="notifications-loading-more">Loading more…</div>
+              <div class="notifications-loading-more trail-loader" role="status">Loading more…</div>
             }
           </div>
         }

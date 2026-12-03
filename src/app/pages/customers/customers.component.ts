@@ -1,4 +1,5 @@
 import { UiInput } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { Component, signal, computed, ChangeDetectionStrategy } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
@@ -24,6 +25,7 @@ type UICustomer = Customer & {
   selector: 'app-customers',
   standalone: true,
   imports: [
+    TrailBlock,
     FormsModule,
     UiInput,
     UserMenuComponent,

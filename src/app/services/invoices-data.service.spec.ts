@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../auth/auth.service';
 import { TenantContextService } from './tenant-context.service';
-import { InvoicesDataService } from './invoices-data.service';
+import { InvoicesDataService, canScheduleInvoiceDocument, invoiceBalanceDue } from './invoices-data.service';
 
 describe('InvoicesDataService', () => {
   let service: InvoicesDataService;
@@ -68,6 +68,7 @@ describe('InvoicesDataService', () => {
       customerName: 'QA Customer',
       customerEmail: 'customer@example.com',
       lineItems: [
+        { id: 'quote-part', type: 'part', description: 'Winch kit', quantity: 2, unitPrice: 100, taxRate: 8.25 },
         {
           type: 'labor',
           description: 'Install labor',
@@ -85,12 +86,28 @@ describe('InvoicesDataService', () => {
     expect(createdInvoice?.stage).toBe('draft');
     expect(createdInvoice?.vehicleId).toBe('second-vehicle');
     expect(createdInvoice?.vehicleVin).toBe('1J4FA49S14P123456');
+    expect(createdInvoice?.billingPlan).toBe('parts-then-labor');
+    expect(createdInvoice?.lineItems.map(line => line.id)).toEqual(['quote-part']);
+    expect(createdInvoice?.total).toBe(216.50);
     expect(createdInvoice?.vehicle).toBe('2021 Jeep Wrangler');
 
     const refreshedQuote = service.getInvoiceById(quote.id);
     expect(refreshedQuote?.stage).toBe('accepted');
+    expect(refreshedQuote?.total).toBe(466.50);
+    expect(refreshedQuote?.lineItems.map(line => line.type)).toEqual(['part', 'labor']);
     expect(service.createInvoiceFromQuote(quote.id)?.id).toBe(createdInvoice?.id);
     expect(service.invoiceDetails().filter(row => row.sourceQuoteId === quote.id).length).toBe(1);
+  });
+
+  it('lets a labor-only quote be scheduled without creating an upfront balance', () => {
+    const quote = service.createDraftInvoice({ documentType: 'quote', stage: 'accepted',
+      lineItems: [{ type: 'labor', description: 'Inspection', quantity: 1, unitPrice: 100 }] });
+    const invoice = service.createInvoiceFromQuote(quote.id)!;
+    expect(invoice.stage).toBe('draft');
+    expect(invoice.lineItems).toEqual([]);
+    expect(invoiceBalanceDue(invoice)).toBe(0);
+    expect(canScheduleInvoiceDocument(invoice)).toBeTrue();
+    expect(canScheduleInvoiceDocument({ ...invoice, billingPlan: undefined })).toBeFalse();
   });
 
   it('records refunds in timeline without changing total', () => {

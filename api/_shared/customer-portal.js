@@ -1,9 +1,11 @@
 const { createHash, randomBytes, timingSafeEqual } = require("node:crypto");
 const { TableClient, isSqlBackendEnabled } = require("./table-client");
-const { invoiceBalance, invoicePreviouslyPaid, invoicePublishedTotal, sanitizeAmount } = require("./invoice-balances");
+const { invoiceBalance, invoicePreviouslyPaid, invoicePublishedTotal, isIssuedInvoice, isSchedulableInvoice, hasBilledLabor, sanitizeAmount, savedInvoiceSnapshot } = require("./invoice-balances");
+const { gatewayConfig, invoiceCheckoutProvider } = require("./paylynx");
 const { makeShopCalendar, readShopHours } = require("./shop-hours");
 const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = require("./appointment-calendar");
 const { visitTimeline } = require("./visit-timeline");
+const { BUSINESS_SOCIAL_LINKS_KEY, publicSocialLinks } = require("./business-social-links");
 
 const PORTALS = "customerportals";
 const GRACE_PERIOD_MS = 30 * 86400000;
@@ -14,6 +16,25 @@ function text(value) { return String(value ?? "").trim(); }
 function json(value, fallback = {}) {
   try { return JSON.parse(value) ?? fallback; } catch { return fallback; }
 }
+
+function publicLogoUrl(tenant, value) {
+  if (typeof value !== "string") return "";
+  try {
+    const base = "https://portal-logo.invalid";
+    const url = new URL(value.trim(), base);
+    const blob = url.origin === base && url.pathname === "/api/brandingUpload"
+      ? url.searchParams.get("blob")
+      : url.protocol === "https:" && url.hostname.endsWith(".blob.core.windows.net") && url.pathname.startsWith("/branding/")
+        ? decodeURIComponent(url.pathname.slice("/branding/".length)) : "";
+    if (!blob?.startsWith(`${tenant}/`)) return "";
+    const file = blob.slice(tenant.length + 1);
+    if (!/^[a-z0-9._-]+$/i.test(file) || file === "." || file === "..") return "";
+    return `/api/brandingUpload?blob=${encodeURIComponent(blob)}`;
+  } catch {
+    return "";
+  }
+}
+
 function time(value) {
   const milliseconds = Date.parse(value);
   return Number.isFinite(milliseconds) ? milliseconds : 0;
@@ -135,7 +156,7 @@ async function openPortal(tenant, token) {
   if (state.closedAt && !record.closedAt) {
     await saveClosure(tenant, record, state.closedAt);
   }
-  return { ...visit, ...state };
+  return { ...visit, ...state, portalId: record.rowKey };
 }
 
 async function saveClosure(tenant, record, closedAt) {
@@ -165,8 +186,20 @@ function quoteDecisionAllowed(visit) {
 }
 
 function invoiceCheckoutAllowed(visit) {
-  return visit.status === "active" && !!visit.invoice?.snapshotUpdatedAt &&
-    !["canceled", "expired"].includes(visit.invoiceDoc?.stage);
+  return visit.status === "active" && isIssuedInvoice(visit.invoiceDoc);
+}
+
+async function portalInvoiceForCheckout(tenant, token, id) {
+  const visit = await openPortal(tenant, token);
+  if (!visit || visit.invoiceDoc?.id !== id || !invoiceCheckoutAllowed(visit)) return null;
+  return { ...portalBillingInvoice(visit), partitionKey: tenant };
+}
+
+function portalBillingInvoice(visit) {
+  if (!isIssuedInvoice(visit.invoiceDoc)) return visit.invoice;
+  const snapshot = savedInvoiceSnapshot(visit.invoiceDoc, visit.invoice || {});
+  if (!visit.invoice || invoiceBalance(visit.invoice) !== invoiceBalance(snapshot)) snapshot.paymentUrl = "";
+  return snapshot;
 }
 
 async function allowsPortalAction(tenant, token, kind, id) {
@@ -243,34 +276,61 @@ function progress(visit) {
   if (visit.workItem?.completedAt) return "Ready for pickup";
   if (visit.workItem?.checkedInAt) return "In the shop";
   if (visit.appointment) return "Scheduled";
-  if (visit.workItem) return "Ready to schedule";
   if (visit.invoiceDoc && ["canceled", "expired"].includes(visit.invoiceDoc.stage)) return "Invoice closed";
-  if (visit.invoice?.snapshotUpdatedAt) return "Invoice available";
+  if (isIssuedInvoice(visit.invoiceDoc) || visit.invoice?.snapshotUpdatedAt) return "Invoice available";
   if (["accepted", "declined"].includes(visit.quote?.stage)) return `Quote ${visit.quote.stage}`;
   return visit.quote?.snapshotUpdatedAt ? "Quote ready" : "Visit created";
+}
+
+async function visitAppointments(tenant, invoiceDoc, workItem) {
+  if (!invoiceDoc?.customerId || ["canceled", "expired"].includes(invoiceDoc.stage)) return [];
+  const partition = schedulePartition(tenant);
+  const [byWork, byInvoice] = await Promise.all([
+    workItem ? rows("schedule", partition, "workItemId", workItem.rowKey) : [],
+    isSchedulableInvoice(invoiceDoc) ? rows("schedule", partition, "invoiceId", invoiceDoc.id) : []
+  ]);
+  return [...new Map([...byWork, ...byInvoice].filter(row =>
+    row.customerId === invoiceDoc.customerId && !isBlockedAppointment(row) &&
+    (!row.invoiceId || row.invoiceId === invoiceDoc.id) &&
+    (!workItem || !row.workItemId || row.workItemId === workItem.rowKey)
+  ).map(row => [row.rowKey, row])).values()];
 }
 
 async function publicSummary(tenant, visit) {
   const { invoiceDoc, invoice, quoteDoc, quote, workItem } = visit;
   const quoteData = json(quote?.quoteDataJson);
-  const invoiceData = json(invoice?.invoiceDataJson);
-  const invoicePublished = !!invoice?.snapshotUpdatedAt;
-  const [payments, appointments, hours] = await Promise.all([
+  const issued = isIssuedInvoice(invoiceDoc);
+  const billing = portalBillingInvoice(visit);
+  const invoiceData = json(billing?.invoiceDataJson);
+  const invoiceVisible = issued || !!invoice?.snapshotUpdatedAt;
+  const settings = table("appsettings");
+  const readPublicSetting = key => settings.then(client => entity(client, tenant, key)).catch(() => null);
+  const [payments, appointments, hours, gatewaySetting, socialSetting, logoSetting] = await Promise.all([
     invoiceDoc ? rows("paymentledger", tenant, "invoiceId", invoiceDoc.id) : [],
-    workItem ? rows("schedule", schedulePartition(tenant), "workItemId", workItem.rowKey) : [],
-    readShopHours(connection(), tenant)
+    visitAppointments(tenant, invoiceDoc, workItem),
+    readShopHours(connection(), tenant),
+    invoiceCheckoutAllowed(visit) && invoiceBalance(billing) > 0
+      ? settings.then(client => entity(client, tenant, "billing.paymentProviders")) : null,
+    readPublicSetting(BUSINESS_SOCIAL_LINKS_KEY),
+    readPublicSetting("branding.logoUrl")
   ]);
+  const gateways = json(gatewaySetting?.valueJson);
+  const provider = billing ? invoiceCheckoutProvider(billing, gateways, tenant) : "";
+  const paylynx = gateways.providers?.find?.(item => item.key === "paylynx" && item.connected === true);
+  const canPay = invoiceCheckoutAllowed(visit) && invoiceBalance(billing) > 0 && (provider === "paylynx"
+    ? !!paylynx && !!gatewayConfig(tenant, paylynx.mode)
+    : !!billing?.snapshotUpdatedAt && !!provider && !!billing?.paymentUrl);
 
   const calendar = makeShopCalendar(hours);
   const scheduled = appointments
-    .filter(row => row.customerId === invoiceDoc?.customerId && !isBlockedAppointment(row))
     .map(row => ({
       id: row.rowKey, updatedAt: row.updatedAt,
       start: calendar.parseAppointment(row.start), end: calendar.parseAppointment(row.end)
     }))
     .filter(row => row.start && row.end && row.start < row.end)
-    .sort((a, b) => b.start - a.start);
-  const slot = scheduled.find(row => row.end.getTime() >= Date.now()) || scheduled[0];
+    .sort((a, b) => a.start - b.start);
+  const now = Date.now();
+  const slot = scheduled.find(row => row.end.getTime() >= now) || scheduled.at(-1);
   const businessName = text(invoice?.businessName || quote?.businessName || invoiceDoc?.businessName || quoteDoc?.businessName);
   const address = text(invoiceData.businessAddress || invoiceDoc?.businessAddress || quoteData.businessAddress || quoteDoc?.businessAddress);
   const appointment = slot ? {
@@ -291,12 +351,16 @@ async function publicSummary(tenant, visit) {
       date: text(row.createdAt), reference: text(row.refundTransactionId || row.transactionId || row.originalTransactionId) });
   }
   history.sort((a, b) => time(a.date) - time(b.date));
-  const total = invoicePublished ? invoicePublishedTotal(invoice) : sanitizeAmount(invoiceDoc?.total);
-  const balance = invoicePublished ? invoiceBalance(invoice) : Math.max(0, total - sanitizeAmount(invoiceDoc?.paidAmount));
-  const { timeline, activity } = visitTimeline({ ...visit, appointment, payments: history, total, balance });
+  const total = invoiceVisible ? invoicePublishedTotal(billing) : sanitizeAmount(invoiceDoc?.total);
+  const balance = invoiceVisible ? invoiceBalance(billing) : Math.max(0, total - sanitizeAmount(invoiceDoc?.paidAmount));
+  const { timeline, activity } = visitTimeline({ ...visit, invoice: issued && !billing.snapshotUpdatedAt
+    ? { ...billing, snapshotUpdatedAt: invoiceDoc.issueDate || invoiceDoc.createdAt } : billing, appointment, payments: history, total, balance });
+  const awaiting = timeline.some(step => step.id === "awaiting-schedule" && step.state === "current");
   return {
-    status: visit.status, expiresAt: visit.expiresAt, progress: progress({ ...visit, appointment }),
+    status: visit.status, expiresAt: visit.expiresAt, progress: awaiting ? "Awaiting scheduling" : progress({ ...visit, appointment }),
     businessName,
+    businessLogoUrl: publicLogoUrl(tenant, json(logoSetting?.valueJson)),
+    socialLinks: publicSocialLinks(json(socialSetting?.valueJson)),
     businessContact: {
       address,
       phone: text(invoiceData.businessPhone || quoteData.businessPhone),
@@ -311,23 +375,23 @@ async function publicSummary(tenant, visit) {
       total: sanitizeAmount(quoteData.total), note: text(quoteData.customerNote), lines: lineItems(quoteData),
       subtotal: sanitizeAmount(quoteData.subtotal ?? (sanitizeAmount(quoteData.total) - sanitizeAmount(quoteData.taxTotal))), tax: sanitizeAmount(quoteData.taxTotal),
       issuedAt: text(quoteData.issueDate || quote.snapshotUpdatedAt),
-      canRespond: quoteDecisionAllowed(visit)
+      canRespond: quoteDecisionAllowed(visit), hasEstimatedLabor: hasBilledLabor(quoteData)
     } : null,
-    invoice: invoicePublished || history.length ? {
-      id: invoiceDoc.id, number: text(invoice?.invoiceNumber || invoiceDoc.invoiceNumber),
+    invoice: invoiceVisible || history.length ? {
+      id: invoiceDoc.id, number: text(billing?.invoiceNumber || invoiceDoc.invoiceNumber),
       total, balance,
-      subtotal: invoicePublished ? sanitizeAmount(invoiceData.subtotal ?? (sanitizeAmount(invoiceData.total) - sanitizeAmount(invoiceData.taxTotal))) : total,
-      tax: invoicePublished ? sanitizeAmount(invoiceData.taxTotal) : 0,
-      returnCredit: sanitizeAmount(invoice?.returnCreditAmount), note: text(invoiceData.customerNote),
-      issuedAt: text(invoiceData.issueDate || invoice?.snapshotUpdatedAt),
-      dueDate: text(invoice?.dueDate), lines: invoicePublished ? lineItems(invoiceData) : [],
-      canPay: invoiceCheckoutAllowed(visit) && !!text(invoice.snapshotPaymentProvider || invoice.paymentProvider) && invoiceBalance(invoice) > 0
+      subtotal: invoiceVisible ? sanitizeAmount(invoiceData.subtotal ?? (sanitizeAmount(invoiceData.total) - sanitizeAmount(invoiceData.taxTotal))) : total,
+      tax: invoiceVisible ? sanitizeAmount(invoiceData.taxTotal) : 0,
+      returnCredit: sanitizeAmount(billing?.returnCreditAmount), note: text(invoiceData.customerNote),
+      issuedAt: text(invoiceData.issueDate || billing?.snapshotUpdatedAt),
+      dueDate: text(billing?.dueDate), lines: invoiceVisible ? lineItems(invoiceData) : [],
+      canPay
     } : null,
     payments: history
   };
 }
 
 module.exports = {
-  isPortalToken, portalTokenFromHeader, allowsPortalAction, managePortal, openPortal, publicSummary,
+  isPortalToken, portalTokenFromHeader, allowsPortalAction, portalInvoiceForCheckout, managePortal, openPortal, publicSummary,
   portalState, rememberPortalClosure, table
 };

@@ -408,6 +408,7 @@
 .line-item-actions {
   display: inline-flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .line-table-wrap {
@@ -510,19 +511,12 @@
   color: var(--app-text-muted);
 }
 
-.remove-cell {
-  width: 90px;
-}
-
-.remove-line {
-  border: 1px solid rgba(248, 113, 113, 0.45);
-  background: rgba(248, 113, 113, 0.15);
-  color: #fda4af;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 6px 9px;
-  cursor: pointer;
+.line-table .remove-cell {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  width: 50px;
+  background: var(--app-surface-bg);
 }
 
 .line-empty {

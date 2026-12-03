@@ -1,4 +1,5 @@
 import { CustomerVisit } from '../../services/customer-portal-api.service';
+import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { portalDocument } from './portal-document';
 
 describe('customer portal paperwork', () => {
@@ -40,6 +41,13 @@ describe('customer portal paperwork', () => {
     expect(JSON.stringify(portalDocument(visit, 'receipt', 2)!.definition)).toContain('Void confirmation');
     expect(portalDocument(visit, 'receipt', 9)).toBeNull();
     expect(portalDocument(visit, 'receipt', -1)).toBeNull();
+  });
+
+  it('prints the labor disclaimer only on a quote with estimated labor', () => {
+    const estimated = { ...visit, quote: { ...visit.quote!, hasEstimatedLabor: true } };
+    expect(JSON.stringify(portalDocument(estimated, 'quote')!.definition)).toContain(QUOTE_LABOR_NOTICE);
+    expect(JSON.stringify(portalDocument(estimated, 'invoice')!.definition)).not.toContain(QUOTE_LABOR_NOTICE);
+    expect(JSON.stringify(portalDocument(visit, 'quote')!.definition)).not.toContain(QUOTE_LABOR_NOTICE);
   });
 
   it('includes invoice tax, return credits, applied payments and the remaining balance', () => {

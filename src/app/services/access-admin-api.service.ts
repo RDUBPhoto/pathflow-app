@@ -8,6 +8,8 @@ export interface WorkspaceUser {
   role: 'admin' | 'user';
   status: 'active' | 'invited' | 'disabled';
   areaAccess?: Record<string, boolean>;
+  technician?: boolean;
+  foreman?: boolean;
 }
 
 type UsersResponse = {
@@ -42,7 +44,7 @@ export class AccessAdminApiService {
     });
   }
 
-  updateUserAccess(payload: { email: string; areaAccess: Record<string, boolean>; tenantId?: string }) {
+  updateUserAccess(payload: { email: string; areaAccess?: Record<string, boolean>; technician?: boolean; tenantId?: string }) {
     return this.http.post<UsersResponse>('/api/access', {
       op: 'update-user-access',
       ...payload

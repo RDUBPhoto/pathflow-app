@@ -4,17 +4,15 @@
     @else { <img class="shop-logo" src="/exodus-logo.png" alt="Exodus 4x4" width="500" height="150"> }
     <div class="header-actions">
       @if (staffOnly) {
-        @if (staffName()) {
-          <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="saving()" (click)="signOutStaff()">
-            <ui-icon name="logout"></ui-icon> Sign Out
-          </button>
-        }
+        <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="saving()" (click)="signOutStaff()">
+          <ui-icon name="logout"></ui-icon> Sign Out
+        </button>
       } @else {
       @if (canManage()) {
         <a routerLink="/parts-requests/setup" class="btn btn-outline-secondary btn-sm"><ui-icon name="settings"></ui-icon> Staff &amp; Rules</a>
       }
       <a [routerLink]="connected ? '/parts-requests/sample' : '/parts-requests'" class="btn btn-outline-secondary btn-sm">
-        {{ lookup ? 'Parts Requests' : connected ? 'Sample preview' : 'Open connected requests' }}
+        {{ connected && !lookup ? 'Sample preview' : 'Job Portal' }}
       </a>
       <a routerLink="/dashboard" class="btn btn-outline-secondary btn-sm">
         <ui-icon name="arrow-left"></ui-icon> Pathflow
@@ -27,9 +25,11 @@
 <main class="parts-workspace">
   <div class="workspace-heading">
     <div>
-      <h1>{{ lookup ? 'Supplier Lookup' : connected ? 'Parts Requests' : 'Parts Requests Sample' }}</h1>
-      <span class="preview-label">{{ lookup ? 'Simulated supplier / Read only' : connected ? 'Development invoices / Simulated supplier' : 'Local preview' }}</span>
-      @if (staffName()) { <div class="parts-muted">{{ staffName() }} · {{ role() === 'tech' ? 'Technician' : 'Foreman' }}</div> }
+      <h1>{{ lookup ? 'Supplier Lookup' : connected ? 'Job Portal' : 'Parts Requests Sample' }}</h1>
+      @if (lookup || !connected) {
+        <span class="preview-label">{{ lookup ? 'Simulated supplier / Read only' : 'Local preview' }}</span>
+      }
+      @if (staffName()) { <div class="parts-muted">{{ staffName() }} · {{ role() === 'tech' ? 'Technician' : role() === 'foreman' ? 'Foreman' : 'Admin' }}</div> }
     </div>
     @if (!connected && !lookup) {
       <div class="role-picker">
@@ -40,23 +40,29 @@
         }
       </select>
       </div>
-    } @else if (connected && (!staffOnly || staffName())) {
+    } @else if (connected && portalReady()) {
       <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="loading() || saving()" (click)="reloadShop()">
-        <ui-icon name="refresh"></ui-icon> Refresh requests
+        <ui-icon name="refresh"></ui-icon> Refresh
       </button>
     }
   </div>
 
-  @if (!lookup && (!staffOnly || staffName())) { <nav class="parts-tabs" aria-label="Parts request views">
-    @if (connected && !staffOnly || role() === 'tech') {
-      <button type="button" [attr.aria-pressed]="view() === 'request'" (click)="switchView('request')">New request</button>
-      <button type="button" [attr.aria-pressed]="view() === 'history'" (click)="switchView('history')">My requests ({{ history().length }})</button>
+  @if (!lookup && portalReady()) { <nav class="parts-tabs" [attr.aria-label]="connected ? 'Job portal views' : 'Parts request views'">
+    @if (connected ? role() !== 'foreman' : role() === 'tech') {
+      @if (connected) {
+        <button type="button" [attr.aria-pressed]="view() === 'jobs'" [disabled]="saving()" (click)="switchView('jobs')">Jobs</button>
+      }
+      <button type="button" [attr.aria-pressed]="view() === 'request'" [disabled]="saving()" (click)="switchView('request')">Parts Requests</button>
+      <button type="button" [attr.aria-pressed]="view() === 'history'" [disabled]="saving()" (click)="switchView('history')">Request History ({{ history().length }})</button>
+      @if (connected && !lookup) {
+        <button type="button" [attr.aria-pressed]="view() === 'photos'" [disabled]="saving()" (click)="switchView('photos')">Job Photos</button>
+      }
     }
     @if (role() !== 'tech') {
       @if (!connected || staffOnly) {
-        <button type="button" [attr.aria-pressed]="view() === 'approvals'" (click)="switchView('approvals')">Approvals ({{ approvals().length }})</button>
+        <button type="button" [attr.aria-pressed]="view() === 'approvals'" [disabled]="saving()" (click)="switchView('approvals')">Approvals ({{ approvals().length }})</button>
       }
-      <button type="button" [attr.aria-pressed]="view() === 'orders'" (click)="switchView('orders')">Order status ({{ orders().length }})</button>
+      <button type="button" [attr.aria-pressed]="view() === 'orders'" [disabled]="saving()" (click)="switchView('orders')">Order status ({{ orders().length }})</button>
     }
   </nav> }
 
@@ -67,27 +73,97 @@
     <div class="result-notice error-notice" role="alert">{{ error() }}</div>
   }
   @if (loading()) {
-    <p class="parts-muted" role="status">{{ lookup ? 'Loading sample supplier catalog...' : 'Loading development jobs and requests...' }}</p>
+    <p class="parts-muted trail-loader" role="status">{{ lookup ? 'Loading sample supplier catalog...' : 'Loading jobs and requests...' }}</p>
   }
 
-  @if (staffOnly && !staffName()) {
-    @if (!loading()) {
-      <form class="request-fields staff-login" (ngSubmit)="signInStaff()">
-        <div>
-          <label for="parts-login-name" class="form-label">Name</label>
-          <input id="parts-login-name" type="text" name="staffName" class="form-control" required maxlength="100" autocomplete="username"
-            [ngModel]="loginName()" (ngModelChange)="loginName.set($event)">
-        </div>
-        <div>
-          <label for="parts-login-pin" class="form-label">PIN</label>
-          <input id="parts-login-pin" type="password" inputmode="numeric" name="staffPin" class="form-control"
-            required pattern="[0-9]{6,10}" maxlength="10" autocomplete="current-password" [ngModel]="loginPin()" (ngModelChange)="loginPin.set($event)">
-        </div>
-        <button type="submit" class="btn btn-primary" [disabled]="saving()">Sign In</button>
-      </form>
-    }
-  } @else {
+  @if (portalReady()) {
   @switch (view()) {
+    @case ('jobs') {
+      @if (openJob(); as job) {
+        <section class="job-workfile" aria-labelledby="portal-job-heading">
+          <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="selectWorkOrder('')">
+            <ui-icon name="arrow-left"></ui-icon> All Jobs
+          </button>
+          <div class="section-heading job-workfile-heading">
+            <div>
+              <h2 id="portal-job-heading">{{ job.vehicle }}</h2>
+              <div class="parts-muted">{{ job.customer || 'No customer listed' }} · {{ job.number || job.invoiceNumber || 'Work order' }}</div>
+            </div>
+            <span class="parts-muted">{{ job.stage }}</span>
+          </div>
+          @if (jobFor(job.id)) {
+            <div class="job-actions">
+              <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'request')">Request Parts</button>
+              <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'photos')">Job Photos</button>
+            </div>
+          }
+          <h3 class="job-lifts-heading">Appointments &amp; Lifts</h3>
+          <ul class="item-list">
+            @for (appointment of job.appointments; track appointment.id) {
+              <li class="work-appointment">
+                <div class="section-heading">
+                  <div>
+                    <strong>{{ appointment.lift }}</strong>
+                    <div class="parts-muted">{{ formatAppointment(appointment, job.timeZone) }}</div>
+                  </div>
+                  @if (appointment.editable && liftEdit()?.id !== appointment.id) {
+                    <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="editLift(appointment)">Change Lift</button>
+                  }
+                </div>
+                @if (liftEdit()?.id === appointment.id) {
+                  <form class="lift-editor" (ngSubmit)="saveLift()">
+                    <div>
+                      <label class="form-label" for="job-new-lift">New lift</label>
+                      <select id="job-new-lift" name="newLift" class="form-select" [ngModel]="nextLift()" (ngModelChange)="nextLift.set($event)" [disabled]="saving()">
+                        <option value="">Choose a lift</option>
+                        @for (lift of appointment.lifts; track lift.id) {
+                          <option [value]="lift.id" [disabled]="!lift.available || lift.id === appointment.resource">{{ lift.name }}{{ lift.id === appointment.resource ? ' (Current)' : lift.available ? '' : ' (Booked)' }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="job-actions">
+                      <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="closeLift()">Cancel</button>
+                      <button class="btn btn-primary btn-sm" type="submit" [disabled]="saving() || !nextLift()">Save Lift</button>
+                    </div>
+                  </form>
+                }
+              </li>
+            } @empty {
+              <li class="empty-state">No appointment is booked for this job.</li>
+            }
+          </ul>
+        </section>
+      } @else {
+        <section aria-labelledby="portal-jobs-heading">
+          <div class="workspace-heading">
+            <h2 id="portal-jobs-heading" class="h3 mb-0">Jobs</h2>
+            <input type="search" aria-label="Search jobs" class="form-control job-search" placeholder="Search job, customer, vehicle, or lift"
+              [ngModel]="jobSearch()" (ngModelChange)="jobSearch.set($event)">
+          </div>
+          <ul class="item-list">
+            @for (job of visibleJobs(); track job.id) {
+              <li>
+                <button class="portal-job-row" type="button" (click)="selectWorkOrder(job.id)">
+                  <span>
+                    <strong>{{ job.vehicle }}</strong>
+                    <span class="parts-muted">{{ job.customer || 'No customer listed' }} · {{ job.number || job.invoiceNumber || 'Work order' }}</span>
+                  </span>
+                  <span>
+                    <strong>{{ job.next?.lift || 'No lift assigned' }}</strong>
+                    @if (job.next; as appointment) {
+                      <span class="parts-muted">{{ formatAppointment(appointment, job.timeZone) }}</span>
+                    }
+                  </span>
+                  <span class="job-stage">{{ job.stage }} <ui-icon name="chevron-right"></ui-icon></span>
+                </button>
+              </li>
+            } @empty {
+              <li class="empty-state">{{ jobSearch() ? 'No jobs match your search.' : 'No jobs at this location yet.' }}</li>
+            }
+          </ul>
+        </section>
+      }
+    }
     @case ('request') {
       <div class="request-layout" [class.lookup-layout]="lookup">
         <section class="parts-section" aria-labelledby="find-part-heading">
@@ -98,7 +174,7 @@
             @for (job of jobs(); track job.id) {
               <option [value]="job.id">{{ job.number || job.id }} / {{ job.vehicle }}{{ staffOnly && job.customer ? ' / ' + job.customer : '' }}</option>
             } @empty {
-              <option value="">{{ staffOnly ? 'No active jobs assigned to you' : 'No active jobs with a linked invoice' }}</option>
+              <option value="">No active jobs with a linked invoice</option>
             }
           </select>
           @if (selectedJob(); as job) {
@@ -185,6 +261,55 @@
           </div>
         </section> }
       </div>
+    }
+    @case ('photos') {
+      <section class="parts-section job-photo-workspace" aria-labelledby="job-photos-heading">
+        <h2 id="job-photos-heading">Job Photos</h2>
+        @if (jobs().length) {
+          <div class="request-fields">
+            <div>
+              <label for="photo-job" class="form-label">Job</label>
+              <select class="form-select" id="photo-job" [ngModel]="jobId()" (ngModelChange)="pickPhotoJob($event)" [disabled]="saving()">
+                @for (job of jobs(); track job.id) {
+                  <option [value]="job.id">{{ job.number }} · {{ job.vehicle }} · {{ job.customer }}</option>
+                }
+              </select>
+            </div>
+            @if (!savedPhoto()) {
+              <label class="camera-box position-relative">
+                @if (photoPreview()) {
+                  <img class="captured-photo" [src]="photoPreview()" alt="Selected job photo">
+                }
+                <span>{{ photoPreview() ? 'Retake Photo' : 'Take Photo' }}</span>
+                <input type="file" accept="image/*" capture="environment"
+                  [attr.aria-label]="photoPreview() ? 'Retake photo' : 'Take photo'"
+                  [disabled]="saving()" (change)="chooseJobPhoto($any($event.target))">
+              </label>
+              <label class="photo-file-picker position-relative">
+                Choose from Library
+                <input type="file" accept="image/*" aria-label="Choose from library"
+                  [disabled]="saving()" (change)="chooseJobPhoto($any($event.target))">
+              </label>
+            }
+            @if (photoPreview()) {
+              @if (savedPhoto()) { <img class="captured-photo" [src]="photoPreview()" alt="Selected job photo"> }
+              <div class="photo-capture-actions">
+                @if (!photoShared()) {
+                  <button type="button" class="btn btn-outline-secondary" [disabled]="saving()" (click)="saveCapturedPhoto(false)">
+                    {{ savedPhoto() ? 'Keep Private' : 'Save to Job' }}
+                  </button>
+                }
+                <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="saveCapturedPhoto(true)">
+                  {{ saving() ? 'Working...' : photoShared() ? 'Retry Text' : 'Share & Text Link' }}
+                </button>
+                <button type="button" class="btn btn-outline-secondary" [disabled]="saving()" (click)="resetJobPhoto()">Clear</button>
+              </div>
+            }
+          </div>
+        } @else if (!loading()) {
+          <p class="empty-state">No active jobs are available.</p>
+        }
+      </section>
     }
     @case ('history') {
       <section class="parts-section history-section" aria-labelledby="history-heading">

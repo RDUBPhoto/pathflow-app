@@ -1,4 +1,5 @@
 import { UiInput } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -29,6 +30,7 @@ import { JobTask, JobTaskPayload, JobTasksApiService } from '../../services/job-
 import { NotificationsApiService } from '../../services/notifications-api.service';
 import { PurchaseOrderLine, PurchaseOrdersApiService } from '../../services/purchase-orders-api.service';
 import { environment } from '../../../environments/environment';
+import { compactJobPhoto } from '../../utils/job-photo';
 
 type AdditionalPartDraft = {
   partName: string;
@@ -82,6 +84,7 @@ type JobPartPoRef = {
   selector: 'app-job-detail',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     RouterLink,
@@ -338,8 +341,9 @@ export default class JobDetailComponent implements OnInit, OnDestroy {
       this.savingAttachment.set(true);
       this.attachmentMessage.set('');
       this.error.set('');
-      const fileDataUrl = await this.attachmentsApi.fileToDataUrl(file);
-      const payload = this.attachmentPayload(detail, file, fileDataUrl);
+      const upload = this.attachmentDraft().category === 'photo' ? await compactJobPhoto(file) : file;
+      const fileDataUrl = await this.attachmentsApi.fileToDataUrl(upload);
+      const payload = this.attachmentPayload(detail, upload, fileDataUrl);
       this.attachmentsApi.upload(payload).subscribe({
         next: () => {
           this.attachmentMessage.set('Attachment uploaded.');

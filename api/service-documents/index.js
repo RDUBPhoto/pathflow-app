@@ -2,6 +2,7 @@ const { randomUUID } = require("crypto");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId } = require("../_shared/tenant");
 const { resolveStaff } = require("../_shared/staff-access");
+const { sanitizeAmount, isPartsThenLabor, hasBilledLabor } = require("../_shared/invoice-balances");
 
 const TABLE = "servicedocuments";
 const RESET_KEY = "business.dataResetVersion";
@@ -28,6 +29,18 @@ async function table(name) {
   return client;
 }
 
+async function completedInvoiceWork(tenantId, document) {
+  if (!document.customerId) return false;
+  const client = await table("workitems");
+  const filter = `PartitionKey eq '${tenantId}' and customerId eq '${String(document.customerId).replace(/'/g, "''")}'`;
+  for await (const item of client.listEntities({ queryOptions: { filter } })) {
+    const id = item.invoiceId?.trim() || item.title?.match(/\[doc=([^\]]+)\]/i)?.[1]?.trim();
+    const checkedInAt = Date.parse(item.checkedInAt || "");
+    if (id === document.id && Number.isFinite(checkedInAt) && Date.parse(item.completedAt || "") >= checkedInAt) return true;
+  }
+  return false;
+}
+
 async function listDocuments(tenantId) {
   const [client, quotes, invoices, ledger] = await Promise.all([
     table(TABLE), table("quoteresponses"), table("invoiceresponses"), table("paymentledger")
@@ -42,13 +55,11 @@ async function listDocuments(tenantId) {
   const [rows, quoteResponses, invoiceResponses, payments] = await Promise.all([
     byId(client), byId(quotes), byId(invoices), byId(ledger)
   ]);
-  const paylynxPayments = new Map();
+  const paymentsByInvoice = new Map();
   for (const payment of payments.values()) {
-    if (payment.provider !== "paylynx") continue;
-    const items = paylynxPayments.get(payment.invoiceId) || [];
-    items.push({ provider: "paylynx", transactionId: payment.transactionId, amount: payment.amount,
-      accountNumber: payment.accountNumber, createdAt: payment.paidAt });
-    paylynxPayments.set(payment.invoiceId, items);
+    const items = paymentsByInvoice.get(payment.invoiceId) || [];
+    items.push(payment);
+    paymentsByInvoice.set(payment.invoiceId, items);
   }
   for (const row of rows.values()) {
     const document = row.deleted ? null : JSON.parse(row.documentJson);
@@ -82,12 +93,36 @@ async function listDocuments(tenantId) {
             });
           }
         }
-      } else if (payment?.paidAt && Number(payment.paidAmount) > Number(document.paidAmount || 0)) {
-        document.paidAmount = payment.paidAmount;
-        document.paymentDate ||= payment.paidAt.slice(0, 10);
-        if (document.stage !== "completed" && payment.paidAmount >= document.total) document.stage = "accepted";
+      } else if (payment?.paidAt && sanitizeAmount(payment.paidAmount) > 0) {
+        const recorded = sanitizeAmount(payment.paidAmount);
+        const saved = document.paidAmount == null && ["accepted", "completed"].includes(document.stage)
+          ? sanitizeAmount(document.total) : sanitizeAmount(document.paidAmount);
+        if (recorded >= saved) {
+          document.paidAmount = recorded;
+          const hasBalance = recorded < sanitizeAmount(document.total);
+          document.stage = hasBalance ? "sent" : document.stage === "completed" ? "completed" : "accepted";
+          document.paymentDate = hasBalance ? "" : payment.paidAt.slice(0, 10);
+        }
       }
-      const transactions = paylynxPayments.get(row.rowKey) || [];
+      const history = paymentsByInvoice.get(row.rowKey) || [];
+      if (history.some(entry => entry.paidAt && sanitizeAmount(entry.amount) > 0)) {
+        // Replace old polling-generated messages with the original ledger amounts and timestamps.
+        document.timeline = (Array.isArray(document.timeline) ? document.timeline : [])
+          .filter(entry => entry && entry.message !== "Payment recorded on invoice.");
+        const ids = new Set(document.timeline.map(entry => entry.id));
+        for (const entry of history) {
+          const id = `ledger-payment-${entry.rowKey}`;
+          const amount = sanitizeAmount(entry.amount);
+          if (!entry.paidAt || !amount || ids.has(id)) continue;
+          document.timeline.push({ id, createdAt: entry.paidAt,
+            message: `${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount)} payment received.`,
+            actorType: entry.provider === "manual" ? "system" : "customer", createdBy: "" });
+        }
+      }
+      const transactions = history.filter(entry => entry.provider === "paylynx").map(entry => ({
+        provider: entry.provider, transactionId: entry.transactionId, amount: entry.amount,
+        accountNumber: entry.accountNumber, createdAt: entry.paidAt
+      }));
       if (payment?.paidAt && payment.paymentProvider === "paylynx" && payment.paymentTransactionId &&
           !transactions.some(item => item.transactionId === payment.paymentTransactionId)) {
         transactions.push({ provider: "paylynx", transactionId: payment.paymentTransactionId, amount: payment.paymentAmount,
@@ -143,6 +178,18 @@ module.exports = async function (context, req) {
         (revision != null && (typeof revision !== "string" || !/^[0-9a-f-]{36}$/.test(revision)))) {
       context.res = response(400, { error: "A valid quote or invoice and revision are required." });
       return;
+    }
+    if (isPartsThenLabor(document) && hasBilledLabor(document)) {
+      if (!await completedInvoiceWork(tenantId, document)) {
+        context.res = response(409, { error: "Mark this job complete before adding labor charges." });
+        return;
+      }
+      const partsTotal = document.lineItems.reduce((total, line) => total + (line?.type === "part" ? sanitizeAmount(line.lineTotal) : 0), 0);
+      const partsBalance = Math.round((partsTotal - sanitizeAmount(document.returnCreditAmount) - sanitizeAmount(document.paidAmount)) * 100);
+      if (partsBalance > 0) {
+        context.res = response(409, { error: "Collect the outstanding parts balance before adding labor charges." });
+        return;
+      }
     }
     const documentJson = deleted ? "" : JSON.stringify(document);
     if (Buffer.byteLength(documentJson, "utf16le") > 64000) {

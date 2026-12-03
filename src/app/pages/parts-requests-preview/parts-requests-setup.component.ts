@@ -19,12 +19,21 @@ export default class PartsRequestsSetupComponent implements OnInit {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly notice = signal('');
-  readonly account = signal<PartsStaff>(this.emptyAccount());
+  readonly account = signal<PartsStaff | null>(null);
   readonly limit = signal<number | null>(null);
   readonly markup = signal<number | null>(null);
-  readonly pin = signal('');
 
   ngOnInit(): void { void this.load(); }
+
+  async copyStaffLink(href: string): Promise<void> {
+    this.error.set('');
+    try {
+      await navigator.clipboard.writeText(href);
+      this.notice.set('Job Portal link copied.');
+    } catch {
+      this.error.set('Could not copy the link. Open Staff Sign-In to copy it from the address bar.');
+    }
+  }
 
   private async load(): Promise<void> {
     this.busy.set(true);
@@ -34,7 +43,7 @@ export default class PartsRequestsSetupComponent implements OnInit {
       this.limit.set(setup.rules.foremanLimit / 100);
       this.markup.set(setup.rules.markupPercent);
     } catch (error) {
-      this.report(error, 'Could not load Parts Requests setup.');
+      this.report(error, 'Could not load Job Portal setup.');
     } finally { this.busy.set(false); }
   }
 
@@ -53,37 +62,29 @@ export default class PartsRequestsSetupComponent implements OnInit {
     finally { this.busy.set(false); }
   }
 
-  edit(account = this.emptyAccount()): void {
-    const active = new Set(this.setup()?.jobs.map(job => job.id));
-    this.account.set({ ...account, jobs: account.jobs.filter(job => active.has(job)) });
-    this.pin.set('');
+  edit(email: string): void {
+    const account = this.setup()?.staff.find(user => user.email === email);
+    this.account.set(account ? { ...account } : null);
     this.error.set('');
     this.notice.set('');
   }
 
-  patch(change: Partial<PartsStaff>): void { this.account.update(account => ({ ...account, ...change })); }
-
-  assign(id: string, value: boolean): void {
-    this.patch({ jobs: value ? [...this.account().jobs, id] : this.account().jobs.filter(job => job !== id) });
-  }
+  patch(change: Partial<PartsStaff>): void { this.account.update(account => account && ({ ...account, ...change })); }
 
   async saveAccount(): Promise<void> {
     const account = this.account();
-    if (this.busy() || !account.name.trim() || (!account.id && !this.pin())) return;
+    if (this.busy() || !account) return;
     this.busy.set(true);
     this.error.set('');
     this.notice.set('');
     try {
-      const saved = await firstValueFrom(this.api.saveStaff({ ...account, jobs: account.role === 'tech' ? account.jobs : [] }, this.pin()));
-      this.setup.update(setup => setup && { ...setup, staff: [...setup.staff.filter(item => item.id !== saved.id), saved]
-        .sort((a, b) => a.name.localeCompare(b.name)) });
-      this.edit(saved);
+      const saved = await firstValueFrom(this.api.saveStaff(account));
+      this.setup.update(setup => setup && { ...setup, staff: setup.staff.map(item => item.email === saved.email ? saved : item) });
+      this.edit(saved.email);
       this.notice.set('Staff access saved.');
     } catch (error) { this.report(error, 'Could not save staff access.'); }
     finally { this.busy.set(false); }
   }
-
-  private emptyAccount(): PartsStaff { return { name: '', role: 'tech', active: true, jobs: [] }; }
 
   private report(error: unknown, fallback: string): void {
     this.error.set((error as { error?: { error?: string } })?.error?.error || fallback);

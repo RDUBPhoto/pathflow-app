@@ -225,7 +225,7 @@
             </button>
             <button class="btn ui-button btn-primary btn-lg" type="button" (click)="submitSignup()" [disabled]="auth.loading() || saving() || !businessDetailsValid()">
               @if (saving()) {
-                <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+                <span class="trail-loader" aria-hidden="true" slot="start"></span>
               }
               {{ submitCta() }}
             </button>
@@ -245,9 +245,9 @@
         <p class="auth-hint error">{{ error() }}</p>
       }
 
-      @if (auth.loading() || saving()) {
+      @if (auth.loading() && !saving()) {
         <div class="loading">
-          <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
+          <span class="trail-loader" role="status">Checking sign-in...</span>
         </div>
       }
     </section>

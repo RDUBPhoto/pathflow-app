@@ -1964,10 +1964,24 @@ module.exports = async function (context, req) {
       return;
     }
 
-    const to = requestTo;
-    const message = requestMessage;
-    let customerId = requestCustomerId;
-    let customerName = requestCustomerName;
+    await sendOutboundSms(context, {
+      tenantId, smsTable, senderTable, customersTable, consentsTable, status,
+      to: requestTo, message: requestMessage, customerId: requestCustomerId, customerName: requestCustomerName,
+      requireOptIn: asBool(body.requireOptIn)
+    });
+  } catch (err) {
+    logError(context, err);
+    context.res = json(500, {
+      error: "Server error",
+      detail: String((err && err.message) || err)
+    });
+  }
+};
+
+async function sendOutboundSms(context, {
+  tenantId, smsTable, senderTable, customersTable, consentsTable, status, to, message,
+  customerId, customerName, requireOptIn
+}) {
 
     if (!to || !message) {
       context.res = json(400, { error: "`to` and `message` are required." });
@@ -1984,11 +1998,10 @@ module.exports = async function (context, req) {
 
     const requestedCustomerRecord = customerId ? await findCustomerById(customersTable, tenantId, customerId) : null;
     const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to);
-    const requireOptIn = asBool(body.requireOptIn);
     if (requireOptIn) {
       if (!requestedCustomerRecord || phoneLookupKey(requestedCustomerRecord.phone) !== phoneLookupKey(to) ||
           (phoneCustomerRecord && phoneCustomerRecord.id !== requestedCustomerRecord.id)) {
-        context.res = json(409, { error: "The phone no longer matches this appointment's customer." });
+        context.res = json(409, { error: "The phone no longer matches this customer." });
         return;
       }
       let consent;
@@ -2052,7 +2065,8 @@ module.exports = async function (context, req) {
       providerErrorCode = asString(first && first.errorCode);
       providerErrorMessage = asString(first && first.errorMessage);
     } else {
-      logInfo(context, "[sms][mock] tenant=%s to=%s message=%s", tenantId, to, message);
+      const logMessage = message.includes("#vp_") ? "[private portal link]" : message;
+      logInfo(context, "[sms][mock] tenant=%s to=%s message=%s", tenantId, to, logMessage);
     }
 
     await ensureTenantSenderBootstrap(senderTable, tenantId, status.fromNumber);
@@ -2092,11 +2106,20 @@ module.exports = async function (context, req) {
       createdAt: saved.createdAt,
       deliveryStatus: saved.deliveryStatus
     });
-  } catch (err) {
-    logError(context, err);
-    context.res = json(500, {
-      error: "Server error",
-      detail: String((err && err.message) || err)
-    });
-  }
+}
+
+// Only called by an authenticated local staff job workflow with a proven customer.
+module.exports.sendStaffPhotoLink = async function (context, tenantId, customerId, path, origin) {
+  const [smsTable, senderTable, customersTable, consentsTable] = await Promise.all([
+    getSmsTableClient(), getSenderTableClient(), getCustomersTableClient(), getSmsConsentsTableClient()
+  ]);
+  const status = getConfigStatus(tenantId, await getTenantSenderConfig(senderTable, tenantId));
+  const customer = await findCustomerById(customersTable, tenantId, customerId);
+  const to = normalizeE164(customer?.phone);
+  const url = new URL(path, origin).href;
+  await sendOutboundSms(context, {
+    tenantId, smsTable, senderTable, customersTable, consentsTable, status,
+    customerId, to, requireOptIn: true,
+    message: `We shared new photos of your vehicle. View them in your portal: ${url}`
+  });
 };

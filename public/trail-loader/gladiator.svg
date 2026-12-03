@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 68">
+  <style>
+    .body{animation:bounce .6s ease-in-out infinite alternate}.rim{transform-box:fill-box;transform-origin:center;animation:spin .58s linear infinite}
+    @keyframes bounce{to{transform:translateY(-2px)}} @keyframes spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){.body,.rim{animation:none}}
+  </style>
+  <defs>
+    <g id="wheel">
+      <circle r="12.4" fill="#252a2d" stroke="#13181a" stroke-width="1.4"/>
+      <circle r="10.3" fill="none" stroke="#5a6267" stroke-width="1.2" stroke-dasharray="1.8 1.5"/>
+      <circle r="7.2" fill="#20272a" stroke="#c1c8ca" stroke-width=".9"/>
+    </g>
+    <path id="lugs" d="M0-5.3V5.3M-5.3 0H5.3M-3.8-3.8l7.6 7.6m0-7.6-7.6 7.6" stroke="#7b878c" stroke-width="1.35"/>
+  </defs>
+  <g class="body" stroke-linejoin="round">
+    <path fill="#c9d0d4" stroke="#353e43" stroke-width="1.4" d="M7 29h46l.5-13q.2-3.5 3.7-3.5h49q3 0 4.2 3L120 30h22q7 0 8 6l2 13-6 4H9l-3-5Z"/>
+    <path fill="none" stroke="#30383c" stroke-width="2.3" d="M8 29h45m4.5-16.7h49"/>
+    <path fill="#293338" d="M58.5 17.5h19v13h-20V20q0-2.5 1-2.5Zm22.6 0h22.5q2.2 0 3.3 2l6 10.8H81.1Z"/>
+    <path fill="#465458" d="M82.5 19h20.8q2 0 3 1.8l2.9 4.8-26.7 3Z"/>
+    <path fill="#a5afb3" d="M7.5 44h105l9-5h28.3l1.4 10.6-5.8 3.4H9Z"/>
+    <path d="M54 30v20m25-32v31.3l-3 3m37-21v14l-4 7h-27" fill="none" stroke="#788288" stroke-width=".9"/>
+    <path d="M60 34h5.2m21 0h5.2M109 29h6" fill="none" stroke="#41494c" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M122 32h13.5" fill="none" stroke="#b87850" stroke-width="1.1"/>
+    <path fill="#22292d" d="M4 48h15v6H7l-3-2zm46 3h61v4H48zm90-3h13l2 4-4 2h-12Z"/>
+    <path d="m16 53 3.6-9.3 6.3-6.5h18.3l6.2 6.5 3.5 9.3m58.8 0 3.6-9.3 6.2-6.5h17.8l6.7 6.5 3.1 9.3" fill="none" stroke="#414b51" stroke-width="4.8"/>
+    <path fill="#c9564b" d="M7.4 32h3v7.6h-3Z"/><path fill="#f2bb72" d="M146 35.5h4.2v2.8H146Z"/>
+  </g>
+  <g transform="translate(35 54)"><use href="#wheel"/><g class="rim"><use href="#lugs"/></g></g>
+  <g transform="translate(131 54)"><use href="#wheel"/><g class="rim"><use href="#lugs"/></g></g>
+</svg>

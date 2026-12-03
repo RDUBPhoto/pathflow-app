@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" [trailLabel]="'Loading ' + documentTypeLabel().toLowerCase() + '...'"></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -387,14 +389,21 @@
           </section>
         }
         @if (invoice(); as detail) {
-          <section class="app-surface line-items-card">
+          <section class="app-surface line-items-card" id="invoice-line-items">
             <header class="line-items-head">
-              <h3>Parts + Labor</h3>
+              <h3>{{ partsFirstBilling() && !isFinalInvoiceMode() ? 'Parts to bill' : 'Parts + Labor' }}</h3>
               <div class="line-item-actions">
                 <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLineItem('part')">+ Part</button>
-                <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLineItem('labor')">+ Labor</button>
+                @if (canAddInvoiceLabor()) {
+                  <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLineItem('labor')">+ Labor</button>
+                }
               </div>
             </header>
+            @if (partsFirstBilling()) {
+              <p class="text-secondary mb-2">{{ partsBillingNote() }}</p>
+            } @else if (hasQuoteLabor()) {
+              <p class="text-secondary mb-2">{{ quoteLaborNotice }}</p>
+            }
             <div class="line-table-wrap">
               <table class="line-table">
                 <thead>
@@ -406,7 +415,7 @@
                     <th>Price</th>
                     <th>Tax %</th>
                     <th>Line Total</th>
-                    <th></th>
+                    <th class="remove-cell"></th>
                   </tr>
                 </thead>
                 @if (lineItems().length) {
@@ -414,7 +423,7 @@
                     @for (line of pagedLineItems(); track trackLineItem($index, line)) {
                       <tr>
                         <td>
-                          <span class="line-muted">{{ line.type === 'labor' ? 'Labor' : 'Part' }}</span>
+                          <span class="line-muted">{{ line.type === 'labor' ? (detail.documentType === 'quote' ? 'Labor estimate' : 'Labor') : 'Part' }}</span>
                         </td>
                         <td>
                           @if (line.type === 'part') {
@@ -464,13 +473,14 @@
                         </td>
                         <td class="amount">{{ line.lineTotal | currency:'USD':'symbol':'1.2-2' }}</td>
                         <td class="remove-cell">
-                          <button type="button" class="remove-line" (click)="removeLineItem(line.id)">Remove</button>
+                          <button type="button" class="btn btn-outline-danger btn-icon btn-sm" [attr.aria-label]="'Remove ' + (line.description || line.type)"
+                            [attr.title]="'Remove ' + (line.description || line.type)" (click)="removeLineItem(line.id)"><ui-icon name="trash"></ui-icon></button>
                         </td>
                       </tr>
                     }
                   </tbody>
                 } @else {
-                  <div class="line-empty">No line items yet. Add part or labor rows above.</div>
+                  <div class="line-empty">{{ partsFirstBilling() && !isFinalInvoiceMode() ? 'No parts to bill upfront.' : 'No line items yet.' }}</div>
                 }
               </table>
             </div>
@@ -702,11 +712,6 @@
           </section>
         }
       }
-    } @else {
-      <section class="app-surface state-card">
-        <h2>Loading {{ documentTypeLabel() }}...</h2>
-        <p>Please wait while we pull details.</p>
-      </section>
     }
   </div>
 
@@ -724,7 +729,7 @@
             <span> · {{ payment.accountNumber }}</span>
           }</p>
           @if (loadingReturn()) {
-            <p role="status">Checking payment status…</p>
+            <p class="trail-loader" role="status">Checking payment status…</p>
           }
           @if (returnError()) {
             <div class="alert alert-danger" role="alert">{{ returnError() }}</div>
@@ -798,7 +803,7 @@
           <button type="button" class="btn-close app-close-button" (click)="portalOpen.set(false)" aria-label="Close customer portal" title="Close customer portal"></button>
         </div>
         <p>Share the link for this visit with the customer.</p>
-        @if (portalBusy()) { <p role="status">Updating portal…</p> }
+        @if (portalBusy()) { <p class="trail-loader" role="status">Updating portal…</p> }
         @if (portalError()) { <p class="alert alert-danger" role="alert">{{ portalError() }}</p> }
         @if (portalFeedback()) { <p class="alert alert-success" role="status">{{ portalFeedback() }}</p> }
         @if (portalUrl()) {
@@ -818,7 +823,7 @@
     </ng-template>
   </ui-modal>
 
-  <ui-modal [isOpen]="sendInvoiceModalOpen()" (didDismiss)="closeSendInvoiceModal()">
+  <ui-modal [isOpen]="sendInvoiceModalOpen()" (didDismiss)="closeSendInvoiceModal()" [label]="sendInvoiceLabel()">
     <ng-template>
       <header class="ui-header">
         <div class="ui-toolbar">
@@ -833,42 +838,49 @@
           <p>Select how to send this invoice:</p>
           <p class="send-due">Amount due to request: <strong>{{ amountDue() | currency:'USD':'symbol':'1.2-2' }}</strong></p>
 
-          <label class="check-row modal-check-row">
-            <span class="modal-check-main">
-              <input class="form-check-input"
-                type="checkbox"
-                [checked]="sendInvoiceViaEmail()"
-                [disabled]="!canSendInvoiceViaEmail() || sendingInvoice()"
-                (change)="setSendInvoiceViaEmail($any($event.target).checked)" />
-              <span>Email</span>
-            </span>
-            @if (invoiceEmailTarget()) {
-              <span class="channel-target">{{ invoiceEmailTarget() }}</span>
-            }
-            @if (!invoiceEmailTarget()) {
-              <span class="channel-target missing">No customer email on file</span>
-            }
-          </label>
+          @if (loadingInvoiceRecipients()) {
+            <p class="trail-loader" role="status">Loading customer contact details...</p>
+          } @else if (invoiceRecipients(); as recipients) {
+            <label class="check-row modal-check-row">
+              <span class="modal-check-main">
+                <input class="form-check-input"
+                  type="checkbox"
+                  [checked]="sendInvoiceViaEmail()"
+                  [disabled]="!canSendInvoiceViaEmail() || sendingInvoice()"
+                  (change)="setSendInvoiceViaEmail($any($event.target).checked)" />
+                <span>Email</span>
+              </span>
+              @if (recipients.email) {
+                <span class="channel-target">{{ recipients.email }}</span>
+              } @else {
+                <span class="channel-target missing">No customer email on file</span>
+              }
+            </label>
 
-          <label class="check-row modal-check-row">
-            <span class="modal-check-main">
-              <input class="form-check-input"
-                type="checkbox"
-                [checked]="sendInvoiceViaSms()"
-                [disabled]="!canSendInvoiceViaSms() || sendingInvoice()"
-                (change)="setSendInvoiceViaSms($any($event.target).checked)" />
-              <span>SMS</span>
-            </span>
-            @if (invoiceSmsTarget()) {
-              <span class="channel-target">{{ invoiceSmsTarget() }}</span>
-            }
-            @if (!invoiceSmsTarget()) {
-              <span class="channel-target missing">No customer phone on file</span>
-            }
-          </label>
+            <label class="check-row modal-check-row">
+              <span class="modal-check-main">
+                <input class="form-check-input"
+                  type="checkbox"
+                  [checked]="sendInvoiceViaSms()"
+                  [disabled]="!canSendInvoiceViaSms() || sendingInvoice()"
+                  (change)="setSendInvoiceViaSms($any($event.target).checked)" />
+                <span>SMS</span>
+              </span>
+              @if (recipients.sms) {
+                <span class="channel-target">{{ recipients.phone }}</span>
+              } @else if (recipients.phone) {
+                <span class="channel-target missing">Invalid customer phone number</span>
+              } @else {
+                <span class="channel-target missing">No customer phone on file</span>
+              }
+            </label>
+          }
 
           @if (sendInvoiceModalError()) {
-            <p class="send-invoice-error">{{ sendInvoiceModalError() }}</p>
+            <p class="send-invoice-error" role="alert">{{ sendInvoiceModalError() }}</p>
+            @if (!invoiceRecipients() && !loadingInvoiceRecipients()) {
+              <button class="btn btn-outline-secondary" type="button" (click)="openSendInvoiceModal()">Retry</button>
+            }
           }
         </div>
 
@@ -876,7 +888,7 @@
           <button class="btn ui-button btn-outline-primary" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()">
             Cancel
           </button>
-          <button class="btn ui-button btn-primary" type="button" [disabled]="sendingInvoice()" (click)="confirmSendInvoiceModal()">
+          <button class="btn ui-button btn-primary" type="button" [disabled]="sendingInvoice() || !canConfirmSendInvoice()" (click)="confirmSendInvoiceModal()">
             {{ sendingInvoice() ? 'Sending...' : 'Send Now' }}
           </button>
         </div>

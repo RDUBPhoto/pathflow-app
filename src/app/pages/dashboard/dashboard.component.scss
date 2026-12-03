@@ -481,6 +481,24 @@
   --padding-end: 10px;
 }
 
+.card-work-actions {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  text-align: end;
+}
+
+.card-work-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.card-work-buttons .ui-button {
+  min-width: 0;
+  white-space: normal;
+}
+
 .card-actions .check-in-btn {
   --background: var(--ui-color-primary, #2563eb);
   --background-hover: var(--ui-color-primary-shade, #1d4ed8);

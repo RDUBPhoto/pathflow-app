@@ -1,10 +1,12 @@
 import { CommonModule } from '@angular/common';
+import { TrailBlock } from '../../ui/trail-loader';
 import { Component, HostListener, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { InvoicesDataService } from '../../services/invoices-data.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { firstValueFrom } from 'rxjs';
 import { QuoteResponseApiService } from '../../services/quote-response-api.service';
+import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 
 type QuoteAction = 'accept' | 'decline' | 'view';
 const LOCAL_PENDING_QUOTE_RESPONSES_KEY = 'pathflow.quoteResponses.pending.v1';
@@ -54,7 +56,7 @@ type QuoteViewPayload = {
 @Component({
   selector: 'app-quote-response',
   standalone: true,
-  imports: [CommonModule, ],
+  imports: [CommonModule, TrailBlock],
   templateUrl: './quote-response.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./quote-response.component.scss']
@@ -100,6 +102,8 @@ export default class QuoteResponseComponent {
   readonly customerNote = computed(() => this.quotePayload()?.customerNote || '');
 
   readonly lineItems = computed<QuoteViewLineItem[]>(() => this.quotePayload()?.lineItems || []);
+  readonly quoteLaborNotice = QUOTE_LABOR_NOTICE;
+  readonly hasQuoteLabor = computed(() => this.lineItems().some(line => line.type === 'labor'));
   readonly subtotal = computed(() => this.quotePayload()?.subtotal || this.roundCurrency(this.lineItems().reduce((sum, item) => sum + item.lineSubtotal, 0)));
   readonly taxTotal = computed(() => this.quotePayload()?.taxTotal || this.roundCurrency(this.lineItems().reduce((sum, item) => sum + item.taxAmount, 0)));
   readonly total = computed(() => this.quotePayload()?.total || this.roundCurrency(this.subtotal() + this.taxTotal()));

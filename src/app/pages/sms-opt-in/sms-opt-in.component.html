@@ -78,7 +78,7 @@
       <div class="action-row">
         <button class="btn ui-button btn-primary" type="button" (click)="submit()" [disabled]="!canSubmit()">
           @if (submitting()) {
-            <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+            <span class="trail-loader" aria-hidden="true" slot="start"></span>
           }
           {{ submitting() ? 'Submitting...' : 'Submit SMS Opt-In' }}
         </button>

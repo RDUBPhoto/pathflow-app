@@ -1,4 +1,5 @@
 import { UiBadge, UiInput, UiTextarea } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { UiIcon } from '../../ui/icons';
 import { UiModal } from '../../ui/overlays';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
@@ -92,6 +93,7 @@ type CustomerNoteHistoryEntry = {
   selector: 'app-customer-profile',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     UiIcon,

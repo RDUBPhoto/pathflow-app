@@ -1,14 +1,16 @@
-import { RouterOutlet } from '@angular/router';
+import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped, NavigationStart, Router, RouterOutlet } from '@angular/router';
 import { Component, DestroyRef, effect, inject, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ThemeService } from './services/theme.service';
 import { AuthService } from './auth/auth.service';
 import { BrandSettingsService } from './services/brand-settings.service';
+import { TrailLoadingService, TrailOverlay } from './ui/trail-loader';
 
 @Component({
   selector: 'app-root',
   standalone: true,
   imports: [
-     RouterOutlet
+     RouterOutlet, TrailOverlay
   ],
   templateUrl: './app.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -22,6 +24,7 @@ export default class AppComponent {
   private readonly theme = inject(ThemeService);
   private readonly branding = inject(BrandSettingsService);
   private readonly destroyRef = inject(DestroyRef);
+  readonly trailLoading = inject(TrailLoadingService);
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly activityListener = () => this.bumpIdleTimer();
   private readonly trackedEvents: Array<keyof WindowEventMap> = [
@@ -39,6 +42,7 @@ export default class AppComponent {
     void this.theme;
     this.runCustomerDataResetIfRequested();
     this.bindIdleTracking();
+    this.trackNavigation();
 
     effect(() => {
       if (!this.auth.isAuthenticated()) {
@@ -63,6 +67,20 @@ export default class AppComponent {
       this.applyFavicon(hasCustomLogo ? logoUrl : AppComponent.DEFAULT_FAVICON_URL);
     });
 
+  }
+
+  private trackNavigation(): void {
+    const active = new Map<number, () => void>();
+    inject(Router).events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      if (event instanceof NavigationStart) {
+        active.set(event.id, this.trailLoading.begin({ label: 'Loading...' }));
+      } else if (event instanceof NavigationEnd || event instanceof NavigationCancel ||
+          event instanceof NavigationError || event instanceof NavigationSkipped) {
+        active.get(event.id)?.();
+        active.delete(event.id);
+      }
+    });
+    this.destroyRef.onDestroy(() => active.forEach(finish => finish()));
   }
 
   private bindIdleTracking(): void {

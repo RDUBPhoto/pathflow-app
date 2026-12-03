@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading job..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -13,11 +15,8 @@
 
 <div class="ui-content app-padding app-content job-detail-content">
   <div class="job-detail-stack">
-    @if (loading() || error()) {
+    @if (!loading() && error()) {
       <section class="feedback-panel">
-        @if (loading()) {
-          <div>Loading connected records...</div>
-        }
         @if (!loading() && error()) {
           <div class="error">{{ error() }}</div>
         }
@@ -673,7 +672,7 @@
               <span>{{ selectedAttachmentFile()?.name || 'Choose file' }}</span>
               <input
                 type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.doc,.docx,application/pdf,image/jpeg,image/png,image/heic,image/heif,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.doc,.docx,application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 (change)="setAttachmentFile($any($event.target))" />
             </label>
             <div class="form-actions">

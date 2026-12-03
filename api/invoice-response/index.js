@@ -1,5 +1,5 @@
-const { sanitizeAmount, invoicePublishedTotal, invoicePreviouslyPaid, invoiceBalance } = require("../_shared/invoice-balances");
-const { isPortalToken, portalTokenFromHeader, allowsPortalAction, rememberPortalClosure } = require("../_shared/customer-portal");
+const { sanitizeAmount, invoicePublishedTotal, invoicePreviouslyPaid, invoiceBalance, isIssuedInvoice, isPartsThenLabor, hasBilledLabor, savedInvoiceSnapshot } = require("../_shared/invoice-balances");
+const { isPortalToken, portalTokenFromHeader, portalInvoiceForCheckout, rememberPortalClosure } = require("../_shared/customer-portal");
 const { resolveStaff, isActiveTenantUser } = require("../_shared/staff-access");
 const { scopedTenantPartition } = require("../_shared/notification-partition");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
@@ -369,7 +369,8 @@ async function recordInvoicePayment(tenantId, payload) {
     paidAt = (await getEntityIfExists(ledger, tenantId, ledgerKey))?.paidAt || paidAt;
   }
   const relatedWorkItemId = await ensurePaidJob(tenantId, jobId, payload, paidAt);
-  payload = { ...payload, relatedWorkItemId };
+  const laborPayment = payload.billingPlan === "parts-then-labor" && payload.paymentKind === "final";
+  payload = { ...payload, relatedWorkItemId, ...(laborPayment ? { lineItems: payload.lineItems?.filter(line => line?.type === "labor") || [] } : {}) };
   const [notifications, users, needs, tasks] = await Promise.all([
     getTableClient(NOTIFICATIONS_TABLE),
     getTableClient(USERS_TABLE),
@@ -619,12 +620,10 @@ module.exports = async function (context, req) {
       }
       if (invoiceId) {
         try {
-          const item = await client.getEntity(tenantId, invoiceId);
+          const portalLink = isPortalToken(publicToken);
+          const item = portalLink ? await portalInvoiceForCheckout(tenantId, publicToken, invoiceId) : await client.getEntity(tenantId, invoiceId);
           if (publicToken) {
-            const portalLink = isPortalToken(publicToken);
-            const authorizedLink = portalLink
-              ? await allowsPortalAction(tenantId, publicToken, "invoice", invoiceId)
-              : asString(item.publicToken) === publicToken;
+            const authorizedLink = item && (portalLink || asString(item.publicToken) === publicToken);
             if (!authorizedLink) {
               context.res = json(404, { ok: false, error: "Invoice not found." });
               return;
@@ -746,7 +745,18 @@ module.exports = async function (context, req) {
         context.res = json(400, { ok: false, error: "publicToken is required." });
         return;
       }
-      const invoiceData = body.invoiceData && typeof body.invoiceData === "object" ? body.invoiceData : {};
+      let invoiceData = body.invoiceData && typeof body.invoiceData === "object" ? body.invoiceData : {};
+      const sharedRow = await getEntityIfExists(await getTableClient("servicedocuments"), tenantId, invoiceId);
+      const sharedDocument = !sharedRow?.deleted && parseJson(sharedRow?.documentJson, null);
+      if (isPartsThenLabor(sharedDocument)) {
+        const saved = savedInvoiceSnapshot(sharedDocument, existing || {});
+        if (hasBilledLabor(invoiceData) !== hasBilledLabor(sharedDocument) ||
+            sanitizeAmount(invoiceData.total) !== sanitizeAmount(parseJson(saved.invoiceDataJson, {}).total)) {
+          context.res = json(409, { ok: false, error: "Save the invoice before requesting payment." });
+          return;
+        }
+        invoiceData = { ...invoiceData, ...parseJson(saved.invoiceDataJson, {}) };
+      }
       const paymentProvider = asString(body.paymentProvider).toLowerCase();
       const paymentSettings = paymentProvider === "paylynx"
         ? parseJson((await getEntityIfExists(await getTableClient("appsettings"), tenantId, "billing.paymentProviders"))?.valueJson, {}) : {};
@@ -817,14 +827,19 @@ module.exports = async function (context, req) {
       return;
     }
     const current = await getEntityIfExists(client, tenantId, invoiceId);
-    if (current?.publicToken && amount !== invoiceBalance(current) &&
-        !(current.paymentProvider === "manual" && current.paymentAmount === amount && invoiceBalance(current) === 0)) {
-      context.res = json(409, { ok: false, error: "The received amount does not match the published invoice balance." });
+    const sharedRow = await getEntityIfExists(await getTableClient("servicedocuments"), tenantId, invoiceId);
+    const sharedDocument = !sharedRow?.deleted && parseJson(sharedRow?.documentJson, null);
+    const useSaved = isIssuedInvoice(sharedDocument) || (isPartsThenLabor(sharedDocument) && sharedDocument.stage === "draft");
+    const snapshot = useSaved ? savedInvoiceSnapshot(sharedDocument, current || {}) : current;
+    const hasBalance = useSaved || !!current?.publicToken;
+    const replay = current?.paymentProvider === "manual" && current.paymentAmount === amount &&
+      (!hasBalance || invoiceBalance(snapshot) === 0);
+    if (hasBalance && amount !== invoiceBalance(snapshot) && !replay) {
+      context.res = json(409, { ok: false, error: "The received amount does not match the current invoice balance." });
       return;
     }
-    const replay = current?.paymentProvider === "manual" && current.paymentAmount === amount &&
-      (!current.publicToken || invoiceBalance(current) === 0);
-    const previousPaid = current?.publicToken ? invoicePreviouslyPaid(current) : 0;
+    const previousPaid = hasBalance ? invoicePreviouslyPaid(snapshot) : 0;
+    const staged = isPartsThenLabor(sharedDocument);
     const payment = {
       ...body,
       invoiceId,
@@ -833,10 +848,16 @@ module.exports = async function (context, req) {
       paidAmount: replay ? current.paidAmount : Math.round((previousPaid + amount) * 100) / 100,
       paymentProvider: "manual",
       paymentTransactionId: "",
-      paymentKind: replay ? current.paymentKind : (previousPaid > 0 ? "final" : "initial")
+      ...(staged ? {
+        billingPlan: sharedDocument.billingPlan, lineItems: sharedDocument.lineItems,
+        invoiceNumber: sharedDocument.invoiceNumber, jobNumber: sharedDocument.jobNumber, customerId: sharedDocument.customerId,
+        customerName: sharedDocument.customerName, vehicle: sharedDocument.vehicle, businessName: sharedDocument.businessName
+      } : {}),
+      paymentKind: replay ? current.paymentKind
+        : ((staged ? hasBilledLabor(sharedDocument) : previousPaid > 0) ? "final" : "initial")
     };
     const attempts = await getTableClient("invoicepaymentattempts");
-    const attemptKey = paymentAttemptKey(invoiceId, current);
+    const attemptKey = paymentAttemptKey(invoiceId, snapshot);
     const existingAttempt = await getEntityIfExists(attempts, tenantId, attemptKey);
     if (existingAttempt) {
       const previousPayment = parseJson(existingAttempt.paymentJson, {});
@@ -847,6 +868,11 @@ module.exports = async function (context, req) {
       }
       context.res = json(200, await recordInvoicePayment(tenantId, previousPayment));
       return;
+    }
+    if (useSaved && !replay) {
+      await client.upsertEntity({ partitionKey: tenantId, rowKey: invoiceId, invoiceId,
+        amount: snapshot.amount, invoiceDataJson: snapshot.invoiceDataJson,
+        returnCreditAmount: snapshot.returnCreditAmount }, "Merge");
     }
     try {
       await attempts.createEntity({ partitionKey: tenantId, rowKey: attemptKey, state: "confirmed", invoiceId,

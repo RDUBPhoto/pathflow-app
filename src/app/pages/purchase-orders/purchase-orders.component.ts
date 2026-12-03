@@ -1,4 +1,5 @@
 import { UiInput } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -39,6 +40,7 @@ type PoAttachmentDraft = {
   selector: 'app-purchase-orders',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     RouterLink,

@@ -4,10 +4,11 @@ const { acquireInvoicePaymentLock } = require("../_shared/invoice-payment-lock")
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId } = require("../_shared/tenant");
 const { resolveStaff } = require("../_shared/staff-access");
-const { recordInvoicePayment, invoiceBalance, invoicePreviouslyPaid, invoicePublishedTotal, getEntityIfExists, paymentAttemptKey } = require("../invoice-response");
+const { recordInvoicePayment, invoiceBalance, invoicePreviouslyPaid, getEntityIfExists, paymentAttemptKey } = require("../invoice-response");
 const { sendOutboundEmail } = require("../email");
 const { buildPaymentReceipt } = require("../_shared/payment-receipt");
-const { isPortalToken, portalTokenFromHeader, allowsPortalAction } = require("../_shared/customer-portal");
+const { isPortalToken, portalTokenFromHeader, portalInvoiceForCheckout } = require("../_shared/customer-portal");
+const { savedInvoiceSnapshot } = require("../_shared/invoice-balances");
 
 const SETTINGS_TABLE = "appsettings";
 const INVOICES_TABLE = "invoiceresponses";
@@ -392,22 +393,6 @@ async function chargeAuthorizeNet(endpoint, credentials, details) {
   return { state: "confirmed", transactionId, accountNumber: asString(tx.accountNumber).replace(/\D/g, "").slice(-4) };
 }
 
-function staffPaymentSnapshot(document, invoice, tenantId, invoiceId) {
-  const total = sanitizeAmount(document.total);
-  return {
-    ...invoice,
-    partitionKey: tenantId, rowKey: invoiceId, invoiceId,
-    invoiceNumber: document.invoiceNumber, customerName: document.customerName,
-    customerEmail: document.customerEmail, vehicle: document.vehicle, businessName: document.businessName,
-    dueDate: document.dueDate, snapshotPaymentProvider: "paylynx",
-    invoiceDataJson: JSON.stringify({
-      jobNumber: document.jobNumber, customerId: document.customerId, subtotal: document.subtotal,
-      taxTotal: document.taxTotal, total: total + sanitizeAmount(document.returnCreditAmount), lineItems: document.lineItems
-    }),
-    amount: Math.max(0, total - sanitizeAmount(document.paidAmount)).toFixed(2)
-  };
-}
-
 module.exports = async function (context, req) {
   const method = asString(req && req.method).toUpperCase() || "POST";
   const body = asObject(req && req.body);
@@ -426,6 +411,7 @@ module.exports = async function (context, req) {
   const input = method === "GET" ? req.query : body;
   const invoiceId = asString(input?.invoiceId || input?.id);
   const publicToken = portalTokenFromHeader(req.headers) || asString(input?.publicToken);
+  const portalLink = isPortalToken(publicToken);
   const staffCharge = input?.staffCharge === true || (method === "GET" && input?.staffCharge === "true");
   const requestedAmount = sanitizeAmount(body.amount);
   if (!invoiceId) {
@@ -450,11 +436,11 @@ module.exports = async function (context, req) {
       actor = staff.actor;
     }
     const invoiceClient = await getTableClient(INVOICES_TABLE);
-    let invoice = await getEntityIfExists(invoiceClient, tenantId, invoiceId);
-    const canUsePaymentLink = async () => invoice && (isPortalToken(publicToken)
-      ? await allowsPortalAction(tenantId, publicToken, "invoice", invoiceId)
-      : invoice.publicToken === publicToken);
-    if (!staffCharge && !await canUsePaymentLink()) {
+    const lookup = () => portalLink && !staffCharge ? portalInvoiceForCheckout(tenantId, publicToken, invoiceId)
+      : getEntityIfExists(invoiceClient, tenantId, invoiceId);
+    let invoice = await lookup();
+    const canUsePaymentLink = () => invoice && (portalLink || invoice.publicToken === publicToken);
+    if (!staffCharge && !canUsePaymentLink()) {
       context.res = json(404, { ok: false, error: "Invoice not found or payment link is invalid." });
       return;
     }
@@ -465,8 +451,8 @@ module.exports = async function (context, req) {
         context.res = json(409, { ok: false, code: "payment_pending", error: "A payment action is already in progress for this invoice." });
         return;
       }
-      invoice = await getEntityIfExists(invoiceClient, tenantId, invoiceId);
-      if (!staffCharge && !await canUsePaymentLink()) {
+      invoice = await lookup();
+      if (!staffCharge && !canUsePaymentLink()) {
         context.res = json(404, { ok: false, error: "Invoice not found or payment link is invalid." });
         return;
       }
@@ -487,7 +473,6 @@ module.exports = async function (context, req) {
       return;
     }
 
-    let needsStaffSnapshot = false;
     if (staffCharge) {
       const row = await getEntityIfExists(await getTableClient("servicedocuments"), tenantId, invoiceId);
       const document = asObject(parseValue(row?.documentJson));
@@ -495,13 +480,7 @@ module.exports = async function (context, req) {
         context.res = json(404, { ok: false, error: "This saved invoice is unavailable for a card payment." });
         return;
       }
-      needsStaffSnapshot = !invoice?.invoiceDataJson;
-      if (needsStaffSnapshot) invoice = staffPaymentSnapshot(document, invoice, tenantId, invoiceId);
-      else if (Math.round((sanitizeAmount(document.total) + sanitizeAmount(document.returnCreditAmount) -
-          sanitizeAmount(invoice.returnCreditAmount)) * 100) !== Math.round(invoicePublishedTotal(invoice) * 100)) {
-        context.res = json(409, { ok: false, code: "balance_changed", error: "The saved total differs from the checkout total. Send the updated invoice before charging it." });
-        return;
-      }
+      invoice = { ...savedInvoiceSnapshot(document, invoice || {}), partitionKey: tenantId, snapshotPaymentProvider: "paylynx" };
     }
 
     const source = asString(body.source);
@@ -566,7 +545,7 @@ module.exports = async function (context, req) {
         return;
       }
       const payment = asObject(parseValue(previousAttempt.paymentJson));
-      if (payment.paymentProvider !== provider) {
+      if (payment.paymentProvider !== provider || ((portalLink || staffCharge) && requestedAmount !== payment.paymentAmount)) {
         context.res = json(409, { ok: false, error: "This balance was already paid. Refresh the invoice." });
         return;
       }
@@ -604,7 +583,12 @@ module.exports = async function (context, req) {
       endpoint = mode === "live" ? "https://api2.authorize.net/xml/v1/request.api" : "https://apitest.authorize.net/xml/v1/request.api";
     }
 
-    if (needsStaffSnapshot) await invoiceClient.upsertEntity(invoice, "Merge");
+    if (portalLink || staffCharge) {
+      const { invoiceDataJson, paidAmount, returnCreditAmount, invoiceNumber, customerId, customerName, customerEmail, businessName, vehicle, dueDate } = invoice;
+      await invoiceClient.upsertEntity({ partitionKey: tenantId, rowKey: invoiceId, invoiceId,
+        invoiceDataJson, amount: invoice.amount, paidAmount, returnCreditAmount, invoiceNumber, customerId, customerName,
+        customerEmail, businessName, vehicle, dueDate, snapshotPaymentProvider: provider }, "Merge");
+    }
     try {
       await attempts.createEntity({
         partitionKey: tenantId, rowKey: attemptKey, invoiceId, state: "processing",
@@ -645,10 +629,11 @@ module.exports = async function (context, req) {
       customerEmail: asString(invoice.customerEmail),
       vehicle: asString(invoice.vehicle),
       businessName: asString(invoice.businessName),
+      billingPlan: invoiceData.billingPlan,
       lineItems: Array.isArray(invoiceData.lineItems) ? invoiceData.lineItems : [],
       paymentAmount: amount,
       paidAmount: Math.round((paid + amount) * 100) / 100,
-      paymentKind: paid > 0 ? "final" : "initial",
+      paymentKind: (invoiceData.billingPlan === "parts-then-labor" ? invoiceData.lineItems?.some(line => line?.type === "labor") : paid > 0) ? "final" : "initial",
       paymentProvider: provider,
       paymentTransactionId: outcome.transactionId,
       paymentAccountNumber: outcome.accountNumber

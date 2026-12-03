@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading customers..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -37,9 +39,6 @@
 
     <div class="toolbar-actions">
       <button class="btn ui-button btn-primary btn-sm" type="button" (click)="openAdd()">Add Customer</button>
-      @if (loading()) {
-        <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
-      }
       @if (!loading() && status()) {
         <span class="status-text">{{ status() }}</span>
       }

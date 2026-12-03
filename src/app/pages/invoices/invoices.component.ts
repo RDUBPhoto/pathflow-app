@@ -19,7 +19,6 @@ import {
   InvoicesDataService
 } from '../../services/invoices-data.service';
 import { QuoteResponseApiService } from '../../services/quote-response-api.service';
-import { InvoiceResponseApiService } from '../../services/invoice-response-api.service';
 import { EmailApiService } from '../../services/email-api.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { ScheduleApi } from '../../services/schedule-api.service';
@@ -68,7 +67,6 @@ export default class InvoicesComponent implements OnDestroy {
   private readonly invoicesData = inject(InvoicesDataService);
   readonly documentSyncError = this.invoicesData.documentSyncError;
   private readonly quoteResponseApi = inject(QuoteResponseApiService);
-  private readonly invoiceResponseApi = inject(InvoiceResponseApiService);
   private readonly emailApi = inject(EmailApiService);
   private readonly auth = inject(AuthService);
   private readonly tenantContext = inject(TenantContextService);
@@ -622,7 +620,7 @@ export default class InvoicesComponent implements OnDestroy {
   private async syncResponses(): Promise<void> {
     await Promise.all([
       this.syncQuoteResponses(),
-      this.syncInvoiceResponses()
+      this.invoicesData.refreshSharedDocuments()
     ]);
   }
 
@@ -707,50 +705,6 @@ export default class InvoicesComponent implements OnDestroy {
     if (appliedIds.length) {
       this.removePendingQuoteResponses(appliedIds);
     }
-  }
-
-  private async syncInvoiceResponses(): Promise<void> {
-    try {
-      const response = await firstValueFrom(this.invoiceResponseApi.listRecent(250));
-      for (const item of response.items || []) {
-        if (item.stage !== 'accepted' || !(Number(item.paidAmount) > 0)) continue;
-        const existing = this.invoicesData.getInvoiceById(item.invoiceId);
-        if (!existing || existing.documentType !== 'invoice') continue;
-        const total = Number(existing.total || 0);
-        const paid = Number(existing.paidAmount || 0);
-        const settledAmount = this.roundCurrency(Number(item.paidAmount));
-        if (settledAmount < paid || (settledAmount === paid && existing.stage !== 'sent')) continue;
-        const provider = this.normalizeRefundProviderKey(String(item.paymentProvider || ''));
-        const transactionId = String(item.paymentTransactionId || '').trim();
-        const amount = this.roundCurrency(Number(item.paymentAmount || 0));
-        if (['authorize-net', 'paylynx'].includes(provider) && transactionId && amount > 0) {
-          this.invoicesData.recordPaymentTransaction(existing.id, {
-            provider, amount, transactionId,
-            accountNumber: this.maskedAccountForRefund(String(item.paymentAccountNumber || '')),
-            createdAt: item.updatedAt
-          });
-        }
-        this.invoicesData.setPaidAmount(existing.id, settledAmount, 'Payment recorded on invoice.', 'customer');
-        if (settledAmount >= total && item.paymentKind !== 'final') {
-          this.invoicesData.setStage(existing.id, 'accepted', 'Initial invoice paid.', 'customer');
-        }
-      }
-    } catch {
-      // Retain the last known state until the server is available.
-    }
-  }
-
-  private normalizeRefundProviderKey(provider: string): string {
-    const normalized = String(provider || '').trim().toLowerCase().replace(/[\s_.]+/g, '-');
-    if (!normalized) return '';
-    if (normalized === 'authorizenet' || normalized === 'authorize-net' || normalized === 'authorize.net') return 'authorize-net';
-    return normalized;
-  }
-
-  private maskedAccountForRefund(raw: string): string {
-    const digits = String(raw || '').replace(/\D+/g, '');
-    if (digits.length < 4) return '';
-    return `XXXX${digits.slice(-4)}`;
   }
 
   private readPendingQuoteResponses(): PendingQuoteResponse[] {

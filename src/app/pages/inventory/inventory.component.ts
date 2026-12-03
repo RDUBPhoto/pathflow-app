@@ -1,4 +1,5 @@
 import { UiInput } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -92,6 +93,7 @@ type JobPartView = {
   selector: 'app-inventory',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     RouterLink,

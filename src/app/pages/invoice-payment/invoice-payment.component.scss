@@ -2,33 +2,6 @@
   background: var(--tblr-bg-surface-secondary);
 }
 
-.public-action-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 10000;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgb(15 23 42 / 55%);
-}
-
-.public-action-dialog {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  width: min(400px, 100%);
-  padding: 30px;
-  border-radius: var(--tblr-border-radius);
-  background: var(--tblr-bg-surface);
-  color: var(--tblr-body-color);
-  text-align: center;
-  box-shadow: var(--tblr-shadow-sm);
-}
-
-.public-action-dialog span {
-  color: var(--tblr-secondary-color);
-}
-
 .invoice-payment-wrap {
   min-height: 100%;
   display: grid;

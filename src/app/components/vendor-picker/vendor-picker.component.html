@@ -34,7 +34,7 @@
       <div class="vendor-empty">Type to search suppliers.</div>
     }
     @if (loading()) {
-      <div class="vendor-empty">Searching suppliers...</div>
+      <div class="vendor-empty trail-loader" role="status">Searching suppliers...</div>
     }
     @if (error()) {
       <div class="vendor-error">{{ error() }}</div>

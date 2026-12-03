@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 68">
+  <style>
+    .body{animation:bounce .59s ease-in-out infinite alternate}.rim{transform-box:fill-box;transform-origin:center;animation:spin .6s linear infinite}
+    @keyframes bounce{to{transform:translateY(-2px)}} @keyframes spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){.body,.rim{animation:none}}
+  </style>
+  <defs>
+    <g id="wheel">
+      <circle r="12.5" fill="#22282b" stroke="#14181a" stroke-width="1.4"/>
+      <circle r="10.7" fill="none" stroke="#555e63" stroke-width="1.25" stroke-dasharray="1.8 1.5"/>
+      <circle r="7.1" fill="#232a2e" stroke="#c7ab80" stroke-width="1.5"/>
+    </g>
+    <g id="lugs">
+      <path d="M0-5.3V5.3M-5.3 0H5.3M-3.8-3.8l7.6 7.6m0-7.6-7.6 7.6" stroke="#62676a" stroke-width="1.35"/>
+      <circle r="1.5" fill="#a9abad"/>
+    </g>
+  </defs>
+  <g class="body" stroke-linejoin="round">
+    <rect x="6" y="27" width="10" height="20" rx="3" fill="#25292c" stroke="#5b6161" stroke-width="1"/>
+    <path fill="#d9c39c" stroke="#45382a" stroke-width="1.45" d="M14 48V31l4-13q1.6-4.7 6.7-4.7h65q6.5 0 9.5 4.9l8 11h30q11 .5 13 6v11l-6.8 7.7H14Z"/>
+    <path fill="#282d30" d="M15 30.2 18.8 18q1.3-5.6 7-5.6h64.5q6 0 9.6 4.5l7.8 12.3-4.3.5-7.7-11.4q-2.2-3.3-6.6-3.3H26.3q-4.3 0-5.5 4l-3 11.1Z"/>
+    <path fill="#29363c" d="M25 18.1h16.5v11.8H21.2l2.7-9.6Zm20.2 0h21.6v11.8H45.2Zm25.4 0h17.7q3.6 0 5.6 3l5.4 9H70.6Z"/>
+    <path fill="#b4a07e" d="M15 44h78l14-4h42v7.2l-5.7 6H15z"/>
+    <path d="M43.9 31v15.5m24.5-15.4v19.2m34.6-19v12l-5.1 8.5M48 34h5m21 0h5" fill="none" stroke="#6c604c" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M116 29.5h13.2m-59-18h24.7" fill="none" stroke="#21292d" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M72 10h.5m6-1h.5m6 0h.5m6 1h.5" fill="none" stroke="#f2c385" stroke-width="1.8" stroke-linecap="round"/>
+    <path fill="#252b2e" d="M10.5 47.5H25v7H12l-3-3Zm39.6 3.8H109v4H48Zm91.9-4.5h10.6l3.3 3.5-4 3.9H140ZM139.5 33h10l1.5 9h-11.5z"/>
+    <path d="M17.3 52.3q3.7-15.7 17.8-15.7t17.8 15.7m58 0q4.7-15.7 18.6-15.7t18.3 15.7" fill="none" stroke="#32383a" stroke-width="5"/>
+    <circle cx="144.1" cy="37.4" r="3.4" fill="#323b3e" stroke="#f2e5c8" stroke-width="1.1"/>
+    <path d="M141.4 37.4h5.3" stroke="#f2e5c8" stroke-width=".9"/><path fill="#db5b53" d="M14 32h3v6h-3Z"/>
+    <path d="M49 44.8h19l4-1.3h12" fill="none" stroke="#97714f" stroke-width="1.6"/>
+  </g>
+  <g transform="translate(35 54)"><use href="#wheel"/><g class="rim"><use href="#lugs"/></g></g>
+  <g transform="translate(129.5 54)"><use href="#wheel"/><g class="rim"><use href="#lugs"/></g></g>
+</svg>

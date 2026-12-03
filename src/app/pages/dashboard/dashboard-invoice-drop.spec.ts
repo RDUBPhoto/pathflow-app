@@ -70,13 +70,15 @@ describe('dragging invoices into Scheduled', () => {
     component.status = signal('');
     component.deferInteractivityRestore = () => {};
     component.linkedDocumentForCard = () => ({ id: 'invoice-1', documentType: 'invoice', stage, total: 100, paidAmount });
+    component.scheduleBalancePrompt = signal(null);
+    component.clearResidualDragState = () => {};
     component.effectiveCustomerIdForItem = () => customerId;
     component.openScheduleModal = jasmine.createSpy('openScheduleModal');
     component.scheduleItems = signal([]);
     component.hasFutureSchedule = jasmine.createSpy('hasFutureSchedule').and.returnValue(true);
     component.itemsApi = { update: jasmine.createSpy('update') };
     const drop = { previousContainer: { id: invoiceLane.id, data: [card] }, container: { id: scheduledLane.id, data: [] }, previousIndex: 0, currentIndex: 0 };
-    return { component, original, drop };
+    return { component, original, drop, card, invoiceLane };
   }
 
   it('opens the same scheduling modal as the button with the exact paid job and leaves the board unchanged', () => {
@@ -88,24 +90,44 @@ describe('dragging invoices into Scheduled', () => {
     expect(component.hasFutureSchedule).not.toHaveBeenCalled();
   });
 
-  it('keeps customer-only scheduling available for a legacy paid invoice without a job identifier', () => {
+  it('links scheduling to the exact invoice card even before it has a job identifier', () => {
     const { component, original, drop } = board('accepted', 100, '');
     component.onCardsDrop(drop, 'scheduled');
-    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', null, jasmine.any(Function));
+    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card', jasmine.any(Function));
     expect(component.hasFutureSchedule).not.toHaveBeenCalled();
     expect(component.items()).toBe(original);
   });
 
-  for (const [stage, paidAmount] of [['draft', 0], ['sent', 0], ['accepted', 50], ['canceled', 100]] as const) {
+  for (const [stage, paidAmount] of [['draft', 0], ['canceled', 100], ['expired', 0]] as const) {
     it(`does not schedule a ${stage} invoice with ${paidAmount} paid against a 100 total`, () => {
       const { component, original, drop } = board(stage, paidAmount);
       component.onCardsDrop(drop, 'scheduled');
-      expect(component.status()).toContain('must be paid');
+      expect(component.status()).toContain('active invoice');
       expect(component.openScheduleModal).not.toHaveBeenCalled();
       expect(component.items()).toBe(original);
       expect(component.itemsApi.update).not.toHaveBeenCalled();
     });
   }
+
+  it('warns about the exact unpaid balance before the appointment editor opens', () => {
+    const { component, original, drop } = board('sent', 0, '');
+    component.onCardsDrop(drop, 'scheduled');
+    expect(component.scheduleBalancePrompt().due).toBe(100);
+    expect(component.openScheduleModal).not.toHaveBeenCalled();
+    expect(component.items()).toBe(original);
+    component.confirmScheduleWithBalance();
+    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card', jasmine.any(Function));
+  });
+
+  it('shows partial payment and offers the same warning from the schedule button', () => {
+    const { component, card, invoiceLane } = board('sent', 50);
+    expect(component.linkedDocumentStatusLabel(card, invoiceLane)).toBe('Partially paid · $50.00 due');
+    expect(component.canScheduleInvoice(card, invoiceLane)).toBeTrue();
+    component.scheduleInvoice(card, invoiceLane);
+    expect(component.scheduleBalancePrompt().due).toBe(50);
+    component.confirmScheduleWithBalance();
+    expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card');
+  });
 
   it('keeps a paid invoice in place when its customer is missing', () => {
     const { component, original, drop } = board('accepted', 100, 'job-1', '');

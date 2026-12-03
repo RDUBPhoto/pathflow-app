@@ -10,6 +10,8 @@ export type BusinessProfile = {
 };
 
 const BUSINESS_PROFILE_SETTING_KEY = 'business.profile';
+export const BUSINESS_SOCIAL_LINKS_KEY = 'business.socialLinks';
+export type BusinessSocialLinks = { instagram?: string; facebook?: string };
 
 function normalizeProfile(value: unknown): BusinessProfile {
   const source = value && typeof value === 'object' ? (value as Partial<BusinessProfile>) : {};

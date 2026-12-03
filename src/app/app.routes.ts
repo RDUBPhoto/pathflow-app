@@ -92,23 +92,25 @@ export const routes: Routes = [
   ...(environment.features.demoTools ? [
     ...['parts-requests', 'parts-requests/shop'].map(path => ({
       path,
-      title: 'Parts Requests | Pathflow',
+      title: 'Job Portal | Pathflow',
       data: { connected: true },
       canActivate: [registeredGuard],
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
     })),
-    {
-      path: 'parts-requests/staff',
-      title: 'Staff Parts Requests | Pathflow',
+    ...['job-portal', 'parts-requests/staff'].map(path => ({
+      path,
+      title: 'Job Portal | Pathflow',
       data: { connected: true, staffOnly: true },
+      canActivate: [registeredGuard],
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)
-    },
+    })),
     {
       path: 'parts-requests/setup',
-      title: 'Parts Requests Setup | Pathflow',
-      canActivate: [registeredGuard],
+      title: 'Job Portal Setup | Pathflow',
+      canActivate: [registeredGuard, roleGuard],
+      data: { roles: ['admin'] },
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-setup.component').then(m => m.default)
     },

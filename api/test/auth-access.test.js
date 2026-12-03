@@ -89,6 +89,39 @@ function passwordTokenFromEmail(message) {
   return new URL(url).hash.slice("#reset_".length);
 }
 
+test("technician permission can be managed per location without changing other access", () => fixture(async ({ request, put, rows }) => {
+  delete process.env.WEBSITE_SITE_NAME;
+  process.env.PATHFLOW_ENVIRONMENT = "development";
+  const admin = "portal-admin@example.test";
+  const technician = "portal-tech@example.test";
+  const foreign = "portal-foreign@example.test";
+  const user = (email, locations, roles) => ({
+    partitionKey: "v1", rowKey: email, email, rolesJson: JSON.stringify(roles),
+    status: "active", locationIdsJson: JSON.stringify(locations), areaAccessJson: '{"invoices":false}'
+  });
+  put("useraccess", user(admin, ["shop-a", "shop-b"], ["authenticated", "admin"]));
+  put("useraccess", user(technician, ["shop-a", "shop-b"], ["authenticated"]));
+  put("useraccess", user(foreign, ["shop-b"], ["authenticated"]));
+  const headers = location => ({
+    host: "localhost:7071", "x-tenant-id": location, "x-dev-user-email": admin, "x-dev-user-roles": "authenticated,admin"
+  });
+  const update = (location, email, enabled) => request("POST", {
+    op: "update-user-access", email, technician: enabled
+  }, headers(location));
+  const member = response => response.body.items.find(row => row.email === technician);
+  assert.equal((await update("shop-a", foreign, true)).status, 403);
+  const granted = await update("shop-a", technician, true);
+  assert.equal(granted.status, 200);
+  assert.equal(member(granted).technician, true);
+  assert.deepEqual(member(granted).areaAccess, { invoices: false });
+  const ungranted = await request("GET", null, headers("shop-b"), { scope: "users" });
+  assert.notEqual(member(ungranted).technician, true);
+  const revoked = await update("shop-a", technician, false);
+  assert.equal(revoked.status, 200);
+  assert.notEqual(member(revoked).technician, true);
+  assert.equal(rows("useraccess").get("v1|" + technician).rolesJson, '["authenticated"]');
+}));
+
 test("an invitation email sets up a password once and activates only the invited shop membership", () => invitationFixture(async ({ request, headers, messages, rows }) => {
   const email = "new-staff@example.test";
   const response = await request("POST", { op: "invite-user", name: "New Staff", email, role: "admin" }, headers);
@@ -378,7 +411,8 @@ test('a linked appointment and its parts needs retain the job vehicle instead of
   const invoke = await dataSession(context);
   context.put('customers', { partitionKey: 'tenant-a', rowKey: 'multi-car', name: 'Vehicle Customer', vehicleYear: '2013', vehicleMake: 'Ford', vehicleModel: 'Raptor' });
   context.put('workitems', { partitionKey: 'tenant-a', rowKey: 'paid-job', jobId: 'job-1', invoiceId: 'jeep-invoice', customerId: 'multi-car' });
-  context.put('servicedocuments', { partitionKey: 'tenant-a', rowKey: 'jeep-invoice', documentJson: JSON.stringify({ id: 'jeep-invoice', vehicle: '2021 Jeep Wrangler Sport', vehicleId: 'jeep-vehicle' }) });
+  context.put('servicedocuments', { partitionKey: 'tenant-a', rowKey: 'jeep-invoice', documentJson: JSON.stringify({ id: 'jeep-invoice',
+    documentType: 'invoice', stage: 'accepted', customerId: 'multi-car', vehicle: '2021 Jeep Wrangler Sport', vehicleId: 'jeep-vehicle' }) });
   const schedule = require('../schedule');
   const created = await invoke(schedule, 'POST', { customerId: 'multi-car', workItemId: 'paid-job', resource: 'bay-1',
     start: '2026-11-23T09:00:00', end: '2026-11-23T11:00:00', partRequests: [{ partName: 'Jeep part', qty: 1 }] });

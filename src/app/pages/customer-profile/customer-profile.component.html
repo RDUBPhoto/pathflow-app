@@ -84,7 +84,7 @@
           @if (!isMobileLayout()) {
             <button class="btn ui-button btn-primary" type="button" (click)="saveCustomer()" [disabled]="saving() || loading() || !canSaveCustomer()">
               @if (saving()) {
-                <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+                <span class="trail-loader" aria-hidden="true" slot="start"></span>
               }
               @if (!saving()) {
                 <ui-icon name="device-floppy" slot="start"></ui-icon>
@@ -371,7 +371,7 @@
         <div class="card-body">
           <h3 class="card-title">Mileage in &amp; out</h3>
           @if (mileageLoading()) {
-            <p class="text-secondary mb-0" role="status">Loading mileage history…</p>
+            <p class="text-secondary mb-0 trail-loader" role="status">Loading mileage history…</p>
           } @else if (mileageLoadError()) {
             <p class="text-danger" role="alert">{{ mileageLoadError() }}</p>
             <button type="button" class="btn btn-outline-primary btn-sm" (click)="loadVehicleMileage()">Retry mileage history</button>
@@ -682,7 +682,7 @@
               </div>
             }
             @if (customerId() && scheduleLoading()) {
-              <div class="sms-loading">Loading schedule...</div>
+              <div class="sms-loading trail-loader" role="status">Loading schedule...</div>
             }
             @if (customerId() && !scheduleLoading()) {
               <div class="schedule-section">
@@ -742,7 +742,7 @@
                             (click)="saveScheduleDraft(entry)"
                             [disabled]="!isScheduleDraftValid(entry) || scheduleSavingId() === entry.localId || scheduleDeletingId() === entry.localId">
                             @if (scheduleSavingId() === entry.localId) {
-                              <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+                              <span class="trail-loader" aria-hidden="true" slot="start"></span>
                             }
                             {{ scheduleSavingId() === entry.localId ? 'Saving...' : 'Save Appointment' }}
                           </button>
@@ -891,7 +891,7 @@
               <div class="sms-chat-shell">
                 <div class="sms-thread" #smsThreadContainer>
                   @if (smsLoading()) {
-                    <div class="sms-loading">Loading messages...</div>
+                    <div class="sms-loading trail-loader" role="status">Loading messages...</div>
                   }
                   @if (!smsLoading() && !smsThread().length) {
                     <div class="sms-empty">No SMS history yet.</div>
@@ -987,7 +987,7 @@
                   }
                 </div>
                 @if (emailLoading()) {
-                  <div class="sms-loading">Loading emails...</div>
+                  <div class="sms-loading trail-loader" role="status">Loading emails...</div>
                 }
                 @if (!emailLoading() && emailView() === 'list') {
                   <div class="email-list">
@@ -1091,7 +1091,7 @@
         (click)="saveCustomer()"
         [disabled]="saving() || loading() || !canSaveCustomer()">
         @if (saving()) {
-          <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" slot="start"></span>
+          <span class="trail-loader" aria-hidden="true" slot="start"></span>
         }
         @if (!saving()) {
           <ui-icon name="device-floppy" slot="start"></ui-icon>
@@ -1101,36 +1101,7 @@
     </div>
   }
 
-  @if (isVinWorkflowBusy()) {
-    <div
-    style="
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      display: grid;
-      place-items: center;
-      background: rgba(4, 10, 24, 0.48);
-      backdrop-filter: blur(2px);
-      padding: 20px;
-      text-align: center;">
-      <div
-        class="app-surface"
-      style="
-        min-width: 220px;
-        max-width: 320px;
-        border-radius: 14px;
-        border: 1px solid var(--app-border-subtle);
-        background: var(--app-surface-bg);
-        padding: 16px;
-        display: grid;
-        gap: 10px;
-        justify-items: center;">
-        <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
-        <strong>{{ vinWorkflowMessage() }}</strong>
-        <div style="font-size:12px;color:var(--app-text-muted);">Please wait...</div>
-      </div>
-    </div>
-  }
+  <ng-container [trailBlock]="isVinWorkflowBusy()" [trailLabel]="vinWorkflowMessage()"></ng-container>
 
 </div>
 
@@ -1155,7 +1126,7 @@
             </option>
           }
         </select>
-        @if (portalBusy()) { <p class="text-secondary mt-3 mb-0" role="status">Loading visit link...</p> }
+        @if (portalBusy()) { <p class="text-secondary mt-3 mb-0 trail-loader" role="status">Loading visit link...</p> }
         @if (portalError()) { <p class="alert alert-danger mt-3 mb-0" role="alert">{{ portalError() }}</p> }
         @if (portalUrl(); as url) {
           <label class="form-label mt-3" for="profile-portal-link">Visit link</label>
@@ -1174,7 +1145,7 @@
           <button class="btn ui-button btn-outline-secondary mt-3" type="button" (click)="loadPortalLink(portalDocumentId())">Try again</button>
         }
       } @else if (portalDocumentsLoading()) {
-        <p class="text-secondary mb-0" role="status">Loading quotes and invoices...</p>
+        <p class="text-secondary mb-0 trail-loader" role="status">Loading quotes and invoices...</p>
       } @else {
         <p class="text-secondary mb-0">{{ portalDocumentsUnavailable() ? 'Quotes and invoices could not be loaded.' : 'No quotes or invoices linked to this customer yet.' }}</p>
       }

@@ -1,0 +1,69 @@
+<ui-modal [isOpen]="true" label="Share Photos" [backdropDismiss]="false">
+  <ng-template>
+    <header class="modal-header">
+      <h2 class="modal-title">Share Photos</h2>
+    </header>
+    <div class="modal-body photo-form">
+      <div class="text-secondary">{{ customerName() }}</div>
+      @if (error()) { <p class="text-danger m-0" role="alert">{{ error() }}</p> }
+      @if (!sharedPath()) {
+        @if (visits().length) {
+          <label class="form-label m-0" for="share-photo-visit">Job / visit</label>
+          <select class="form-select" id="share-photo-visit" [value]="visitId()" [disabled]="busy()"
+            (change)="pickVisit($any($event.target).value)">
+            <option value="">Choose a job</option>
+            @for (visit of visits(); track visit.id) {
+              <option [value]="visit.id" [selected]="visit.id === visitId()">{{ visit.number || 'Invoice' }} · {{ visit.vehicle || 'Vehicle not listed' }}</option>
+            }
+          </select>
+        } @else if (!loading() && !error()) {
+          <p class="m-0">No jobs with an invoice are linked to this customer yet.</p>
+        }
+        @if (loading()) { <p class="trail-loader m-0" role="status">Loading job photos...</p> }
+        @if (options(); as job) {
+          @if (job.photos.length) {
+            <fieldset class="photo-picker">
+              <legend class="form-label">Job photos</legend>
+              @for (photo of job.photos; track photo.id) {
+                <div class="photo-row">
+                  <label class="photo-choice">
+                    <input type="checkbox" class="form-check-input" [checked]="selected().includes(photo.id)"
+                      [disabled]="busy() || (count() >= 8 && !selected().includes(photo.id))"
+                      (change)="toggle(photo.id, $any($event.target).checked)">
+                    <span>{{ photo.name }}</span>
+                  </label>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="busy() || previewing() === photo.id"
+                    (click)="viewPhoto(photo)" [attr.aria-label]="'Preview ' + photo.name">Preview</button>
+                </div>
+                @if (preview()?.id === photo.id) {
+                  <img class="job-photo-preview" [src]="preview()?.url" [alt]="photo.name">
+                }
+              }
+            </fieldset>
+          }
+          <div>
+            <label class="form-label" for="share-photo-files">Upload photos</label>
+            <input id="share-photo-files" type="file" class="form-control" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple
+              [disabled]="busy() || count() >= 8" (change)="addFiles($any($event.target))">
+          </div>
+          @for (file of files(); track $index) {
+            <div class="photo-row">
+              <span class="file-name">{{ file.name }}</span>
+              <button type="button" class="btn btn-sm btn-outline-danger" [disabled]="busy()"
+                (click)="removeFile($index)" [attr.aria-label]="'Remove ' + file.name">Remove</button>
+            </div>
+          }
+          <p class="text-secondary m-0">{{ count() }} selected · Only selected photos will appear in this visit’s portal.</p>
+        }
+      }
+    </div>
+    <footer class="modal-footer">
+      <button type="button" class="btn btn-outline-secondary" [disabled]="busy()" (click)="closed.emit()">
+        {{ sharedPath() ? 'Close' : 'Cancel' }}
+      </button>
+      <button type="button" class="btn btn-primary" [disabled]="busy() || (!sharedPath() && !count())" (click)="share()">
+        {{ busy() ? 'Sending...' : sharedPath() ? 'Retry Text' : 'Share & Text Link' }}
+      </button>
+    </footer>
+  </ng-template>
+</ui-modal>

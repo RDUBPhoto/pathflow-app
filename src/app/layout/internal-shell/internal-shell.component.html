@@ -166,7 +166,7 @@
             }
           </div>
           @if (inboxLoading() && !messageThreads().length) {
-            <div class="messages-empty">Loading messages...</div>
+            <div class="messages-empty trail-loader" role="status">Loading messages...</div>
           }
           @if (!inboxLoading() && inboxError() && !messageThreads().length) {
             <div class="messages-empty">{{ inboxError() }}</div>

@@ -10,7 +10,7 @@
 <div class="ui-content app-padding modal-form-content">
   @if (loadingForm()) {
     <div style="display:flex;justify-content:center;align-items:center;height:60vh;">
-      <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
+      <span class="trail-loader" role="status">Loading customer...</span>
     </div>
   } @else {
     <div style="font-weight:700; margin-top:4px;">Customer Details</div>
@@ -220,7 +220,7 @@
         <button class="btn ui-button btn-ghost-primary" type="button" [disabled]="loading()" (click)="close()">Cancel</button>
         <button class="btn ui-button btn-primary" type="button" [disabled]="!canSave() || loading() || loadingForm()" (click)="save()">
           @if (loading()) {
-            <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" style="margin-right:8px;"></span>
+            <span class="trail-loader" role="status" aria-label="Saving customer"></span>
           }
           {{ mode() === 'lead' ? 'Save Lead' : 'Save' }}
         </button>

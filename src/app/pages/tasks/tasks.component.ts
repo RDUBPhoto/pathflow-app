@@ -1,13 +1,17 @@
 import { CommonModule } from '@angular/common';
+import { TrailBlock } from '../../ui/trail-loader';
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { AuthService } from '../../auth/auth.service';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { JobTask, JobTaskOrderPart, JobTaskStatus, JobTasksApiService } from '../../services/job-tasks-api.service';
 import { PurchaseOrder, PurchaseOrderLine, PurchaseOrdersApiService } from '../../services/purchase-orders-api.service';
+import { TenantContextService } from '../../services/tenant-context.service';
+import { UiIcon } from '../../ui/icons';
 
 type TaskFilter = JobTaskStatus | 'all' | 'needs-action' | 'parts-needed' | 'waiting-parts' | 'ready-install';
 
@@ -15,9 +19,11 @@ type TaskFilter = JobTaskStatus | 'all' | 'needs-action' | 'parts-needed' | 'wai
   selector: 'app-tasks',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     RouterLink,
+    UiIcon,
     PageBackButtonComponent,
     CompanySwitcherComponent,
     UserMenuComponent
@@ -31,6 +37,8 @@ export default class TasksComponent implements OnInit {
   private readonly purchaseOrdersApi = inject(PurchaseOrdersApiService);
   private readonly auth = inject(AuthService);
 
+  readonly jobPortalEnabled = environment.features.demoTools;
+  readonly tenantId = inject(TenantContextService).tenantId;
   readonly loading = signal(false);
   readonly saving = signal(false);
   readonly error = signal('');

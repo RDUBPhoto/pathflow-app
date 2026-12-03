@@ -14,11 +14,6 @@ function fail(statusCode, message) {
   throw Object.assign(new Error(message), { statusCode });
 }
 
-function roleFor(actor) {
-  return actor.userRoles.includes("admin") || actor.userRoles.includes("parts-owner") ? "owner"
-    : actor.userRoles.includes("parts-foreman") ? "foreman" : "tech";
-}
-
 function cost(lines) {
   return lines.reduce((sum, line) => sum + line.part.unitCost * line.quantity, 0);
 }
@@ -116,5 +111,5 @@ async function replaceRevision(client, current, patch) {
   return next;
 }
 
-module.exports = { LIMIT, MARKUP_PERCENT, catalog, fail, roleFor, cost, canSee, canReview, validateLines, activeJob, cents,
+module.exports = { LIMIT, MARKUP_PERCENT, catalog, fail, cost, canSee, canReview, validateLines, activeJob, cents,
   orderedPartIdentity, invoicePatch, replaceRevision };

@@ -1,9 +1,11 @@
 import { UiModal } from '../../ui/overlays';
+import { TrailBlock } from '../../ui/trail-loader';
 import { UiCheckbox, UiInput, UiTextarea } from '../../ui/controls';
 import { Component, ViewChild, signal, computed, AfterViewInit, OnDestroy, ElementRef, ChangeDetectionStrategy } from '@angular/core';
 
+import { CurrencyPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { DayPilot, DayPilotModule, DayPilotMonthComponent, DayPilotSchedulerComponent } from '@daypilot/daypilot-lite-angular';
 import { CustomersApi, Customer } from '../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
@@ -16,8 +18,9 @@ import {
   DEFAULT_SHOP_TIME_ZONE, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY, shopTimeMillis, shopWallTime
 } from '../../utils/shop-time';
 import { UserScopedSettingsService } from '../../services/user-scoped-settings.service';
-import { InvoicesDataService, InvoiceDetail } from '../../services/invoices-data.service';
+import { InvoicesDataService, InvoiceDetail, invoiceBalanceDue, isIssuedInvoice } from '../../services/invoices-data.service';
 import { AppointmentInfoService } from '../../services/appointment-info.service';
+import { AuthService } from '../../auth/auth.service';
 
 type UICustomer = Customer & {
   vehicleYear?: string;
@@ -52,7 +55,10 @@ const SCHEDULE_VIEW_MODE_KEY = 'schedule.viewMode';
   selector: 'app-schedule',
   standalone: true,
   imports: [
+    TrailBlock,
     FormsModule,
+    CurrencyPipe,
+    RouterLink,
     DayPilotModule,
     UiModal,
     UiInput,
@@ -107,8 +113,16 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
   editorId = signal<string | null>(null);
   editorStart = signal('');
   editorEnd = signal('');
+  private editorDurationMs = 0;
   editorResource = signal('');
   editorCustomerId = signal<string | null>(null);
+  readonly editorOpenInvoices = computed(() => {
+    const customerId = this.editorCustomerId();
+    if (!customerId || this.editorBlocked()) return [];
+    return this.invoicesData.invoiceDetails()
+      .filter(invoice => isIssuedInvoice(invoice) && invoice.customerId === customerId && invoiceBalanceDue(invoice) > 0)
+      .map(invoice => ({ id: invoice.id, number: invoice.invoiceNumber, balance: invoiceBalanceDue(invoice) }));
+  });
   editorBlocked = signal(false);
   editorTitle = signal('');
   editorNotes = signal('');
@@ -466,7 +480,8 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     private userSettings: UserScopedSettingsService,
     private invoicesData: InvoicesDataService,
     private appointmentInfo: AppointmentInfoService,
-    private route: ActivatedRoute
+    private route: ActivatedRoute,
+    readonly auth: AuthService
   ) {
     this.loadPersistedSettings();
     this.route.queryParamMap.subscribe(params => {
@@ -1450,6 +1465,7 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     this.editorId.set(data.id);
     this.editorStart.set(toLocalDateTimeInput(shopWallTime(data.start, this.shopTimeZone())));
     this.editorEnd.set(toLocalDateTimeInput(shopWallTime(data.end, this.shopTimeZone())));
+    this.captureEditorDuration();
     this.editorResource.set(data.resource);
     this.editorCustomerId.set(data.customerId || null);
     this.editorBlocked.set(!!data.isBlocked);
@@ -1479,6 +1495,30 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     this.editorOpen.set(false);
     this.editorError.set('');
     this.editorPartsSourceHint.set('');
+  }
+
+  onEditorStartChange(value: string | null | undefined): void {
+    const start = value || '';
+    this.editorStart.set(start);
+    const zone = this.shopTimeZone();
+    const startMs = shopTimeMillis(start, zone);
+    if (!Number.isFinite(startMs)) return;
+    if (!this.editorDurationMs) {
+      this.captureEditorDuration();
+      return;
+    }
+    this.editorEnd.set(toLocalDateTimeInput(shopWallTime(startMs + this.editorDurationMs, zone)));
+  }
+
+  onEditorEndChange(value: string | null | undefined): void {
+    this.editorEnd.set(value || '');
+    this.captureEditorDuration();
+  }
+
+  private captureEditorDuration(): void {
+    const zone = this.shopTimeZone();
+    const elapsed = shopTimeMillis(this.editorEnd(), zone) - shopTimeMillis(this.editorStart(), zone);
+    this.editorDurationMs = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
   }
 
   onEditorCustomerChange(value: string | null | undefined): void {

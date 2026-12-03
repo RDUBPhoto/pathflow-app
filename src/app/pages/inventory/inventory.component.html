@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading parts..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -247,32 +249,6 @@
                 </tr>
               </thead>
               <tbody>
-                @if (loading()) {
-                  <tr>
-                    <td colspan="13" class="inventory-loading-cell">
-                      <div class="inventory-loading-panel">
-                        <div class="inventory-loading-head">
-                          <span class="loading-spinner" aria-hidden="true"></span>
-                          <div>
-                            <strong>Loading parts</strong>
-                            <span>Pulling inventory records, supplier details, and stock counts...</span>
-                          </div>
-                        </div>
-                        <div class="skeleton-table" aria-hidden="true">
-                          @for (row of [1,2,3,4,5,6]; track row) {
-                            <div class="skeleton-row">
-                              <span></span>
-                              <span></span>
-                              <span></span>
-                              <span></span>
-                              <span></span>
-                            </div>
-                          }
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                }
                 @for (item of pagedItems(); track trackInventoryItem($index, item)) {
                   <tr
                     [class.selected]="isSelected(item) || selectedInventoryIds().has(item.id)"

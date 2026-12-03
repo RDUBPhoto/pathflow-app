@@ -71,15 +71,21 @@ const currentStep = visit => visitTimeline(visit).timeline.find(step => step.sta
 
 test('visit timeline advances through payment, scheduling, work and pickup without guessing missing dates', () => {
   assert.equal(currentStep(timelineVisit), 'payment');
-  assert.equal(currentStep({ ...timelineVisit, balance: 25 }), 'schedule', 'a deposit can progress to scheduling');
-  assert.equal(currentStep({ ...timelineVisit, appointment: { start: paid } }), 'schedule');
+  const pending = visitTimeline({ ...timelineVisit, balance: 25 }).timeline;
+  assert.equal(pending.find(step => step.state === 'current').label, 'Awaiting scheduling');
+  assert.equal(pending.some(step => step.id === 'schedule'), false);
+  assert.equal(pending.find(step => step.id === 'payment').state, 'due');
+  assert.equal(currentStep({ ...timelineVisit, workItem: {}, appointment: { start: paid } }), 'awaiting-schedule');
+  const booked = visitTimeline({ ...timelineVisit, appointment: { start: pickup, end: paid } });
+  assert.equal(booked.timeline.find(step => step.state === 'current').id, 'schedule', 'a booking is confirmed even with a balance');
+  assert.equal(booked.timeline.some(step => step.id === 'awaiting-schedule'), false);
   assert.equal(currentStep({ ...timelineVisit, workItem: { checkedInAt: paid } }), 'work');
   const ready = visitTimeline({ ...timelineVisit, workItem: { checkedInAt: pickup, completedAt: paid } });
   assert.equal(ready.timeline.find(step => step.id === 'ready').state, 'current');
   assert.match(ready.timeline.find(step => step.id === 'ready').description, /remaining balance/);
   const done = visitTimeline({ ...timelineVisit, balance: 0, workItem: { pickedUpAt: paid } });
   assert.ok(done.timeline.every(step => step.state === 'complete'));
-  assert.equal(ready.timeline.find(step => step.id === 'schedule').at, '', 'no invented appointment date');
+  assert.equal(ready.timeline.some(step => ['schedule', 'awaiting-schedule'].includes(step.id)), false, 'walk-ins have no invented appointment');
 });
 
 test('quote-only and closed visits do not imply that the work or payment happened', () => {
@@ -143,26 +149,64 @@ test('public portal paperwork uses published snapshots and excludes unrelated re
   assert.doesNotMatch(JSON.stringify(summary), /PRIVATE|999/);
 });
 
+test("the customer portal only returns a managed logo from its own location", async t => {
+  const tenant = "portal-logo-test";
+  const proxy = "/api/brandingUpload?blob=portal-logo-test%2Fshop.png";
+  let logo;
+  t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
+    async createTable() {},
+    async getEntity(partition, id) {
+      if (name === "appsettings" && id === "branding.logoUrl") {
+        assert.equal(partition, tenant);
+        return { valueJson: JSON.stringify(logo) };
+      }
+      throw Object.assign(new Error("Not found"), { statusCode: 404 });
+    }
+  }));
+  const summary = () => publicSummary(tenant, { quoteDoc: { id: "doc", businessName: "Test Shop" } });
+  assert.equal((await summary()).businessLogoUrl, "");
+  logo = proxy;
+  assert.equal((await summary()).businessLogoUrl, proxy);
+  logo = "https://account.blob.core.windows.net/branding/portal-logo-test/shop.png";
+  assert.equal((await summary()).businessLogoUrl, proxy);
+  for (const invalid of [
+    "/api/brandingUpload?blob=another-location%2Fshop.png",
+    "/api/brandingUpload?blob=portal-logo-test%2F..%2Fshop.png",
+    "https://unrelated.example.test/shop.png"
+  ]) {
+    logo = invalid;
+    const visit = await summary();
+    assert.equal(visit.businessLogoUrl, "");
+    assert.equal(visit.businessName, "Test Shop");
+  }
+});
+
 test("Primary Location visit calendars use the saved appointment from the legacy schedule partition", async t => {
   t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
     async createTable() {},
     async getEntity() { throw Object.assign(new Error("Not found"), { statusCode: 404 }); },
     async *listEntities({ queryOptions }) {
       if (name === "schedule") {
-        assert.equal(queryOptions.filter, "PartitionKey eq 'main' and workItemId eq 'visit-job'");
-        const slot = { rowKey: "appointment", start: "2030-12-01T10:00:00", end: "2030-12-01T11:00:00" };
-        yield { ...slot, customerId: "other-customer" };
-        yield { ...slot, customerId: "customer", isBlocked: "true", start: "2030-12-01T09:00:00" };
-        yield { ...slot, customerId: "customer" };
+        const slot = { rowKey: "appointment", customerId: "customer", start: "2030-12-01T10:00:00", end: "2030-12-01T11:00:00" };
+        if (queryOptions.filter === "PartitionKey eq 'main' and workItemId eq 'visit-job'") {
+          yield { ...slot, rowKey: "other-customer", customerId: "other-customer" };
+          yield { ...slot, rowKey: "blocked", isBlocked: "true", start: "2030-12-01T09:00:00" };
+          yield { ...slot, rowKey: "conflict", invoiceId: "different-visit", start: "2030-12-01T08:00:00" };
+        } else {
+          assert.equal(queryOptions.filter, "PartitionKey eq 'main' and invoiceId eq 'doc'");
+          yield { ...slot, invoiceId: "doc" };
+          yield { ...slot, rowKey: "later", invoiceId: "doc", start: "2030-12-02T10:00:00", end: "2030-12-02T11:00:00" };
+        }
       }
     }
   }));
   const visit = await publicSummary("primary-location", {
-    invoiceDoc: { id: "doc", customerId: "customer", businessName: "Test Shop", businessAddress: "100 Main St" },
+    invoiceDoc: { id: "doc", documentType: "invoice", stage: "sent", customerId: "customer", businessName: "Test Shop", businessAddress: "100 Main St" },
     workItem: { rowKey: "visit-job" }
   });
   assert.equal(visit.appointment.start, "2030-12-01T16:00:00.000Z");
   assert.match(visit.appointment.calendarFile, /DTSTART:20301201T160000Z\r\nDTEND:20301201T170000Z/);
   assert.match(visit.appointment.calendarFile, /LOCATION:100 Main St/);
   assert.equal(visit.appointment.id, undefined);
+  assert.equal(visit.timeline.find(step => step.state === "current").id, "schedule");
 });

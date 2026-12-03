@@ -20,6 +20,7 @@ const ALLOWED_TYPES = new Set([
   "image/jpeg",
   "image/jpg",
   "image/png",
+  "image/webp",
   "image/heic",
   "image/heif",
   "application/msword",
@@ -117,6 +118,7 @@ function inferContentType(fileName, fallback) {
   if (ext === "pdf") return "application/pdf";
   if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
   if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
   if (ext === "heic") return "image/heic";
   if (ext === "heif") return "image/heif";
   if (ext === "doc") return "application/msword";

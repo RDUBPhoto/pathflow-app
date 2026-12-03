@@ -1,7 +1,6 @@
+<ng-container [trailBlock]="loading() && !visit()"></ng-container>
+
 <main class="visit-page">
-  @if (loading() && !visit()) {
-    <p class="visit-loading" role="status">Loading your visit…</p>
-  }
   @if (error()) {
     <section class="card error-card">
       <div class="card-body">
@@ -13,7 +12,13 @@
   }
   @if (visit(); as data) {
     <header class="visit-header">
-      <p class="business-name">{{ data.businessName || 'Service shop' }}</p>
+      @let logoUrl = data.businessLogoUrl || '';
+      @if (logoUrl && logoUrl !== failedLogoUrl()) {
+        <img class="business-logo" [src]="logoUrl" [alt]="data.businessName || 'Service shop'"
+          referrerpolicy="no-referrer" (error)="failedLogoUrl.set(logoUrl)" />
+      } @else {
+        <p class="business-name">{{ data.businessName || 'Service shop' }}</p>
+      }
       <h1>{{ data.vehicle || 'Your service visit' }}</h1>
       @if (data.customerName) { <p>{{ data.customerName }}</p> }
     </header>
@@ -27,89 +32,91 @@
             <p class="mb-0 mt-2">Paperwork is available through {{ data.expiresAt | date:'MMM d, y' }}.</p>
           }
         </div>
-        <button type="button" class="btn btn-outline-secondary" [disabled]="loading()" (click)="load()">Refresh</button>
-      </div>
-      @if (data.appointment; as appointment) {
-        <div class="card-body appointment">
-          <h2 class="h3 mb-2">Appointment</h2>
-          <div>{{ appointmentDate(appointment.start, appointment.timeZone) }}</div>
-          <div class="text-secondary">Ends {{ appointmentDate(appointment.end, appointment.timeZone) }}</div>
-          <div class="d-flex flex-wrap gap-2 mt-3">
-            @if (calendarLinks(); as links) {
-              <a class="btn btn-outline-secondary btn-sm" [href]="links.google" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
-              <a class="btn btn-outline-secondary btn-sm" [href]="links.outlook" target="_blank" rel="noopener noreferrer">Add to Outlook</a>
-            }
-            @if (appointment.calendarFile; as file) {
-              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="downloadCalendar(file)">
-                <ui-icon name="download" aria-hidden="true"></ui-icon>
-                Download calendar file
-              </button>
-            }
-          </div>
+        <div class="d-flex align-items-start flex-wrap gap-2">
+          @if (data.invoice?.canPay && data.invoice; as invoice) {
+            <a class="btn btn-primary" [routerLink]="['/invoice-payment']"
+               [queryParams]="{ invoiceId: invoice.id, tenantId: tenant() }" [fragment]="token()">Pay {{ invoice.balance | currency }}</a>
+          }
+          <button type="button" class="btn btn-outline-secondary" [disabled]="loading()" (click)="load()">Refresh</button>
         </div>
-      }
+      </div>
     </section>
 
     @if (message()) { <p class="alert alert-success my-3" role="status">{{ message() }}</p> }
     @if (downloadError()) { <p class="alert alert-danger mt-3" role="alert">{{ downloadError() }}</p> }
-    @if (downloadBusy()) { <p class="text-secondary mt-3 mb-0" role="status">Preparing your PDF…</p> }
+    @if (downloadBusy()) { <p class="text-secondary mt-3 mb-0 trail-loader" role="status">Preparing your PDF…</p> }
     @if (timeline().length) {
       <section class="card mt-3 visit-timeline" aria-labelledby="visit-timeline-title">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title mb-1" id="visit-timeline-title">Visit timeline</h2>
-            <p class="text-secondary mb-0">Follow your progress. Select a step for details and paperwork.</p>
-          </div>
-        </div>
-        <ol class="timeline-steps">
+        <h2 class="card-title timeline-title" id="visit-timeline-title">Visit timeline</h2>
+        <ol class="timeline-steps" #timelineTrack role="list">
           @for (step of timeline(); track step.id) {
-            <li class="timeline-step" [class.is-complete]="step.state === 'complete'" [class.is-current]="step.state === 'current'" [class.is-closed]="step.state === 'closed'">
+            <li class="timeline-step" [class.is-complete]="step.state === 'complete'" [class.is-current]="step.state === 'current'" [class.is-warning]="step.state === 'closed' || step.state === 'due'">
               <button type="button" class="timeline-step-trigger" [attr.aria-expanded]="isStepExpanded(step)"
                 [attr.aria-controls]="'visit-step-' + step.id" [attr.aria-current]="step.state === 'current' ? 'step' : null" (click)="toggleStep(step)">
-                <span class="timeline-marker"><ui-icon [name]="step.state === 'complete' ? 'check' : step.icon"></ui-icon></span>
-                <span class="timeline-step-heading">
-                  <strong>{{ step.label }}</strong>
-                  @if (step.at) { <time [attr.datetime]="step.at">{{ step.at | date:'MMM d, y' }}</time> }
-                </span>
-                <span class="timeline-state">{{ stepStateLabel(step) }}</span>
-                <ui-icon class="timeline-chevron" [name]="isStepExpanded(step) ? 'chevron-up' : 'chevron-down'"></ui-icon>
+                <span class="timeline-marker" aria-hidden="true"><ui-icon [name]="step.state === 'complete' ? 'check' : step.icon"></ui-icon></span>
+                <span class="timeline-step-label">{{ step.label }} <span class="visually-hidden">{{ stepStateLabel(step) }}</span></span>
               </button>
-              <div class="timeline-details" [id]="'visit-step-' + step.id" [hidden]="!isStepExpanded(step)">
-                <p>{{ step.description }}</p>
-                @if (step.events.length) {
-                  <ul class="timeline-events">
-                    @for (event of step.events; track $index) {
-                      <li>
-                        <span>{{ event.label }}</span>
-                        <time [attr.datetime]="event.at">{{ event.at | date:'MMM d, y, h:mm a' }}</time>
-                      </li>
-                    }
-                  </ul>
-                }
-                <div class="visit-actions">
-                  @if (step.id === 'quote' && data.quote) {
-                    <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('quote')">
-                      <ui-icon name="download"></ui-icon> Download quote
-                    </button>
-                  }
-                  @if ((step.id === 'invoice' || step.id === 'ready' || step.id === 'pickup') && data.invoice) {
-                    <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('invoice')">
-                      <ui-icon name="download"></ui-icon> Download invoice
-                    </button>
-                  }
-                  @if ((step.id === 'payment' || step.id === 'pickup') && data.invoice) {
-                    @for (payment of data.payments; track $index) {
-                      <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('receipt', $index)">
-                        <ui-icon name="download"></ui-icon>
-                        {{ payment.kind === 'Void' || payment.kind === 'Refund' ? payment.kind + ' confirmation' : 'Receipt' }} · {{ payment.amount | currency }}
-                      </button>
-                    }
-                  }
-                </div>
-              </div>
             </li>
           }
         </ol>
+        @for (step of timeline(); track step.id) {
+          <div class="timeline-details" [id]="'visit-step-' + step.id" [hidden]="!isStepExpanded(step)">
+            <div class="timeline-detail-heading">
+              <h3>{{ step.id === 'schedule' ? 'Appointment' : step.label }}</h3>
+              <span class="timeline-state" [class.is-current]="step.state === 'current'" [class.is-complete]="step.state === 'complete'" [class.is-warning]="step.state === 'closed' || step.state === 'due'">{{ stepStateLabel(step) }}</span>
+              @if (step.at && step.id !== 'schedule') { <time [attr.datetime]="step.at">{{ step.at | date:'MMM d, y' }}</time> }
+            </div>
+            @if (step.id === 'schedule' && data.appointment; as appointment) {
+              <div class="appointment">
+                <time [attr.datetime]="appointment.start">{{ appointmentWhen() }}</time>
+                @if (data.businessContact?.address; as address) { <p>{{ address }}</p> }
+                <div class="visit-actions" role="group" aria-label="Add to calendar">
+                  @if (calendarLinks(); as links) {
+                    <a class="btn btn-outline-secondary btn-sm" [href]="links.google" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
+                    <a class="btn btn-outline-secondary btn-sm" [href]="links.outlook" target="_blank" rel="noopener noreferrer">Add to Outlook</a>
+                  }
+                  @if (appointment.calendarFile; as file) {
+                    <button type="button" class="btn btn-outline-secondary btn-sm" (click)="downloadCalendar(file)">
+                      <ui-icon name="download" aria-hidden="true"></ui-icon> Apple, Yahoo or other (.ics)
+                    </button>
+                  }
+                </div>
+              </div>
+            } @else {
+              <p>{{ step.description }}</p>
+            }
+            @if (step.events.length && step.id !== 'schedule') {
+              <ul class="timeline-events">
+                @for (event of step.events; track $index) {
+                  <li>
+                    <span>{{ event.label }}</span>
+                    <time [attr.datetime]="event.at">{{ event.at | date:'MMM d, y, h:mm a' }}</time>
+                  </li>
+                }
+              </ul>
+            }
+            <div class="visit-actions">
+              @if (step.id === 'quote' && data.quote) {
+                <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('quote')">
+                  <ui-icon name="download"></ui-icon> Download quote
+                </button>
+              }
+              @if ((step.id === 'invoice' || step.id === 'ready' || step.id === 'pickup') && data.invoice) {
+                <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('invoice')">
+                  <ui-icon name="download"></ui-icon> Download invoice
+                </button>
+              }
+              @if ((step.id === 'payment' || step.id === 'pickup') && data.invoice) {
+                @for (payment of data.payments; track $index) {
+                  <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="!!downloadBusy()" (click)="downloadPdf('receipt', $index)">
+                    <ui-icon name="download"></ui-icon>
+                    {{ payment.kind === 'Void' || payment.kind === 'Refund' ? payment.kind + ' confirmation' : 'Receipt' }} · {{ payment.amount | currency }}
+                  </button>
+                }
+              }
+            </div>
+          </div>
+        }
       </section>
     }
 
@@ -127,6 +134,9 @@
               </ul>
             }
             <div class="visit-total"><span>Total</span><strong>{{ quote.total | currency }}</strong></div>
+            @if (quote.hasEstimatedLabor) {
+              <p class="text-secondary mt-2 mb-0">{{ quoteLaborNotice }}</p>
+            }
             @if (quote.note) { <p class="visit-note">{{ quote.note }}</p> }
             <div class="visit-actions">
               <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="!!downloadBusy()" (click)="downloadPdf('quote')">
@@ -169,13 +179,20 @@
             @if (invoice.canPay) {
               <div class="visit-actions">
                 <a class="btn btn-primary" [routerLink]="['/invoice-payment']"
-                   [queryParams]="{ invoiceId: invoice.id, tenantId: tenant() }" [fragment]="token()">Pay Invoice</a>
+                   [queryParams]="{ invoiceId: invoice.id, tenantId: tenant() }" [fragment]="token()">Pay {{ invoice.balance | currency }}</a>
               </div>
+            } @else if (data.status === 'active' && invoice.balance > 0) {
+              <p class="text-secondary mt-2 mb-0">Online payment is unavailable. Contact the shop to pay this balance.</p>
             }
           </div>
         </section>
       }
     </div>
+
+    @if (data.photos?.length) {
+      <app-visit-shared-photos [photos]="data.photos || []" [tenant]="tenant()" [token]="token()"
+        [businessName]="data.businessName" [socialLinks]="data.socialLinks" />
+    }
 
     @if (data.payments.length) {
       <section class="card mt-3">

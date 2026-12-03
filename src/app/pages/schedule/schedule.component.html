@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading calendar..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -7,9 +9,6 @@
     <app-company-switcher></app-company-switcher>
     <div slot="end" class="ui-buttons me-2">
       <app-user-menu></app-user-menu>
-      @if (loading()) {
-        <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
-      }
     </div>
   </div>
 </header>
@@ -156,6 +155,20 @@
         </div>
       }
 
+      @if (editorOpenInvoices().length) {
+        <div class="alert alert-warning py-2" role="status">
+          <strong>Open invoice balance</strong>
+          @for (invoice of editorOpenInvoices(); track invoice.id) {
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+              <span>{{ invoice.number }} · {{ invoice.balance | currency }} due</span>
+              @if (auth.hasAreaAccess('invoices')) {
+                <a class="btn btn-sm btn-outline-primary" [routerLink]="['/invoices', invoice.id]">Collect payment</a>
+              }
+            </div>
+          }
+        </div>
+      }
+
       <div class="ui-item">
         <span class="ui-label">Lift / Bay (Category)</span>
         <select class="form-select" aria-label="Lift / Bay (Category)"
@@ -229,7 +242,7 @@
         <ui-input aria-label="Start"
           type="datetime-local"
           [ngModel]="editorStart()"
-          (ngModelChange)="editorStart.set($event || '')">
+          (ngModelChange)="onEditorStartChange($event)">
         </ui-input>
       </div>
 
@@ -238,7 +251,7 @@
         <ui-input aria-label="End"
           type="datetime-local"
           [ngModel]="editorEnd()"
-          (ngModelChange)="editorEnd.set($event || '')">
+          (ngModelChange)="onEditorEndChange($event)">
         </ui-input>
       </div>
 
@@ -259,7 +272,7 @@
           <button class="btn ui-button btn-outline-danger me-auto" type="button" [disabled]="savingAppointment()" (click)="deleteEditor()">Delete</button>
         }
         <button class="btn ui-button btn-outline-secondary" type="button" [disabled]="savingAppointment()" (click)="closeEditor()">Cancel</button>
-        <button class="btn ui-button btn-primary" type="button" (click)="saveEditor()" [disabled]="!canSaveEditor()">Save</button>
+        <button class="btn ui-button btn-primary" type="button" (click)="saveEditor()" [disabled]="!canSaveEditor()">{{ editorOpenInvoices().length ? 'Schedule anyway' : 'Save' }}</button>
       </div>
       @if (editorError()) {
         <div class="validation-error" role="alert">{{ editorError() }}</div>

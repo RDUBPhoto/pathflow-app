@@ -49,34 +49,10 @@
           @if (!customerQuery().trim() && !recentLeadsLoading()) {
             <div class="section-subhead">Recent Leads</div>
           }
-          @if (!customerQuery().trim() && customerSelectionLoading()) {
-            <div class="recent-leads-loading">
-              <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
-              <span>Loading customers and recent leads...</span>
-            </div>
+          @if (customerSelectionLoading()) {
+            <div class="recent-leads-loading trail-loader" role="status">Loading customers and recent leads...</div>
           }
           <div class="customer-list" [class.is-loading]="customerSelectionLoading()">
-            @if (customerSelectionLoading()) {
-              <div class="customer-skeleton">
-                <div class="skeleton-line w-40"></div>
-                <div class="skeleton-line w-70"></div>
-                <div class="skeleton-line w-55"></div>
-              </div>
-            }
-            @if (customerSelectionLoading()) {
-              <div class="customer-skeleton">
-                <div class="skeleton-line w-46"></div>
-                <div class="skeleton-line w-64"></div>
-                <div class="skeleton-line w-58"></div>
-              </div>
-            }
-            @if (customerSelectionLoading()) {
-              <div class="customer-skeleton">
-                <div class="skeleton-line w-52"></div>
-                <div class="skeleton-line w-62"></div>
-                <div class="skeleton-line w-48"></div>
-              </div>
-            }
             @for (customer of filteredCustomers(); track trackCustomer($index, customer)) {
               <button
                 type="button"
@@ -222,21 +198,24 @@
                 </div>
                 @for (line of quoteLineItems(); track trackLineItem($index, line)) {
                   <div class="line-item-row">
-                    <span>
-                      <input class="form-control line-field" [value]="line.description" (input)="updateQuoteLineItem(line.id, 'description', $any($event.target).value)" />
+                    <span class="line-description">
+                      <small>{{ line.type === 'labor' ? (documentType() === 'quote' ? 'Labor estimate' : 'Labor') : 'Part' }}</small>
+                      <input class="form-control line-field" aria-label="Description" [value]="line.description" (input)="updateQuoteLineItem(line.id, 'description', $any($event.target).value)" />
                     </span>
                     <span>
-                      <input class="form-control line-field" type="number" min="0" step="0.01" [value]="line.unitPrice" (input)="updateQuoteLineItem(line.id, 'unitPrice', $any($event.target).value)" />
+                      <small class="compact-line-label">Price</small><input class="form-control line-field" aria-label="Price" type="number" min="0" step="0.01" [value]="line.unitPrice" (input)="updateQuoteLineItem(line.id, 'unitPrice', $any($event.target).value)" />
                     </span>
                     <span>
-                      <input class="form-control line-field" type="number" min="0" step="1" [value]="line.quantity" (input)="updateQuoteLineItem(line.id, 'quantity', $any($event.target).value)" />
+                      <small class="compact-line-label">Qty</small><input class="form-control line-field" aria-label="Quantity" type="number" min="0" step="1" [value]="line.quantity" (input)="updateQuoteLineItem(line.id, 'quantity', $any($event.target).value)" />
                     </span>
                     <span>
-                      <input class="form-control line-field" type="number" min="0" step="0.01" [value]="line.taxRate" (input)="updateQuoteLineItem(line.id, 'taxRate', $any($event.target).value)" />
+                      <small class="compact-line-label">Tax %</small><input class="form-control line-field" aria-label="Tax rate" type="number" min="0" step="0.01" [value]="line.taxRate" (input)="updateQuoteLineItem(line.id, 'taxRate', $any($event.target).value)" />
                     </span>
                     <span class="line-total">{{ line.lineTotal | currency:'USD':'symbol':'1.2-2' }}</span>
-                    <span>
-                      <button type="button" class="line-remove" (click)="removeQuoteLineItem(line.id)">Remove</button>
+                    <span class="line-action">
+                      <button type="button" class="btn btn-outline-danger btn-icon btn-sm line-remove"
+                        [attr.aria-label]="'Remove ' + (line.description || line.type)" [attr.title]="'Remove ' + (line.description || line.type)"
+                        (click)="removeQuoteLineItem(line.id)"><ui-icon name="trash"></ui-icon></button>
                     </span>
                   </div>
                 }

@@ -1,4 +1,5 @@
 import { UiBadge, UiCheckbox, UiInput, UiTextarea } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { UiIcon } from '../../ui/icons';
 import { Component, OnDestroy, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -29,7 +30,7 @@ import {
 import {
   AppSettingsApiService
 } from '../../services/app-settings-api.service';
-import { BusinessProfileService } from '../../services/business-profile.service';
+import { BUSINESS_SOCIAL_LINKS_KEY, BusinessProfileService, BusinessSocialLinks } from '../../services/business-profile.service';
 import { AddressLookupService, AddressSuggestion } from '../../services/address-lookup.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { AuthService } from '../../auth/auth.service';
@@ -400,6 +401,7 @@ const INVENTORY_IMPORT_HEADER_MAP: Record<string, keyof InventoryImportRow> = {
   selector: 'app-admin-settings',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule,
     FormsModule,
     UiCheckbox,
@@ -552,6 +554,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   readonly usersLoading = signal(false);
   readonly userAccessSaving = signal<Record<string, boolean>>({});
   readonly appAreaAccessOptions = APP_AREA_ACCESS_OPTIONS;
+  readonly jobPortalEnabled = environment.features.demoTools;
   passwordStatus = '';
   passwordError = '';
   passwordCurrent = '';
@@ -566,6 +569,12 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   businessProfileEmail = '';
   businessProfilePhone = '';
   businessProfileAddress = '';
+  instagramUrl = '';
+  facebookUrl = '';
+  socialLinksStatus = '';
+  socialLinksError = '';
+  readonly socialLinksSaving = signal(false);
+  readonly socialLinksLoading = signal(true);
   businessTaxRate = 0;
   laborRates: LaborRate[] = [];
   documentTemplates: DocumentTemplate[] = [];
@@ -723,6 +732,22 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     this.businessProfileEmail = String(profile.companyEmail || '').trim();
     this.businessProfilePhone = formatUsPhoneInput(String(profile.companyPhone || '').trim());
     this.businessProfileAddress = String(profile.companyAddress || '').trim();
+  });
+
+  private readonly socialLinksSync = effect(onCleanup => {
+    const tenant = this.tenantContext.tenantId();
+    this.socialLinksLoading.set(true);
+    this.instagramUrl = '';
+    this.facebookUrl = '';
+    this.socialLinksStatus = '';
+    this.socialLinksError = '';
+    const load = this.settingsApi.getValue<BusinessSocialLinks>(BUSINESS_SOCIAL_LINKS_KEY).subscribe(links => {
+      if (tenant !== this.tenantContext.tenantId()) return;
+      this.instagramUrl = links?.instagram || '';
+      this.facebookUrl = links?.facebook || '';
+      this.socialLinksLoading.set(false);
+    });
+    onCleanup(() => load.unsubscribe());
   });
   private readonly paymentGatewaySync = effect(() => {
     const providers = this.paymentGatewaySettings.providers();
@@ -934,6 +959,30 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   onBusinessProfilePhoneInput(value: string | null | undefined): void {
     this.businessProfilePhone = formatUsPhoneInput(value);
+  }
+
+  saveSocialLinks(): void {
+    if (this.socialLinksSaving() || this.socialLinksLoading()) return;
+    const tenant = this.tenantContext.tenantId();
+    this.socialLinksStatus = '';
+    this.socialLinksError = '';
+    this.socialLinksSaving.set(true);
+    this.settingsApi.setValue<BusinessSocialLinks>(BUSINESS_SOCIAL_LINKS_KEY, {
+      instagram: this.instagramUrl.trim(),
+      facebook: this.facebookUrl.trim()
+    }).pipe(finalize(() => this.socialLinksSaving.set(false))).subscribe({
+      next: ({ value }) => {
+        if (tenant !== this.tenantContext.tenantId()) return;
+        this.instagramUrl = value?.instagram || '';
+        this.facebookUrl = value?.facebook || '';
+        this.socialLinksStatus = 'Social links saved.';
+      },
+      error: err => {
+        if (tenant === this.tenantContext.tenantId()) {
+          this.socialLinksError = this.extractApiError(err, 'Could not save social links.');
+        }
+      }
+    });
   }
 
   addLaborRate(): void {
@@ -1213,14 +1262,23 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   setUserAreaAccess(user: WorkspaceUser, area: string, checked: boolean): void {
     if (user.role === 'admin') return;
-    const email = String(user.email || '').trim().toLowerCase();
-    if (!email) return;
     const normalizedArea = String(area || '').trim().toLowerCase();
     if (!normalizedArea) return;
     const areaAccess = {
       ...(user.areaAccess || {}),
       [normalizedArea]: !!checked
     };
+    this.saveUserAccess(user, { areaAccess });
+  }
+
+  setTechnicianAccess(user: WorkspaceUser, checked: boolean): void {
+    if (!this.jobPortalEnabled || user.role === 'admin' || user.status === 'disabled') return;
+    this.saveUserAccess(user, { technician: checked });
+  }
+
+  private saveUserAccess(user: WorkspaceUser, changes: { areaAccess?: Record<string, boolean>; technician?: boolean }): void {
+    const email = String(user.email || '').trim().toLowerCase();
+    if (!email) return;
     this.userAccessSaving.set({
       ...this.userAccessSaving(),
       [email]: true
@@ -1229,7 +1287,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     this.accessAdminApi
       .updateUserAccess({
         email,
-        areaAccess,
+        ...changes,
         tenantId: this.tenantContext.tenantId()
       })
       .pipe(finalize(() => {
@@ -1240,10 +1298,10 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       .subscribe({
         next: res => {
           this.users.set(Array.isArray(res.items) ? res.items : []);
-          this.statusMessage = `${email} area access updated.`;
+          this.statusMessage = `${email} access updated.`;
         },
         error: err => {
-          this.usersError = this.extractApiError(err, 'Could not update user area access.');
+          this.usersError = this.extractApiError(err, 'Could not update user access.');
         }
       });
   }

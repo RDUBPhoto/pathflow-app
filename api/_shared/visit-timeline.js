@@ -10,6 +10,10 @@ function visitTimeline({ quoteDoc, quote, invoiceDoc, invoice, workItem, appoint
   const closedQuote = !invoiceAvailable && ['declined', 'canceled', 'expired'].includes(quoteStage);
   const closedInvoice = ['canceled', 'expired'].includes(invoiceDoc?.stage);
   const received = Math.max(0, Math.round((total - balance) * 100) / 100);
+  const booked = validTime(appointment?.start) && validTime(appointment?.end) &&
+    Date.parse(appointment.start) < Date.parse(appointment.end) && !closedQuote && !closedInvoice;
+  const awaiting = !booked && !closedQuote && !closedInvoice &&
+    !workItem?.checkedInAt && !workItem?.completedAt && !workItem?.pickedUpAt && (!!workItem || received > 0);
   const receipts = payments.filter(payment => !['Void', 'Refund'].includes(payment.kind));
   const money = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(sanitizeAmount(value));
   const activity = [];
@@ -20,7 +24,7 @@ function visitTimeline({ quoteDoc, quote, invoiceDoc, invoice, workItem, appoint
   if (['accepted', 'declined'].includes(quoteStage)) add('quote', `Quote ${quoteStage}`, quote?.updatedAt);
   add('invoice', 'Invoice shared', invoice?.snapshotUpdatedAt);
   payments.forEach((payment, paymentIndex) => add('payment', payment.kind, payment.date, { paymentIndex }));
-  add('schedule', 'Appointment', appointment?.start);
+  if (booked) add('schedule', 'Appointment', appointment.start);
   add('work', 'Vehicle checked in', workItem?.checkedInAt);
   add('ready', 'Work completed', workItem?.completedAt);
   add('pickup', 'Vehicle picked up', workItem?.pickedUpAt);
@@ -38,8 +42,10 @@ function visitTimeline({ quoteDoc, quote, invoiceDoc, invoice, workItem, appoint
     { id: 'payment', label: 'Payment', icon: 'credit-card', at: receipts.at(-1)?.date,
       description: invoiceAvailable ? `${money(received)} applied to your invoice. ${money(balance)} balance due.`
         : 'Payment details and receipts will appear here.' },
-    { id: 'schedule', label: 'Scheduled', icon: 'calendar', at: appointment?.start,
-      description: appointment ? 'Your appointment is booked. See the appointment details above.' : 'The shop will confirm your appointment here.' },
+    ...(booked ? [{ id: 'schedule', label: 'Scheduled', icon: 'calendar', at: appointment.start,
+      description: 'Your appointment is confirmed.' }] : []),
+    ...(awaiting ? [{ id: 'awaiting-schedule', label: 'Awaiting scheduling', icon: 'calendar',
+      description: 'No appointment is booked yet.' }] : []),
     { id: 'work', label: 'In the shop', icon: 'tools', at: workItem?.checkedInAt,
       description: workItem?.checkedInAt ? 'Your vehicle has been checked in for its work.' : 'Your visit will update when your vehicle is checked in.' },
     { id: 'ready', label: 'Ready for pickup', icon: 'circle-check', at: workItem?.completedAt,
@@ -50,7 +56,7 @@ function visitTimeline({ quoteDoc, quote, invoiceDoc, invoice, workItem, appoint
   ];
   const current = closedInvoice ? 'invoice' : closedQuote ? 'quote'
     : workItem?.pickedUpAt ? 'pickup' : workItem?.completedAt ? 'ready' : workItem?.checkedInAt ? 'work'
-      : appointment || workItem || received > 0 ? 'schedule' : invoiceAvailable ? 'payment'
+      : booked ? 'schedule' : awaiting ? 'awaiting-schedule' : invoiceAvailable ? 'payment'
         : quoteStage === 'accepted' ? 'invoice' : quoteDoc ? 'quote' : 'invoice';
   const position = steps.findIndex(step => step.id === current);
   return {
@@ -61,6 +67,7 @@ function visitTimeline({ quoteDoc, quote, invoiceDoc, invoice, workItem, appoint
         ? 'This visit is closed. Contact the shop if you would like to plan further work.' : step.description,
       state: index === position && (closedInvoice || closedQuote) ? 'closed'
         : index === position && !workItem?.pickedUpAt ? 'current'
+          : index < position && step.id === 'payment' && !closedInvoice && invoiceAvailable && balance > 0 ? 'due'
           : index <= position ? 'complete' : 'upcoming',
       events: activity.filter(event => event.stepId === step.id)
     }))

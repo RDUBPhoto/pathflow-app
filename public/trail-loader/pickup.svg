@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 68">
+  <style>
+    .body{animation:bounce .6s ease-in-out infinite alternate} .rim{transform-box:fill-box;transform-origin:center;animation:spin .58s linear infinite}
+    @keyframes bounce{to{transform:translateY(-2px)}} @keyframes spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){.body,.rim{animation:none}}
+  </style>
+  <defs>
+    <g id="tire">
+      <circle r="12.2" fill="#23272a" stroke="#101416" stroke-width="1.6"/>
+      <circle r="10.7" fill="none" stroke="#4c5459" stroke-width="1.6" stroke-dasharray="2 1.4"/>
+      <circle r="7.3" fill="#bd7e37" stroke="#e4ad5a" stroke-width=".9"/>
+    </g>
+    <g id="spokes">
+      <path fill="none" stroke="#3d2921" stroke-width="1.45" stroke-linecap="round"
+        d="M0-5.6V5.6M-5.6 0h11.2M-4-4l8 8m0-8-8 8"/>
+      <circle r="2.15" fill="#694325" stroke="#e4ad5a" stroke-width=".75"/>
+    </g>
+  </defs>
+  <g class="body" stroke-linejoin="round">
+    <circle cx="36" cy="27" r="12" fill="#161b1e" stroke="#555e63" stroke-width="1.4"/>
+    <circle cx="36" cy="27" r="7" fill="#b77332" stroke="#d1994a" stroke-width="1"/>
+    <path d="M36 20v7m-5-4 5 4 5-4" fill="none" stroke="#402e25" stroke-width="1.5"/>
+    <path fill="#383f44" stroke="#171c20" stroke-width="1.5"
+      d="M7 28q.5-2 3-2h44l1.5-8.5q.9-5 5.7-5.4 15.7-.9 30.8 0 7.9.5 13.2 5.1l12.8 10.2 15.5.5 15.4 4q4.7 1.3 4.7 5.4l.1 13.1-4.5 3.6H9l-3-3.2Z"/>
+    <path fill="#667074" d="M10 27h44l1.4-9.5q.8-4.8 5.8-5.4 15.7-.9 30.8 0 7.9.5 13.2 5.1l12.8 10.2 15.5.5 15.4 4 1.7 2-32.7-3.9-13.6-11.4q-5.5-4.6-12.8-5H62q-3.6 0-4.1 4.3L57 29H9Z"/>
+    <path fill="#20272c" d="M12 26.7h42l-.4 2H9.6ZM61.8 16.5h19.1v13.3H62q-2.3 0-2.2-2.4l.5-8.5q.1-2.4 1.5-2.4ZM84.3 16.5H92q6.1.2 10.8 4.3l10.2 8.7v2.2l-15.4-.6-13.3-1.3Z"/>
+    <path fill="#3c484f" d="M85.6 18H92q5.6.2 9.9 4 3.2 2.7 5.2 4.5l-21.5 2.4Z"/>
+    <path fill="#2a3135" d="M8 42l14-3 14-7 16 3 2 7h58l8-4 33 2v12H8z"/>
+    <path fill="#465057" d="M12 31l21-.5 17 4.7-3.8 3-27-3.1Z"/>
+    <path fill="#c18a46" d="M16.2 31h13.5l9.5 3-7.2 1.5-7.7-2.4-4.8 1.1Z"/>
+    <path d="M55.7 28.5v23.2m27-35.6v35.6m32-23.6v23.6" fill="none" stroke="#1c2226" stroke-width=".9"/>
+    <path d="M61 34h6.2m20.5.4h6.3" fill="none" stroke="#c1c9cc" stroke-linecap="round" stroke-width="1.4"/>
+    <path fill="#30383d" d="m108 28.4 6.6.3 1.8 1.4-.5 3.3-6.1-.4-2.6-1.6Z"/>
+    <path fill="#343d43" d="m123 31.1 7.3.1-3.9 2.6-5.8 1.1Z"/>
+    <path fill="#20262b" d="M5.7 48h13.6v6.8H8L5.2 52Zm50.1 3.5h58.6v4.1H54.2zm88-3.5h10.7l1 3.4-4.5 3h-7.6zM149 36h5.3v11.7h-4.6Z"/>
+    <path fill="#242c31" d="M20 54.5l2.4-9.6 7.6-7h14l8.2 6.6 2.6 10.2h-5.1l-2-7.4-5.6-4.7H32l-5.5 4.9-1.4 7.1Zm94.3 0 2.7-10 8.3-6.6h14.1l7.8 7.2 2.7 9.4h-5.2l-2.2-7-5.5-5h-9.7l-5.9 4.9-1.8 7.1Z"/>
+    <path d="M8.4 32.5h6l-.8 3.6-2.4 4H8.7" fill="none" stroke="#ee625a" stroke-width="1.65"/>
+    <path d="M151.6 35.4h-5.5v5.9l2.2 3h2.4" fill="none" stroke="#f4c078" stroke-width="1.55"/>
+    <path d="M149.1 38.2h3m-2.6 2.6h2.6" fill="none" stroke="#e8eff0" stroke-width="1.15"/>
+  </g>
+  <g transform="translate(37.5 54)">
+    <use href="#tire"/><g class="rim"><use href="#spokes"/></g>
+  </g>
+  <g transform="translate(132 54)">
+    <use href="#tire"/><g class="rim"><use href="#spokes"/></g>
+  </g>
+</svg>

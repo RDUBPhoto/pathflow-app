@@ -3,6 +3,7 @@ const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
 const { gatewayConfig, hasNoCardSurcharge } = require("../_shared/paylynx");
 const { validShopTimeZone } = require("../_shared/shop-hours");
+const { BUSINESS_SOCIAL_LINKS_KEY, publicSocialLinks } = require("../_shared/business-social-links");
 let AzureTableClient = null;
 try {
   AzureTableClient = require("@azure/data-tables").TableClient;
@@ -256,6 +257,11 @@ module.exports = async function (context, req) {
       return;
     }
 
+    if (key === BUSINESS_SOCIAL_LINKS_KEY && !principal.userRoles?.includes("admin")) {
+      context.res = json(403, { error: "Admin access is required to change business social links." });
+      return;
+    }
+
     if (op === "delete" || op === "remove") {
       try {
         await client.deleteEntity(tenantId, key);
@@ -270,6 +276,18 @@ module.exports = async function (context, req) {
     }
 
     let value = body.value;
+    if (key === BUSINESS_SOCIAL_LINKS_KEY) {
+      const links = publicSocialLinks(value);
+      const invalid = ["instagram", "facebook"].find(platform =>
+        asString(value?.[platform]) && !links[platform]
+      );
+      if (invalid) {
+        const name = invalid === "instagram" ? "Instagram" : "Facebook";
+        context.res = json(400, { error: `Enter a valid HTTPS link to your ${name} profile or page.` });
+        return;
+      }
+      value = links;
+    }
     if (key === "billing.paymentProviders") {
       if (!principal.userRoles?.includes("admin")) {
         context.res = json(403, { error: "Admin access is required to configure payment gateways." });

@@ -58,7 +58,7 @@
 
       @if (loadingThreads()) {
         <div class="threads-loading">
-          <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading"></span>
+          <span class="trail-loader" role="status">Loading conversations...</span>
         </div>
       }
 
@@ -128,7 +128,7 @@
         </div>
         <div class="chat-thread" #messageScroll>
           @if (loadingMessages()) {
-            <div class="messages-loading">Loading conversation...</div>
+            <div class="messages-loading trail-loader" role="status">Loading conversation...</div>
           }
           @if (!loadingMessages() && thread.channel === 'sms') {
             @if (!selectedSmsMessages().length) {
@@ -232,6 +232,11 @@
             </ui-textarea>
           </div>
           <div class="compose-actions">
+            @if (thread.channel === 'sms' && thread.customerId) {
+              <button class="btn ui-button btn-outline-secondary" type="button" (click)="openSharePhotos(thread)">
+                Share Photos
+              </button>
+            }
             <button class="btn ui-button btn-primary" type="button" (click)="sendMessage()" [disabled]="!canSendMessage()">
               <ui-icon name="send" slot="start"></ui-icon>
               {{ sending() ? 'Sending...' : (thread.channel === 'sms' ? 'Send SMS' : 'Send Email') }}
@@ -247,3 +252,8 @@
   </section>
 
 </div>
+
+@if (photoRecipient(); as recipient) {
+  <app-share-photos [customerId]="recipient.id" [customerName]="recipient.name"
+    (closed)="photoRecipient.set(null)" (sent)="onPhotoTextSent($event)" />
+}

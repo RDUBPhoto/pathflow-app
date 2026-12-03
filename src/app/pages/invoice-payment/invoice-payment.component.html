@@ -3,7 +3,7 @@
     @if (staffCharge) {
       <a class="btn btn-outline-secondary mb-3" [routerLink]="['/invoices', invoiceId()]">Back to Invoice</a>
     }
-    @if (fromCustomerPortal()) {
+    @if (fromCustomerPortal() && !paymentComplete()) {
       <a class="btn btn-outline-secondary mb-3"
       [routerLink]="['/visit', tenantId()]" [fragment]="publicToken()">Back to your visit</a>
     }
@@ -43,6 +43,13 @@
         }
         @if (statusMessage()) {
           <p class="status-message" role="status">{{ statusMessage() }}</p>
+        }
+        @if (fromCustomerPortal()) {
+          <div class="d-flex justify-content-center mt-3">
+            <a class="btn btn-primary gap-2" [routerLink]="['/visit', tenantId()]" [fragment]="publicToken()">
+              <ui-icon name="arrow-left"></ui-icon> Back to your portal
+            </a>
+          </div>
         }
       </section>
     } @else {
@@ -197,7 +204,7 @@
               <div class="hosted-card-form">
                 <div #paylynxCardFields class="paylynx-fields" [class.fields-ready]="paylynxReady()"></div>
                 @if (!paylynxReady() && !paylynxError() && !gatewayPending()) {
-                  <p class="help-text" role="status">Loading secure card fields…</p>
+                  <p class="help-text trail-loader" role="status">Loading secure card fields…</p>
                 }
                 @if (paylynxError()) {
                   <button class="btn btn-outline-secondary" type="button" (click)="retrySecureFields()">Reload secure card fields</button>
@@ -217,7 +224,7 @@
               [attr.role]="paymentState() === 'error' || gatewayPending() ? 'alert' : 'status'">{{ statusMessage() }}</p>
             }
             @if (invoiceLoading()) {
-              <p class="status-message" role="status">Loading invoice…</p>
+              <p class="status-message trail-loader" role="status">Loading invoice…</p>
             }
             @if (!canCheckout() && checkoutBlockedReason()) {
               <p class="status-message error" role="alert">{{ checkoutBlockedReason() }}</p>
@@ -232,13 +239,6 @@
     }
 
   </div>
-  @if (paymentState() === 'processing') {
-    <div class="public-action-overlay" role="status" aria-live="assertive" aria-busy="true">
-      <div class="card public-action-dialog">
-        <div class="spinner-border text-primary" aria-hidden="true"></div>
-        <strong>Processing your payment...</strong>
-        <span>Please keep this page open until confirmation appears. Do not submit again.</span>
-      </div>
-    </div>
-  }
+  <ng-container [trailBlock]="paymentState() === 'processing'" trailLabel="Processing payment..."
+    trailDetail="Please keep this page open until confirmation appears. Do not submit again."></ng-container>
 </div>

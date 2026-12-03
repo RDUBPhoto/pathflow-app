@@ -54,6 +54,19 @@ export function workItemDocumentRef(item: WorkItem): string {
   return item.invoiceId?.trim() || item.title?.match(/\[doc=([^\]]+)\]/i)?.[1]?.trim() || '';
 }
 
+export function invoiceCheckInTime(item: WorkItem, invoice: { id: string; customerId?: string }): number {
+  if (!invoice.customerId || item.customerId !== invoice.customerId ||
+      workItemDocumentRef(item) !== invoice.id || item.pickedUpAt?.trim()) return 0;
+  return Date.parse(item.checkedInAt || '') || 0;
+}
+
+export function invoiceWorkCompletedTime(item: WorkItem, invoice: { id: string; customerId?: string }): number {
+  if (!invoice.customerId || item.customerId !== invoice.customerId || workItemDocumentRef(item) !== invoice.id) return 0;
+  const checkedInAt = Date.parse(item.checkedInAt || '');
+  const completedAt = Date.parse(item.completedAt || '');
+  return Number.isFinite(checkedInAt) && completedAt >= checkedInAt ? completedAt : 0;
+}
+
 @Injectable({ providedIn: 'root' })
 export class WorkItemsApi {
   constructor(private http: HttpClient) {}

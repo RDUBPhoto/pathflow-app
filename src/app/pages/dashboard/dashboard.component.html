@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading dashboard..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <h1 class="ui-title">Dashboard</h1>
@@ -15,9 +17,6 @@
         [class.down]="apiStatus() === 'down'"
         [attr.title]="apiStatus() === 'up' ? 'API online' : (apiStatus() === 'down' ? 'API offline' : 'API unknown')">
       </span>
-      @if (loading()) {
-        <span class="spinner-border spinner-border-sm ui-spinner" role="status" aria-label="Loading" style="margin-left:8px;"></span>
-      }
       @if (!loading() && status()) {
         <span
           [style.opacity]="statusFading() ? 0 : 1"
@@ -282,16 +281,21 @@
                     }
                   </div>
                   @if (isInProgressLane(lane) && it.checkedInAt && !it.completedAt) {
-                    <div class="card-actions">
+                    <div class="card-actions card-work-actions">
                       <span>{{ workClockLabel(it) }}</span>
-                      <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="updateWorkClock(it, $event)">
-                        {{ (workClockAction(it) | titlecase) + ' work' }}
-                      </button>
+                      <div class="card-work-buttons">
+                        <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="updateWorkClock(it, $event)">
+                          {{ (workClockAction(it) | titlecase) + ' work' }}
+                        </button>
+                        <button class="btn ui-button btn-primary btn-sm" type="button" (click)="completeCheckedInJob(it, lane)">
+                          Complete job
+                        </button>
+                      </div>
                     </div>
                   }
-                  @if (it.jobId && it.customerId && linkedDocumentStatusLabel(it, lane) === 'Paid · Ready to schedule') {
+                  @if (canScheduleInvoice(it, lane)) {
                     <div class="card-actions">
-                      <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="openScheduleModal(it.customerId, it.id)">Schedule job</button>
+                      <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="scheduleInvoice(it, lane)">Schedule job</button>
                     </div>
                   }
                   @if (it.jobId && it.completedAt) {
@@ -591,6 +595,59 @@
             <button type="submit" class="btn btn-primary">{{ prompt.phase === 'in' ? 'Check in vehicle' : 'Complete job' }}</button>
           </footer>
         </form>
+      }
+    </ng-template>
+  </ui-modal>
+
+  <ui-modal [isOpen]="!!completionBillingPrompt()" (didDismiss)="completionBillingPrompt.set(null)" label="Review final invoice" style="--ui-dialog-width: 30rem">
+    <ng-template>
+      @if (completionBillingPrompt(); as prompt) {
+        <header class="modal-header">
+          <h2 class="modal-title">Review final invoice</h2>
+          <button type="button" class="btn-close app-close-button" aria-label="Close final invoice prompt" (click)="completionBillingPrompt.set(null)"></button>
+        </header>
+        <div class="modal-body">
+          <p class="mb-2"><strong>{{ prompt.customerName }}</strong> <span class="text-secondary">&middot; {{ prompt.invoiceNumber }}</span></p>
+          <dl class="d-grid gap-2 mb-3">
+            @if (prompt.due > 0) {
+              <div class="d-flex flex-wrap justify-content-between gap-2">
+                <dt>Invoice balance due</dt><dd class="mb-0">{{ prompt.due | currency }}</dd>
+              </div>
+            }
+            @if (prompt.laborEstimate > 0) {
+              <div class="d-flex flex-wrap justify-content-between gap-2">
+                <dt>Quoted labor estimate</dt><dd class="mb-0">{{ prompt.laborEstimate | currency }}</dd>
+              </div>
+            }
+          </dl>
+          @if (prompt.laborEstimate > 0) {
+            <p class="mb-0">Labor has not been billed yet. {{ prompt.partsDue > 0 ? 'Collect the remaining parts balance first, then enter the actual labor charge.' : 'Enter the actual labor charge before sending the final invoice.' }}</p>
+          } @else {
+            <p class="mb-0">The job is complete. Review the open balance before sending the invoice.</p>
+          }
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" (click)="completionBillingPrompt.set(null)">Not now</button>
+          <button type="button" class="btn btn-primary" (click)="reviewCompletionInvoice()">Open invoice</button>
+        </footer>
+      }
+    </ng-template>
+  </ui-modal>
+
+  <ui-modal [isOpen]="!!scheduleBalancePrompt()" (didDismiss)="scheduleBalancePrompt.set(null)" label="Open invoice balance">
+    <ng-template>
+      @if (scheduleBalancePrompt(); as prompt) {
+        <header class="ui-header"><div class="ui-toolbar"><h2 class="ui-title">Open invoice balance</h2></div></header>
+        <div class="ui-content app-padding">
+          <p class="mb-0">{{ prompt.invoiceNumber }} has <strong>{{ prompt.due | currency }} due</strong>. You can still schedule this appointment.</p>
+        </div>
+        <footer class="ui-footer d-flex flex-wrap justify-content-end gap-2 p-3">
+          <button class="btn btn-outline-secondary" type="button" (click)="scheduleBalancePrompt.set(null)">Cancel</button>
+          @if (canCollectSchedulePayment()) {
+            <button class="btn btn-outline-primary" type="button" (click)="collectSchedulePayment()">Collect payment</button>
+          }
+          <button class="btn btn-primary" type="button" (click)="confirmScheduleWithBalance()">Schedule anyway</button>
+        </footer>
       }
     </ng-template>
   </ui-modal>

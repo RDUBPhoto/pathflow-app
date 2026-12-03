@@ -1,0 +1,95 @@
+.trail-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  vertical-align: middle;
+}
+
+.trail-loader::before {
+  content: '';
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 1.15rem;
+  background: url('/trail-loader/jeep.svg') center / contain no-repeat;
+}
+
+.trail-overlay {
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  padding: 1rem;
+  background: transparent;
+  color: #fff;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  text-align: center;
+}
+
+.trail-overlay[open] { display: grid; place-items: center; }
+.trail-overlay::backdrop { background: rgba(14, 17, 19, .82); }
+.trail-overlay-content { max-inline-size: min(100%, 24rem); outline: none; }
+.trail-overlay-name { font-weight: 650; margin-top: .65rem; overflow-wrap: anywhere; }
+.trail-overlay-detail { font-size: .875rem; color: #d7d9dc; margin: .25rem 0 0; overflow-wrap: anywhere; }
+
+.trail-stage {
+  position: relative;
+  inline-size: min(17.5rem, 75vw);
+  block-size: 4.25rem;
+  margin-inline: auto;
+  overflow: hidden;
+}
+
+.trail-stage::before {
+  content: '';
+  position: absolute;
+  inset-inline: .15rem;
+  inset-block-end: .23rem;
+  block-size: .25rem;
+  border-top: 2px solid #a78365;
+  border-bottom: 1px dashed #725441;
+}
+
+.trail-rig {
+  position: absolute;
+  inline-size: 8rem;
+  block-size: 3.4rem;
+  inset-inline-start: calc(50% - 4rem);
+  inset-block-end: .3rem;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  animation: trail-drive 2.25s linear infinite;
+}
+
+.trail-rig::before {
+  content: '';
+  position: absolute;
+  inline-size: 1.5rem;
+  block-size: .4rem;
+  inset-inline-start: -.8rem;
+  inset-block-end: .35rem;
+  border-block-end: 2px dashed #b78f70;
+  animation: trail-dust .55s ease-out infinite;
+}
+
+@keyframes trail-drive {
+  0% { transform: translateX(-57%); opacity: 0; }
+  14%, 86% { opacity: 1; }
+  100% { transform: translateX(57%); opacity: 0; }
+}
+
+@keyframes trail-dust {
+  from { transform: translate(5px, 0); opacity: .7; }
+  to { transform: translate(-12px, -4px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trail-rig { animation: none; }
+  .trail-rig::before { display: none; }
+}

@@ -16,6 +16,7 @@ import { UserMenuComponent } from '../../components/user/user-menu/user-menu.com
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { environment } from '../../../environments/environment';
+import { SharePhotosComponent } from './share-photos.component';
 
 type Channel = 'sms' | 'email';
 
@@ -48,7 +49,8 @@ type ThreadView = {
     UiBadge,
     UserMenuComponent,
     PageBackButtonComponent,
-    CompanySwitcherComponent
+    CompanySwitcherComponent,
+    SharePhotosComponent
   ],
   templateUrl: './messages.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -78,6 +80,7 @@ export default class MessagesComponent implements OnInit, OnDestroy {
   readonly loadingThreads = signal(false);
   readonly loadingMessages = signal(false);
   readonly sending = signal(false);
+  readonly photoRecipient = signal<{ id: string; name: string } | null>(null);
   readonly error = signal('');
   readonly status = signal('');
   readonly searchTerm = signal('');
@@ -374,6 +377,21 @@ export default class MessagesComponent implements OnInit, OnDestroy {
   messageFailureReason(message: SmsMessage): string {
     const reason = String(message.providerErrorMessage || message.providerErrorCode || '').trim();
     return reason ? `Not Delivered - ${reason}` : 'Not Delivered';
+  }
+
+  openSharePhotos(thread: ThreadView): void {
+    if (thread.channel === 'sms' && thread.customerId) {
+      this.photoRecipient.set({ id: thread.customerId, name: thread.displayName });
+    }
+  }
+
+  onPhotoTextSent(simulated: boolean): void {
+    const id = this.photoRecipient()?.id;
+    this.photoRecipient.set(null);
+    this.clearFeedback();
+    this.showStatus(simulated ? 'Photos shared. Mock SMS logged.' : 'Photos shared. Portal link sent.');
+    if (id && this.selectedThread()?.customerId === id) this.loadSmsMessages(id, false);
+    this.refreshThreads(false);
   }
 
   private sendSmsMessage(selected: ThreadView): void {

@@ -1,0 +1,13 @@
+.photo-form {
+  display: grid;
+  gap: .75rem;
+  max-height: min(65dvh, 38rem);
+  overflow: auto;
+}
+
+.photo-picker { min-width: 0; margin: 0; }
+.photo-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-block: .3rem; }
+.photo-choice { display: flex; align-items: flex-start; gap: .55rem; min-width: 0; }
+.photo-choice input { flex-shrink: 0; }
+.photo-choice span, .file-name { overflow-wrap: anywhere; }
+.job-photo-preview { display: block; max-width: 100%; max-height: 11rem; margin-block: .4rem; object-fit: contain; }

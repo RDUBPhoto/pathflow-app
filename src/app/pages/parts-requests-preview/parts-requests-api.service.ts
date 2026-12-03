@@ -5,13 +5,21 @@ import { PreviewPart, PreviewRequest, PreviewRole, RequestJob, Urgency, previewI
 export type InvoiceSummary = { job: RequestJob; invoice: ReturnType<typeof previewInvoice> };
 export type PartsRequestAlerts = { approvals: PreviewRequest[]; denials: PreviewRequest[] };
 export type PartsRequestRules = { foremanLimit: number; markupPercent: number };
-export type PartsStaff = { id?: string; name: string; role: 'tech' | 'foreman'; active: boolean; jobs: string[] };
-export type PartsSetup = { rules: PartsRequestRules; jobs: RequestJob[]; staff: PartsStaff[] };
+export type PartsStaff = { email: string; name: string; role: 'tech' | 'foreman'; active: boolean };
+export type PartsSetup = { rules: PartsRequestRules; staff: PartsStaff[] };
+export type JobAppointment = {
+  id: string; resource: string; lift: string; start: string; end: string; savedStart: string; savedEnd: string;
+  editable: boolean; lifts: { id: string; name: string; available: boolean }[];
+};
+export type PortalWorkOrder = RequestJob & {
+  stage: string; closed: boolean; next?: JobAppointment; appointments: JobAppointment[]; timeZone: string;
+};
 export type ShopRequestsState = {
   role: PreviewRole;
   foremanLimit: number;
   staffName?: string;
   jobs: RequestJob[];
+  workOrders: PortalWorkOrder[];
   catalog: PreviewPart[];
   requests: PreviewRequest[];
   mine: string[];
@@ -33,16 +41,8 @@ export class PartsRequestsApiService {
     return this.http.post<PartsRequestRules>(this.endpoint, { op: 'save-rules', ...rules }, { headers: this.headers() });
   }
 
-  saveStaff(staff: PartsStaff, pin: string) {
-    return this.http.post<PartsStaff>(this.endpoint, { op: 'save-staff', ...staff, pin }, { headers: this.headers() });
-  }
-
-  signInStaff(shop: string, name: string, pin: string) {
-    return this.http.post<{ ok: boolean }>(this.endpoint, { op: 'staff-login', name, pin }, { headers: this.headers(shop) });
-  }
-
-  signOutStaff(shop: string) {
-    return this.http.post<{ ok: boolean }>(this.endpoint, { op: 'staff-logout' }, { headers: this.headers(shop) });
+  saveStaff({ email, role, active }: PartsStaff) {
+    return this.http.post<PartsStaff>(this.endpoint, { op: 'save-staff', email, role, active }, { headers: this.headers() });
   }
 
   getCatalog() {
@@ -77,12 +77,27 @@ export class PartsRequestsApiService {
     return this.post({ op: 'sync-purchase-order', id });
   }
 
+  saveJobPhoto(jobId: string, dataUrl: string, shop?: string) {
+    return this.http.post<{ id: string }>(this.endpoint, { op: 'save-job-photo', jobId, dataUrl }, { headers: this.headers(shop) });
+  }
+
+  shareJobPhoto(jobId: string, photoId: string, shop?: string) {
+    return this.http.post<{ simulated: boolean }>(this.endpoint, { op: 'share-job-photo', jobId, photoId }, { headers: this.headers(shop) });
+  }
+
+  moveLift(jobId: string, appointment: JobAppointment, resource: string, shop?: string) {
+    return this.http.post<{ ok: boolean; warning?: string }>(this.endpoint, {
+      op: 'move-lift', jobId, appointmentId: appointment.id, resource, expectedResource: appointment.resource,
+      expectedStart: appointment.savedStart, expectedEnd: appointment.savedEnd
+    }, { headers: this.headers(shop) });
+  }
+
   private post(data: object, shop?: string) {
     return this.http.post<PreviewRequest>(this.endpoint, data, { headers: this.headers(shop) });
   }
 
   private headers(shop?: string): Record<string, string> {
-    return shop ? { 'x-skip-action-toast': '1', 'x-parts-staff': '1', 'x-tenant-id': shop }
+    return shop ? { 'x-skip-action-toast': '1', 'x-tenant-id': shop }
       : { 'x-skip-action-toast': '1' };
   }
 }

@@ -1,4 +1,5 @@
 import { UiIcon } from '../../ui/icons';
+import { TrailBlock } from '../../ui/trail-loader';
 
 import { Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -36,7 +37,7 @@ type InvoicePaymentPayload = {
 @Component({
   selector: 'app-invoice-payment',
   standalone: true,
-  imports: [UiIcon, FormsModule, RouterLink],
+  imports: [UiIcon, FormsModule, RouterLink, TrailBlock],
   templateUrl: './invoice-payment.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./invoice-payment.component.scss']

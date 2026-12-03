@@ -1,6 +1,7 @@
 const { managePortal, openPortal, publicSummary, portalTokenFromHeader, table } = require("../_shared/customer-portal");
 const { resolveStaff } = require("../_shared/staff-access");
 const { resolveTenantId } = require("../_shared/tenant");
+const { photoOptions, sharePhotos, sharedPhotos, sharedImage } = require("../_shared/portal-photos");
 
 function response(status, body) {
   return { status, headers: {
@@ -21,8 +22,21 @@ module.exports = async function (context, req) {
         context.res = response(404, { error: "This visit link is unavailable. Contact the shop for access." });
       } else if (visit.status === "expired") {
         context.res = response(410, { error: "This visit link has expired. Contact the shop for a new copy of your paperwork." });
+      } else if (req.query?.photoId) {
+        const image = await sharedImage(tenant, visit, req.query.photoId);
+        context.res = image ? {
+          ...response(200, image.bytes),
+          isRaw: true,
+          headers: {
+            ...response(200).headers, "content-type": image.type, "x-content-type-options": "nosniff"
+          }
+        } : response(404, { error: "This photo is unavailable." });
       } else {
-        context.res = response(200, await publicSummary(tenant, visit));
+        const summary = await publicSummary(tenant, visit);
+        // Photos are optional; a storage error should not block paperwork or payment.
+        try { summary.photos = await sharedPhotos(tenant, visit); }
+        catch { context.log?.warn?.("Could not load shared photos."); }
+        context.res = response(200, summary);
       }
       return;
     }
@@ -32,6 +46,13 @@ module.exports = async function (context, req) {
       return;
     }
     const { documentId, workItemId, action, expectedCustomerId } = req.body || {};
+    if (action === "photo-options" || action === "share-photos") {
+      const result = action === "photo-options"
+        ? await photoOptions(tenant, expectedCustomerId, documentId)
+        : await sharePhotos(tenant, expectedCustomerId, documentId, req.body.photoIds);
+      context.res = response(result.status, result.body);
+      return;
+    }
     const canResolveAppointment = action === "issue" && /^[A-Za-z0-9._:-]{1,128}$/.test(workItemId || "");
     if ((typeof documentId !== "string" && !canResolveAppointment) || !["issue", "revoke", "rotate"].includes(action)) {
       context.res = response(400, { error: "Provide a quote or invoice and a valid portal action." });
@@ -42,15 +63,19 @@ module.exports = async function (context, req) {
       return;
     }
     let id = documentId;
+    let customerId = expectedCustomerId;
     if (!id && canResolveAppointment) {
       try {
-        const job = await (await table("workitems")).getEntity(tenant, workItemId);
-        if (job.jobId) id = job.invoiceId;
+        const item = await (await table("workitems")).getEntity(tenant, workItemId);
+        if (item.customerId && (!customerId || customerId === item.customerId)) {
+          customerId = item.customerId;
+          id = item.invoiceId || String(item.title || "").match(/\[doc=([^\]]+)\]/i)?.[1];
+        }
       } catch (error) {
         if (error.statusCode !== 404) throw error;
       }
     }
-    const result = id ? await managePortal(tenant, id, action, expectedCustomerId) : null;
+    const result = id ? await managePortal(tenant, id, action, customerId) : null;
     context.res = result ? response(200, result) : response(404, { error: "Save this document and link a customer before sharing the visit." });
   } catch {
     context.log?.error?.("Customer portal request failed.");

@@ -1,3 +1,4 @@
-<div class="app-root-layout">
+<div class="app-root-layout" [attr.aria-busy]="trailLoading.current() ? 'true' : null">
   <router-outlet></router-outlet>
 </div>
+<app-trail-overlay></app-trail-overlay>

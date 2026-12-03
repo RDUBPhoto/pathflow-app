@@ -1,4 +1,5 @@
 import { UiInput } from '../../ui/controls';
+import { TrailBlock } from '../../ui/trail-loader';
 import { UiIcon } from '../../ui/icons';
 import { ToastController, UiModal, UiPopover } from '../../ui/overlays';
 import { Component, signal, computed, effect, untracked, OnDestroy, HostListener, ChangeDetectionStrategy } from '@angular/core';
@@ -10,13 +11,13 @@ import {
   moveItemInArray
 } from '@angular/cdk/drag-drop';
 import { LanesApi, Lane } from '../../services/lanes-api.service';
-import { WorkItemsApi, WorkItem, WorkClockAction, workItemDocumentRef } from '../../services/workitems-api.service';
+import { WorkItemsApi, WorkItem, WorkClockAction, invoiceCheckInTime, invoiceWorkCompletedTime, workItemDocumentRef } from '../../services/workitems-api.service';
 import { CustomersApi, Customer } from '../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { SmsApiService } from '../../services/sms-api.service';
 import { EmailApiService } from '../../services/email-api.service';
 import { AppointmentInfoService, hasCurrentAppointmentInfo } from '../../services/appointment-info.service';
-import { InvoiceDetail, InvoiceDocumentType, InvoicesDataService } from '../../services/invoices-data.service';
+import { InvoiceDetail, InvoiceDocumentType, InvoicesDataService, canScheduleInvoiceDocument, invoiceBalanceDue, isIssuedInvoice, isPartsThenLabor, partsBalanceDue } from '../../services/invoices-data.service';
 import CustomerModalComponent from '../../components/customer/customer-modal/customer-modal.component';
 import ScheduleModalComponent from '../../components/schedule/schedule-modal/schedule-modal.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -36,6 +37,7 @@ import { environment } from '../../../environments/environment';
 
 type ColorOpt = { label: string; hex: string };
 type OnboardingStep = { selector: string; title: string; body: string };
+type CompletionBillingPrompt = { invoiceId: string; invoiceNumber: string; customerName: string; due: number; laborEstimate: number; partsDue: number };
 const LANE_COLORS_SETTING_KEY = 'dashboard.laneColors';
 const DASHBOARD_ONBOARDING_KEY = 'dashboard.onboarding.v1.completed';
 const DASHBOARD_SEEN_LEADS_KEY = 'dashboard.leads.seen.v1';
@@ -49,6 +51,7 @@ const DASHBOARD_LOAD_TIMEOUT_MS = 25000;
   selector: 'app-dashboard',
   standalone: true,
   imports: [
+    TrailBlock,
     CommonModule, FormsModule,
       UiInput, UiIcon, UiModal,
      UiPopover,
@@ -111,6 +114,9 @@ export default class DashboardComponent implements OnDestroy {
   scheduleModalOpen = signal(false);
   scheduleModalCustomerId = signal<string | null>(null);
   scheduleModalWorkItemId = signal<string | null>(null);
+  readonly scheduleBalancePrompt = signal<{ invoiceId: string; invoiceNumber: string; due: number; proceed: () => void } | null>(null);
+  readonly completionBillingPrompt = signal<CompletionBillingPrompt | null>(null);
+  private destroyed = false;
   phoneInquiry = signal('');
   private pendingPhoneInquiry = '';
   appointmentInfoModalOpen = signal(false);
@@ -476,6 +482,7 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   ngOnDestroy() {
+    this.destroyed = true;
     this.loadAllGeneration++;
     if (this.apiCheckTimer) { clearInterval(this.apiCheckTimer); this.apiCheckTimer = null; }
     if (this.unreadActivityTimer) { clearInterval(this.unreadActivityTimer); this.unreadActivityTimer = null; }
@@ -2271,10 +2278,19 @@ export default class DashboardComponent implements OnDestroy {
     const doc = this.linkedDocumentForCard(it, lane);
     if (!doc) return '';
     if (doc.documentType === 'invoice') {
+      const due = invoiceBalanceDue(doc);
+      if (isIssuedInvoice(doc) && due > 0) {
+        const prefix = isPartsThenLabor(doc) && partsBalanceDue(doc) === 0 ? 'Final balance · '
+          : Number(doc.paidAmount) > 0 ? 'Partially paid · ' : '';
+        return `${prefix}${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(due)} due`;
+      }
       if (doc.stage === 'completed') return 'Completed';
-      if (doc.stage === 'accepted') return it.jobId ? 'Paid · Ready to schedule' : 'Paid';
+      if (isPartsThenLabor(doc) && !doc.lineItems.some(line => line.type === 'labor')) {
+        if (isIssuedInvoice(doc)) return 'Parts paid · Ready to schedule';
+        if (canScheduleInvoiceDocument(doc)) return 'No upfront payment';
+      }
+      if (isIssuedInvoice(doc)) return 'Paid · Ready to schedule';
       if (doc.stage === 'draft') return 'Draft';
-      if (doc.stage === 'sent') return 'Payment pending';
       if (doc.stage === 'declined') return 'Declined';
       if (doc.stage === 'canceled') return 'Canceled';
       if (doc.stage === 'expired') return 'Expired';
@@ -2292,7 +2308,7 @@ export default class DashboardComponent implements OnDestroy {
   linkedDocumentStatusClass(it: WorkItem, lane: Lane): string {
     const doc = this.linkedDocumentForCard(it, lane);
     if (!doc) return '';
-    if (doc.documentType === 'invoice' && (doc.stage === 'accepted' || doc.stage === 'completed')) return 'is-paid';
+    if (isIssuedInvoice(doc)) return invoiceBalanceDue(doc) > 0 ? 'is-sent' : 'is-paid';
     if (doc.stage === 'draft') return 'is-draft';
     if (doc.stage === 'sent') return 'is-sent';
     if (doc.stage === 'accepted') return 'is-accepted';
@@ -2362,25 +2378,47 @@ export default class DashboardComponent implements OnDestroy {
     return matches[0] || null;
   }
 
-  private latestPaidInvoiceDocumentForCard(it: WorkItem): InvoiceDetail | null {
-    const invoices = this.matchedInvoicesForCard(it)
-      .filter(doc => doc.documentType === 'invoice' && doc.stage !== 'canceled' && doc.stage !== 'expired');
-    if (!invoices.length) return null;
+  private finalInvoiceForCard(it: WorkItem): InvoiceDetail | null {
+    const reference = workItemDocumentRef(it);
+    const invoice = reference ? this.invoicesData.getInvoiceById(reference) : null;
+    if (invoice && isPartsThenLabor(invoice)) {
+      if (invoice.stage === 'completed' || it.pickedUpAt || !invoiceWorkCompletedTime(it, invoice)) return null;
+      return invoiceBalanceDue(invoice) > 0 || !invoice.lineItems.some(line => line.type === 'labor') ? invoice : null;
+    }
+    return isIssuedInvoice(invoice) && invoiceCheckInTime(it, invoice) > 0 && invoiceBalanceDue(invoice) > 0 ? invoice : null;
+  }
 
-    const withOutstandingFinalBalance = invoices
-      .filter(doc => {
-        const total = this.roundCurrency(Math.max(0, Number(doc.total || 0)));
-        const paid = this.roundCurrency(Math.max(0, Number((doc as any).paidAmount || 0)));
-        return paid > 0 && this.roundCurrency(total - paid) > 0;
-      })
-      .sort((a, b) => this.asMillis(b.updatedAt || b.createdAt || '') - this.asMillis(a.updatedAt || a.createdAt || ''));
-    if (withOutstandingFinalBalance.length) return withOutstandingFinalBalance[0] || null;
+  private async promptForCompletionBilling(item: WorkItem): Promise<void> {
+    const reference = workItemDocumentRef(item);
+    if (!reference || !item.checkedInAt || this.destroyed || !this.auth.hasAreaAccess('invoices')) return;
+    const scope = this.authLoadSignature;
+    await this.invoicesData.refreshSharedDocuments();
+    if (this.destroyed || scope !== this.authLoadSignature || this.invoicesData.documentSyncError() ||
+        !this.auth.hasAreaAccess('invoices') || this.completionBillingPrompt()) return;
+    const saved = this.items()[item.laneId]?.find(row => row.id === item.id);
+    if (!saved || saved.completedAt !== item.completedAt || workItemDocumentRef(saved) !== reference) return;
 
-    const paidInvoices = invoices
-      .filter(doc => doc.stage === 'accepted' || doc.stage === 'completed')
-      .sort((a, b) => this.asMillis(b.updatedAt || b.createdAt || '') - this.asMillis(a.updatedAt || a.createdAt || ''));
-    if (!paidInvoices.length) return null;
-    return paidInvoices[0] || null;
+    const invoice = this.invoicesData.getInvoiceById(reference);
+    if (!invoice || invoice.documentType !== 'invoice' || invoice.stage === 'completed' ||
+        !invoiceWorkCompletedTime(saved, invoice) || saved.pickedUpAt) return;
+    const staged = isPartsThenLabor(invoice);
+    if (!isIssuedInvoice(invoice) && !(staged && invoice.stage === 'draft')) return;
+    const quote = staged && invoice.sourceQuoteId && !invoice.lineItems.some(line => line.type === 'labor')
+      ? this.invoicesData.getInvoiceById(invoice.sourceQuoteId) : null;
+    const laborEstimate = quote?.documentType === 'quote' && quote.customerId === invoice.customerId
+      ? this.roundCurrency(quote.lineItems.reduce((amount, line) => amount + (line.type === 'labor' ? line.lineTotal : 0), 0)) : 0;
+    const due = invoiceBalanceDue(invoice);
+    if (due <= 0 && laborEstimate <= 0) return;
+
+    this.completionBillingPrompt.set({ invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber,
+      customerName: invoice.customerName, due, laborEstimate, partsDue: staged ? partsBalanceDue(invoice) : 0 });
+  }
+
+  reviewCompletionInvoice(): void {
+    const prompt = this.completionBillingPrompt();
+    if (!prompt || !this.auth.hasAreaAccess('invoices')) return;
+    this.completionBillingPrompt.set(null);
+    void this.router.navigate(['/invoices', prompt.invoiceId], { fragment: 'invoice-line-items' });
   }
 
   private matchedInvoicesForCard(it: WorkItem): InvoiceDetail[] {
@@ -2403,16 +2441,12 @@ export default class DashboardComponent implements OnDestroy {
     return this.roundCurrency(total - paid) <= 0;
   }
 
-  private isFinalInvoiceSendLocked(doc: InvoiceDetail): boolean {
-    if (!doc || doc.documentType !== 'invoice') return false;
-    const total = this.roundCurrency(Math.max(0, Number(doc.total || 0)));
-    const paid = this.roundCurrency(Math.max(0, Number((doc as any).paidAmount || 0)));
-    const due = this.roundCurrency(Math.max(0, total - paid));
-    if (paid <= 0 || due <= 0) return false;
+  private isFinalInvoiceSendLocked(doc: InvoiceDetail, it: WorkItem): boolean {
     const sentAt = this.latestTimelineEventAt(doc, 'final invoice sent to customer');
-    if (!sentAt) return false;
     const updatedAt = this.latestTimelineEventAt(doc, 'final invoice updated after send');
-    return !updatedAt || sentAt >= updatedAt;
+    const reversedAt = Math.max(0, ...(doc.refundTransactions || []).map(item => Date.parse(item.createdAt) || 0));
+    const workTime = isPartsThenLabor(doc) ? invoiceWorkCompletedTime(it, doc) : invoiceCheckInTime(it, doc);
+    return sentAt >= Math.max(workTime, updatedAt, reversedAt);
   }
 
   private latestTimelineEventAt(doc: InvoiceDetail, needle: string): number {
@@ -2462,13 +2496,7 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   needsScheduledBadgeLabel(it: WorkItem, lane: Lane): string {
-    if (this.laneStageKey(lane) !== 'invoiced') return '';
-    const doc = this.linkedDocumentForCard(it, lane);
-    if (!doc || doc.documentType !== 'invoice') return '';
-    if (doc.stage !== 'accepted' && doc.stage !== 'completed') return '';
-    const customerId = String(it.customerId || '').trim();
-    if (!customerId) return '';
-    return this.hasCalendarEvent(customerId) ? '' : 'Needs Scheduled';
+    return this.canScheduleInvoice(it, lane) ? 'Needs Scheduled' : '';
   }
 
   possibleDuplicateBadgeLabel(it: WorkItem): string {
@@ -2671,9 +2699,9 @@ export default class DashboardComponent implements OnDestroy {
     }
 
     this.status.set(`Created invoice ${created.invoiceNumber}.`);
-    await this.router.navigate(['/invoices', created.id], {
+    await this.router.navigate(['/invoices', created.id], invoiceBalanceDue(created) > 0 ? {
       queryParams: { openSendModal: '1' }
-    });
+    } : {});
   }
 
   canCreateInvoiceFromUnlinkedCard(item: WorkItem, lane: Lane): boolean {
@@ -2689,16 +2717,20 @@ export default class DashboardComponent implements OnDestroy {
   canOpenFinalInvoice(it: WorkItem, lane: Lane): boolean {
     const stage = this.laneStageKey(lane);
     if (stage !== 'inprogress' && stage !== 'completed') return false;
-    const invoice = this.latestPaidInvoiceDocumentForCard(it);
-    return !!invoice && Number(invoice.total || 0) > Number(invoice.paidAmount || 0);
+    return !!this.finalInvoiceForCard(it);
   }
 
   isFinalInvoiceSendDisabled(it: WorkItem): boolean {
-    const doc = this.latestPaidInvoiceDocumentForCard(it);
-    return !!doc && this.isFinalInvoiceSendLocked(doc);
+    const doc = this.finalInvoiceForCard(it);
+    return !!doc && this.isFinalInvoiceSendLocked(doc, it);
   }
 
   finalInvoiceActionLabel(it: WorkItem): string {
+    const invoice = this.finalInvoiceForCard(it);
+    if (invoice && isPartsThenLabor(invoice)) {
+      if (partsBalanceDue(invoice) > 0) return 'Send Parts Invoice';
+      if (!invoice.lineItems.some(line => line.type === 'labor')) return 'Add Final Labor';
+    }
     return this.isFinalInvoiceSendDisabled(it) ? 'Final invoice sent' : 'Send Final Invoice';
   }
 
@@ -2709,11 +2741,11 @@ export default class DashboardComponent implements OnDestroy {
     if (this.isFinalInvoiceSendDisabled(it)) return;
     this.markCardSeen(it, lane);
     this.markLeadSeen(it, lane);
-    const doc = this.latestPaidInvoiceDocumentForCard(it);
+    const doc = this.finalInvoiceForCard(it);
     if (doc) {
-      this.router.navigate(['/invoices', doc.id], {
+      this.router.navigate(['/invoices', doc.id], invoiceBalanceDue(doc) > 0 ? {
         queryParams: { openSendModal: '1' }
-      });
+      } : {});
       return;
     }
     this.status.set('Final invoice is available after an initial invoice is paid.');
@@ -2730,6 +2762,8 @@ export default class DashboardComponent implements OnDestroy {
   jobBalanceLabel(item: WorkItem): string {
     const invoice = this.matchedInvoicesForCard(item).find(doc => doc.documentType === 'invoice');
     if (!invoice) return '';
+    if (isPartsThenLabor(invoice) && invoice.stage !== 'completed' && !partsBalanceDue(invoice) &&
+        !invoice.lineItems.some(line => line.type === 'labor')) return 'Labor not yet billed';
     const due = this.roundCurrency(Number(invoice.total || 0) - Number(invoice.paidAmount || 0));
     return due > 0
       ? `Balance due ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(due)}`
@@ -3065,8 +3099,8 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   private appointmentMatchesCard(appointment: ScheduleItem, item: WorkItem): boolean {
-    return item.jobId ? appointment.workItemId === item.id
-      : !appointment.workItemId && String(appointment.customerId || '').trim() === String(item.customerId || '').trim();
+    if (appointment.workItemId) return appointment.workItemId === item.id;
+    return !item.jobId && String(appointment.customerId || '').trim() === String(item.customerId || '').trim();
   }
 
   private appointmentScheduleForCard(it: WorkItem): ScheduleItem | null {
@@ -3268,8 +3302,11 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   private hasCalendarEventForItem(item: WorkItem): boolean {
-    if (!item.jobId) return this.hasCalendarEvent(String(item.customerId || ''));
-    return this.scheduleItems().some(s => s.workItemId === item.id && !s.isBlocked && !!s.start && !!s.end);
+    return this.scheduleItems().some(s => this.appointmentMatchesCard(s, item) && !s.isBlocked && !!s.start && !!s.end);
+  }
+
+  private hasFutureLinkedAppointment(item: WorkItem, now = Date.now()): boolean {
+    return this.scheduleItems().some(s => s.workItemId === item.id && !s.isBlocked && !!s.resource && this.scheduleMillis(s.end) > now);
   }
 
   private futureScheduleCustomerIds(nowMs: number = Date.now()): Set<string> {
@@ -3493,10 +3530,10 @@ export default class DashboardComponent implements OnDestroy {
         }
         const alreadyCheckedIn = !!(it.checkedInAt || '').trim();
         const customerId = this.effectiveCustomerIdForItem(it);
+        const scopedVisit = !!(it.jobId || workItemDocumentRef(it));
         const useLegacySchedule = !it.jobId && (!workItemDocumentRef(it) || laneId === scheduledId);
-        const hasFutureSchedule = useLegacySchedule
-          ? !!customerId && futureCustomerIds.has(customerId)
-          : this.scheduleItems().some(s => s.workItemId === it.id && !s.isBlocked && this.scheduleMillis(s.end) > nowMs);
+        const hasFutureSchedule = this.hasFutureLinkedAppointment(it, nowMs)
+          || (useLegacySchedule && !!customerId && futureCustomerIds.has(customerId));
         const hasActiveCheckIn = customerId ? activeCheckedInCustomerIds.has(customerId) : false;
         const hasProtectedLaneCard = customerId ? customersWithProtectedLaneCards.has(customerId) : false;
 
@@ -3505,9 +3542,9 @@ export default class DashboardComponent implements OnDestroy {
             customerId &&
             hasFutureSchedule &&
             !alreadyCheckedIn &&
-            (it.jobId || !hasActiveCheckIn) &&
+            (scopedVisit || !hasActiveCheckIn) &&
             !this.isLeadLaneById(laneId) &&
-            (it.jobId || !scheduledCustomerIds.has(customerId))
+            (scopedVisit || !scheduledCustomerIds.has(customerId))
           ) {
             movedToScheduled.push({ ...it, laneId: scheduledId });
             scheduledCustomerIds.add(customerId);
@@ -3659,7 +3696,7 @@ export default class DashboardComponent implements OnDestroy {
     this.invoiceResponseApi.listRecent(250).subscribe({
       next: response => {
         const items = Array.isArray(response?.items) ? response.items : [];
-        let applied = false;
+        let refresh = false;
 
         for (const item of items) {
           const invoiceId = String(item?.invoiceId || '').trim();
@@ -3672,52 +3709,15 @@ export default class DashboardComponent implements OnDestroy {
 
           const responseUpdatedMs = this.asMillis(responseUpdatedAt || new Date().toISOString());
           const invoiceUpdatedMs = this.asMillis(existing.updatedAt || existing.createdAt || '');
-          const total = Number(existing.total || 0);
-          const paid = Number(existing.paidAmount || 0);
-          const alreadyPaidInFull = total > 0
-            && (existing.stage === 'accepted' || existing.stage === 'completed')
-            && paid >= total;
           const settledAmount = this.roundCurrency(Number(item.paidAmount || 0));
-          if (settledAmount <= 0 || settledAmount < paid) continue;
-          const paymentAmount = this.roundCurrency(Number(item.paymentAmount || 0));
-          const transactionId = String((item as any)?.paymentTransactionId || '').trim();
-          const noticeKey = [
-            invoiceId,
-            responseUpdatedAt,
-            transactionId || paymentAmount || 'paid'
-          ].join('|');
-
-          if (responseUpdatedMs && invoiceUpdatedMs && responseUpdatedMs < invoiceUpdatedMs && !alreadyPaidInFull) continue;
-          if (alreadyPaidInFull) {
-            if (this.markPaidInvoiceResponseAttention(existing, noticeKey)) {
-              applied = true;
-            }
-            continue;
-          }
-
-          const wasFinalInvoicePayment = item.paymentKind === 'final';
-          const provider = this.normalizeRefundProviderKey(String((item as any)?.paymentProvider || existing.paymentProviderKey || '').trim().toLowerCase());
-          const accountNumber = this.maskedAccountForRefund(String((item as any)?.paymentAccountNumber || '').trim());
-          if (['authorize-net', 'paylynx'].includes(provider) && transactionId && paymentAmount > 0) {
-            this.invoicesData.recordPaymentTransaction(existing.id, {
-              provider,
-              amount: paymentAmount,
-              transactionId,
-              accountNumber,
-              createdAt: responseUpdatedAt || new Date().toISOString()
-            });
-          }
-
-          this.invoicesData.setPaidAmount(existing.id, settledAmount, 'Payment recorded on invoice.', 'customer');
-          if (settledAmount >= total && !wasFinalInvoicePayment) {
-            this.invoicesData.setStage(existing.id, 'accepted', 'Initial invoice paid.', 'customer');
-          }
+          if (settledAmount <= 0 || settledAmount < Number(existing.paidAmount || 0)) continue;
+          if (responseUpdatedMs && invoiceUpdatedMs && responseUpdatedMs < invoiceUpdatedMs) continue;
+          const noticeKey = [invoiceId, responseUpdatedAt, item.paymentTransactionId || item.paymentAmount || 'paid'].join('|');
           this.markPaidInvoiceResponseAttention(existing, noticeKey);
-          applied = true;
+          refresh ||= settledAmount > Number(existing.paidAmount || 0);
         }
 
-        if (!applied) return;
-        this.syncScheduledLane();
+        if (refresh) void this.invoicesData.refreshSharedDocuments();
       },
       error: () => {
         // Keep dashboard functional when response sync endpoint is temporarily unavailable.
@@ -3779,28 +3779,12 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   private markPaidInvoiceResponseAttention(doc: InvoiceDetail, noticeKey: string): boolean {
-    this.markDashboardCardsAsUnseenForDocument(doc);
-
     const key = String(noticeKey || doc.id || doc.invoiceNumber || '').trim();
     if (!key || this.invoicePaidResponseNoticeKeys.has(key)) return false;
     this.invoicePaidResponseNoticeKeys.add(key);
+    this.markDashboardCardsAsUnseenForDocument(doc);
     this.emitNotificationsRefresh();
     return true;
-  }
-
-  private normalizeRefundProviderKey(provider: string): string {
-    const normalized = String(provider || '').trim().toLowerCase().replace(/[\s_.]+/g, '-');
-    if (!normalized) return '';
-    if (normalized === 'authorizenet' || normalized === 'authorize-net' || normalized === 'authorize.net') {
-      return 'authorize-net';
-    }
-    return normalized;
-  }
-
-  private maskedAccountForRefund(raw: string): string {
-    const digits = String(raw || '').replace(/\D+/g, '');
-    if (digits.length < 4) return '';
-    return `XXXX${digits.slice(-4)}`;
   }
 
   private itemMatchesDocumentCustomer(item: WorkItem, doc: InvoiceDetail): boolean {
@@ -3824,6 +3808,43 @@ export default class DashboardComponent implements OnDestroy {
   }
 
   private afterScheduleSaved: (() => void) | null = null;
+
+  canScheduleInvoice(item: WorkItem, lane: Lane): boolean {
+    return canScheduleInvoiceDocument(this.linkedDocumentForCard(item, lane)) &&
+      !!this.effectiveCustomerIdForItem(item) && !this.hasFutureLinkedAppointment(item);
+  }
+
+  scheduleInvoice(item: WorkItem, lane: Lane): void {
+    const invoice = this.linkedDocumentForCard(item, lane);
+    const customerId = this.effectiveCustomerIdForItem(item);
+    if (canScheduleInvoiceDocument(invoice) && customerId && !this.hasFutureLinkedAppointment(item)) {
+      this.scheduleWithBalanceWarning(invoice, () => this.openScheduleModal(customerId, item.id));
+    }
+  }
+
+  private scheduleWithBalanceWarning(invoice: InvoiceDetail, proceed: () => void): void {
+    const due = invoiceBalanceDue(invoice);
+    if (!due) { proceed(); return; }
+    this.clearResidualDragState();
+    this.scheduleBalancePrompt.set({ invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, due, proceed });
+  }
+
+  confirmScheduleWithBalance(): void {
+    const prompt = this.scheduleBalancePrompt();
+    this.scheduleBalancePrompt.set(null);
+    prompt?.proceed();
+  }
+
+  canCollectSchedulePayment(): boolean {
+    return this.auth.hasAreaAccess('invoices');
+  }
+
+  collectSchedulePayment(): void {
+    const prompt = this.scheduleBalancePrompt();
+    if (!prompt || !this.canCollectSchedulePayment()) return;
+    this.scheduleBalancePrompt.set(null);
+    void this.router.navigate(['/invoices', prompt.invoiceId]);
+  }
 
   openScheduleModal(customerId: string, workItemId: string | null = null, afterSave: (() => void) | null = null) {
     this.clearResidualDragState();
@@ -4177,11 +4198,28 @@ export default class DashboardComponent implements OnDestroy {
     return this.getLaneCards(laneId).length;
   }
 
-  onCardsDrop(event: CdkDragDrop<WorkItem[]>, targetLaneId: string, mileage: Partial<WorkItem> | null = null, scheduledMove?: WorkItem) {
+  completeCheckedInJob(item: WorkItem, lane: Lane): void {
+    if (!this.isInProgressLane(lane) || !item.checkedInAt || item.completedAt) return;
+    const target = this.completedLaneId();
+    if (!target) {
+      this.status.set('Missing Completed lane.');
+      return;
+    }
+    this.moveDashboardCard(item.id, lane.id, target, this.getLaneCards(target), 0);
+  }
+
+  onCardsDrop(event: CdkDragDrop<WorkItem[]>, targetLaneId: string): void {
+    const sourceId = event.previousContainer.id;
+    const sourceCards = Array.isArray(event.previousContainer.data) ? event.previousContainer.data : (this.items()[sourceId] || []);
+    const card = sourceCards[event.previousIndex];
+    if (card) this.moveDashboardCard(card.id, sourceId, targetLaneId, event.container.data, event.currentIndex);
+  }
+
+  private moveDashboardCard(itemId: string, sourceId: string, targetLaneId: string, targetCards: WorkItem[] | undefined,
+    targetIndex: number, mileage: Partial<WorkItem> | null = null, scheduledMove = false): void {
     this.deferInteractivityRestore(80);
     const map = { ...this.items() };
-    const sourceId = event.previousContainer.id;
-    const targetId = event.container.id;
+    const targetId = targetLaneId;
     if (sourceId === targetId) {
       map[targetId] = [...map[targetId]].sort((a, b) => this.compareCreatedDesc(a, b));
       this.items.set(map);
@@ -4191,11 +4229,8 @@ export default class DashboardComponent implements OnDestroy {
       this.maybeNotifyNewLeads(map);
       return;
     } else {
-      const sourceRendered = Array.isArray(event.previousContainer.data) ? event.previousContainer.data : (map[sourceId] || []);
-      const targetRendered = Array.isArray(event.container.data) ? event.container.data : (map[targetId] || []);
-      const moved = scheduledMove
-        ? map[sourceId]?.find(item => item.id === scheduledMove.id)
-        : sourceRendered[event.previousIndex] || map[sourceId]?.[event.previousIndex];
+      const targetRendered = Array.isArray(targetCards) ? targetCards : (map[targetId] || []);
+      const moved = map[sourceId]?.find(item => item.id === itemId);
       if (!moved) return;
       const sourceLane = this.lanes().find(lane => lane.id === sourceId) || null;
       const targetLane = this.lanes().find(lane => lane.id === targetLaneId) || null;
@@ -4216,24 +4251,22 @@ export default class DashboardComponent implements OnDestroy {
       if (isTargetScheduled && !scheduledMove) {
         const customerId = this.effectiveCustomerIdForItem(moved);
         const fromInvoice = sourceLane && this.laneStageKey(sourceLane) === 'invoiced';
-        if (fromInvoice) {
-          const invoice = this.linkedDocumentForCard(moved, sourceLane);
-          if (!invoice || !this.isInvoicePaidInFull(invoice)) {
-            this.status.set('The invoice must be paid before scheduling this job.');
-            return;
-          }
+        const invoice = fromInvoice ? this.linkedDocumentForCard(moved, sourceLane) : null;
+        if (fromInvoice && !canScheduleInvoiceDocument(invoice)) {
+          this.status.set('Open or send an active invoice before scheduling this work.');
+          return;
         }
         if (!customerId) {
           this.status.set('Select a customer before scheduling this job.');
           return;
         }
-        const hasAppointment = moved.jobId
-          ? this.scheduleItems().some(item => item.workItemId === moved.id && !item.isBlocked && !!item.resource && this.scheduleMillis(item.end) > Date.now())
-          : !fromInvoice && this.hasFutureSchedule(customerId);
+        const hasAppointment = this.hasFutureLinkedAppointment(moved) || (!moved.jobId && !fromInvoice && this.hasFutureSchedule(customerId));
         if (!hasAppointment) {
-          this.openScheduleModal(customerId, moved.jobId ? moved.id : null, () => {
-            this.onCardsDrop(event, targetLaneId, mileage, moved);
+          const open = () => this.openScheduleModal(customerId, moved.jobId || fromInvoice ? moved.id : null, () => {
+            this.moveDashboardCard(itemId, sourceId, targetLaneId, targetCards, targetIndex, mileage, true);
           });
+          if (invoice) this.scheduleWithBalanceWarning(invoice, open);
+          else open();
           return;
         }
       }
@@ -4245,7 +4278,7 @@ export default class DashboardComponent implements OnDestroy {
           this.openScheduleModal(moved.customerId, moved.jobId ? moved.id : null);
           return;
         }
-        this.requestMileage(moved, mileagePhase, value => this.onCardsDrop(event, targetLaneId, value));
+        this.requestMileage(moved, mileagePhase, value => this.moveDashboardCard(itemId, sourceId, targetLaneId, targetCards, targetIndex, value, scheduledMove));
         return;
       }
       const movedId = String(moved.id || '').trim();
@@ -4254,7 +4287,7 @@ export default class DashboardComponent implements OnDestroy {
       const renderedTargetIds = targetRendered
         .map(row => String(row?.id || '').trim())
         .filter(id => !!id && id !== movedId);
-      const boundedIndex = Math.max(0, Math.min(event.currentIndex, renderedTargetIds.length));
+      const boundedIndex = Math.max(0, Math.min(targetIndex, renderedTargetIds.length));
       const beforeId = renderedTargetIds[boundedIndex];
       const insertAt = beforeId
         ? Math.max(0, targetExisting.findIndex(row => String(row.id || '').trim() === beforeId))
@@ -4326,7 +4359,7 @@ export default class DashboardComponent implements OnDestroy {
         this.itemsApi.delete(id).subscribe({ error: () => {} });
       }
       const updated = (map[targetId] || []).find(row => String(row.id || '').trim() === movedId)
-        || map[targetId][event.currentIndex];
+        || map[targetId][targetIndex];
       if (!updated) {
         this.loadAll();
         return;
@@ -4418,6 +4451,7 @@ export default class DashboardComponent implements OnDestroy {
           }
           if (movedCustomerId && toCompleted) {
             this.releaseActiveBayForCustomer(movedCustomerId, nowIso, updated.jobId ? updated.id : undefined);
+            if (!fromCompleted && !moved.completedAt && hasCheckIn) void this.promptForCompletionBilling(updated);
           } else if (movedCustomerId && fromCompleted && toInProgress) {
             this.reopenReleasedBayForCustomer(movedCustomerId, updated.jobId ? updated.id : undefined);
           }

@@ -1,3 +1,5 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading active jobs..."></ng-container>
+
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
@@ -13,11 +15,18 @@
 
 <main class="tasks-page app-content app-padding pt-4">
   <div class="tasks-stack">
-    @if (loading() || status() || error()) {
+    @if (jobPortalEnabled) {
+      <div class="d-flex justify-content-end">
+        <a class="btn ui-button btn-outline-primary btn-sm" routerLink="/job-portal"
+          [queryParams]="{ shop: tenantId() }" target="_blank" rel="noopener"
+          aria-label="Open Job Portal (opens in a new tab)">
+          Open Job Portal <ui-icon name="external-link"></ui-icon>
+        </a>
+      </div>
+    }
+
+    @if (!loading() && (status() || error())) {
       <section class="tasks-feedback">
-        @if (loading()) {
-          <div>Loading active jobs...</div>
-        }
         @if (!loading() && status()) {
           <div class="success">{{ status() }}</div>
         }
@@ -144,7 +153,7 @@
                   </button>
                 }
                 <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="saving() || task.status === 'completed'" (click)="completeTask(task)">
-                  Complete Job
+                  Complete task
                 </button>
               </div>
             </article>

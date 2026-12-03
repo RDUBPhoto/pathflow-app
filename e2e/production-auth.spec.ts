@@ -635,7 +635,7 @@ test('a business reset clears cached quotes without uploading them again', async
   expect(recreatedCards).toEqual([]);
 });
 
-test('dragging a paid invoice into Scheduled opens its appointment flow and moves only the saved job', async ({ page, request }) => {
+for (const paid of [true, false]) test(`dragging a${paid ? ' paid' : 'n unpaid'} invoice into Scheduled moves only the saved work order`, async ({ page, request }) => {
   await page.setViewportSize({ width: 1800, height: 1100 });
   const account = await workspace(request);
   const headers = { 'x-tenant-id': account.tenant };
@@ -668,13 +668,16 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
       customerId, customerName: 'Invoice Scheduling Customer', vehicle, ...invoiceData, paidAmount: 0, timeline: [] } });
     await post('invoice-response', { op: 'publish-snapshot', invoiceId: id, invoiceNumber: number,
       publicToken: randomUUID(), customerName: 'Invoice Scheduling Customer', vehicle, amount: '200.00', invoiceData, paymentProvider: 'stripe' });
-    await post('invoice-response', { op: 'record-manual-payment', action: 'pay', invoiceId: id,
+    if (id === olderId || paid) await post('invoice-response', { op: 'record-manual-payment', action: 'pay', invoiceId: id,
       invoiceNumber: number, customerId, customerName: 'Invoice Scheduling Customer', paymentAmount: 200 });
   }
   const cards = await (await request.get('/api/workitems', { headers })).json();
-  const olderJob = cards.find((card: any) => card.invoiceId === olderId), job = cards.find((card: any) => card.invoiceId === invoiceId);
-  expect(job?.jobId).toBeTruthy();
+  const olderJob = cards.find((card: any) => card.invoiceId === olderId);
   expect(olderJob?.jobId).toBeTruthy();
+  const job = paid ? cards.find((card: any) => card.invoiceId === invoiceId) : await post('workitems', {
+    laneId: olderJob.laneId, customerId, title: `Invoice Scheduling Customer [doc=${invoiceId}]`
+  });
+  expect(job?.id).toBeTruthy();
   const olderStart = new Date(Date.now() + 86400000).toISOString(), olderEnd = new Date(Date.now() + 90000000).toISOString();
   const oldAppointment = await post('schedule', { start: olderStart, end: olderEnd, resource: 'bay-1', customerId, workItemId: olderJob.id });
   await page.reload();
@@ -696,7 +699,20 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
     await page.mouse.up();
   }
   const editor = page.getByRole('dialog', { name: 'Appointment', exact: true });
+  const warning = page.getByRole('dialog', { name: 'Open invoice balance', exact: true });
+  if (!paid) {
+    await card.getByRole('button', { name: 'Schedule job', exact: true }).click();
+    await expect(warning).toContainText('$200.00 due');
+    await warning.getByRole('button', { name: 'Collect payment', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/invoices/${invoiceId}$`));
+    await page.goto('/dashboard');
+    await expect(card).toBeVisible();
+  }
   await dropIntoScheduled();
+  if (!paid) {
+    await expect(warning).toContainText('$200.00 due');
+    await warning.getByRole('button', { name: 'Schedule anyway', exact: true }).click();
+  }
   await expect(editor).toBeVisible();
   await expectCloseAlignment(editor.getByRole('button',{name:'Close appointment',exact:true}));
   await expectCloseAlignment(page.getByRole('button',{name:'Close schedule',exact:true}));
@@ -710,7 +726,11 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
   expect(afterCancel.find((item: any) => item.id === job.id).laneId).toBe(invoiceLaneId);
   expect((await (await request.get('/api/schedule', { headers })).json())).toHaveLength(1);
 
-  await dropIntoScheduled();
+  if (paid) await dropIntoScheduled();
+  else {
+    await card.getByRole('button', { name: 'Schedule job', exact: true }).click();
+    await warning.getByRole('button', { name: 'Schedule anyway', exact: true }).click();
+  }
   await expect(editor).toBeVisible();
   const day = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   await editor.locator('input[type="datetime-local"]').nth(0).fill(day + 'T09:00');
@@ -734,8 +754,119 @@ test('dragging a paid invoice into Scheduled opens its appointment flow and move
     return appointments.find((item: any) => item.workItemId === job.id)?.appointmentInfoSentVia;
   }).toBe('email');
   const afterSave = await (await request.get('/api/workitems', { headers })).json();
-  expect(afterSave.filter((item: any) => item.invoiceId === invoiceId)).toHaveLength(1);
+  expect(afterSave.filter((item: any) => item.invoiceId === invoiceId || item.title.includes(`[doc=${invoiceId}]`))).toHaveLength(1);
   expect(afterSave.find((item: any) => item.id === job.id).laneId).toBe(scheduledLaneId);
+  if (!paid) {
+    await post('invoice-response', { op: 'record-manual-payment', action: 'pay', invoiceId, customerId, paymentAmount: 200 });
+    const settled = await (await request.get('/api/workitems', { headers })).json();
+    expect(settled.find((item: any) => item.id === job.id)).toMatchObject({ laneId: scheduledLaneId, invoiceId });
+  }
+});
+
+test('only the matching check-in switches an open balance to final invoice wording', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  async function post(path: string, data: object) {
+    const response = await request.post('/api/' + path, { headers, data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  }
+  const { id: customerId } = await post('customers', { name: 'Check-in Billing Test', email: 'billing-test@example.test' });
+  const invoiceId = randomUUID();
+  await post('service-documents', { id: invoiceId, document: {
+    id: invoiceId, documentType: 'invoice', stage: 'sent', invoiceNumber: 'INV-CHECKIN', customerId,
+    customerName: 'Check-in Billing Test', customerEmail: 'billing-test@example.test', total: 258.86, paidAmount: 150,
+    lineItems: [{ id: 'build', type: 'labor', description: 'Build work', quantity: 1, unitPrice: 258.86, taxRate: 0 }],
+    timeline: [{ id: 'premature-final', createdAt: new Date(Date.now() - 86400000).toISOString(),
+      message: 'Final invoice sent to customer.', actorType: 'system' }]
+  } });
+  const lanes = await (await request.get('/api/lanes', { headers })).json();
+  const invoiced = lanes.find((lane: { stageKey: string }) => lane.stageKey === 'invoiced').id;
+  const inProgress = lanes.find((lane: { stageKey: string }) => lane.stageKey === 'inprogress').id;
+  const { id: item } = await post('workitems', { customerId, laneId: invoiced, title: `Build work [doc=${invoiceId}]` });
+  const otherInvoiceId = randomUUID();
+  await post('service-documents', { id: otherInvoiceId, document: {
+    id: otherInvoiceId, documentType: 'invoice', stage: 'sent', invoiceNumber: 'INV-OTHER-CHECKIN', customerId, timeline: []
+  } });
+  const { id: other } = await post('workitems', { customerId, laneId: inProgress, title: `Another visit [doc=${otherInvoiceId}]` });
+  await post('workitems', { id: other, checkedInAt: new Date().toISOString(), workClockAction: 'check-in' });
+
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const loadedVisit = page.waitForResponse(response => response.url().includes('/api/workitems?customerId=') && response.ok());
+  await page.goto('/invoices/' + invoiceId);
+  const visits = await (await loadedVisit).json();
+  expect(visits.find((visit: { id: string }) => visit.id === other)?.checkedInAt).toBeTruthy();
+  const ordinary = page.getByRole('button', { name: 'Send Invoice', exact: true });
+  const final = page.getByRole('button', { name: 'Send Final Invoice', exact: true });
+  await expect(ordinary).toBeEnabled();
+  await expect(final).toHaveCount(0);
+  await ordinary.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Send Invoice', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close send invoice' }).click();
+
+  await post('workitems', { id: item, laneId: inProgress, checkedInAt: new Date().toISOString(), workClockAction: 'check-in' });
+  await page.reload();
+  await expect(final).toBeEnabled();
+  await final.click();
+  await expect(dialog.getByRole('heading', { name: 'Send Final Invoice', exact: true })).toBeVisible();
+});
+
+test('invoice delivery uses the linked profile instead of the invoice contact snapshot', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  const email = 'current-recipient@example.test';
+  const phone = '(512) 555-0128';
+  const customer = await request.post('/api/customers', { headers, data: { name: 'Invoice Recipient', email, phone } });
+  expect(customer.ok(), await customer.text()).toBeTruthy();
+  const { id: customerId } = await customer.json();
+  const invoiceId = randomUUID();
+  const document = await request.post('/api/service-documents', { headers, data: { id: invoiceId, document: {
+    id: invoiceId, documentType: 'invoice', stage: 'sent', invoiceNumber: 'INV-RECIPIENT', customerId,
+    customerName: 'Invoice Recipient', customerEmail: 'old-recipient@example.test', customerPhone: '',
+    paymentProviderKey: 'stripe', paymentLinkUrl: 'https://example.test/checkout', includePaymentLink: true,
+    lineItems: [{ id: 'labor', type: 'labor', description: 'Installation', quantity: 1, unitPrice: 100, taxRate: 0 }]
+  } } });
+  expect(document.ok(), await document.text()).toBeTruthy();
+
+  const deliveries: { channel: string; customerId: string; to: string }[] = [];
+  for (const channel of ['email', 'sms']) {
+    await page.route(`**/api/${channel}`, route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const { customerId, to } = route.request().postDataJSON();
+      deliveries.push({ channel, customerId, to });
+      return route.fulfill({ json: { ok: true, id: channel + '-test', simulated: true } });
+    });
+  }
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/invoices/' + invoiceId);
+  const sendInvoice = page.getByRole('button', { name: 'Send Invoice', exact: true });
+  await expect(sendInvoice).toBeEnabled();
+  const profileUnavailable = (route: import('@playwright/test').Route) => route.fulfill({ status: 503, json: {} });
+  await page.route('**/api/customers', profileUnavailable);
+
+  await sendInvoice.click();
+  const dialog = page.getByRole('dialog');
+  const sendNow = dialog.getByRole('button', { name: 'Send Now', exact: true });
+  await expect(dialog.getByRole('alert')).toContainText('Could not load the customer');
+  await expect(sendNow).toBeDisabled();
+  await expect(dialog.getByText('old-recipient@example.test')).toHaveCount(0);
+  expect(deliveries).toEqual([]);
+
+  await page.unroute('**/api/customers', profileUnavailable);
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(dialog.getByText(email, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(phone, { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: /SMS/ })).toBeChecked();
+  await sendNow.click();
+  await expect(dialog).toBeHidden();
+  expect(deliveries).toEqual(expect.arrayContaining([
+    { channel: 'email', customerId, to: email },
+    { channel: 'sms', customerId, to: '+15125550128' }
+  ]));
+  expect(deliveries).toHaveLength(2);
 });
 
 test('draft invoices hide job and card-charge actions while issued invoices keep the appropriate actions', async ({ page, request }) => {
@@ -798,7 +929,9 @@ test('dragging an accepted quote into Invoices opens its new invoice and send di
       id, documentType, stage, invoiceNumber, customerId, customerName: 'Quote Drag Customer',
       customerEmail: 'quote-drag@example.invalid', customerPhone: '+15125550127', vehicle: '2021 Jeep Wrangler',
       subtotal: 200, taxTotal: 0, total: 200, paidAmount: documentType === 'invoice' ? 200 : 0,
-      lineItems: [{ id: 'quoted-labor', type: 'labor', description: 'Quoted installation', quantity: 2,
+      lineItems: [{ id: 'quoted-part', type: 'part', description: 'Quoted parts', quantity: 2,
+        unitPrice: 100, taxRate: 0, lineSubtotal: 200, taxAmount: 0, lineTotal: 200 },
+        { id: 'quoted-labor', type: 'labor', description: 'Quoted installation', quantity: 2,
         unitPrice: 100, taxRate: 0, lineSubtotal: 200, taxAmount: 0, lineTotal: 200 }], timeline: []
     } } });
     expect(seeded.ok(), await seeded.text()).toBeTruthy();
@@ -846,7 +979,8 @@ test('dragging an accepted quote into Invoices opens its new invoice and send di
   expect(outbound).toEqual([]);
   await expect.poll(async () => (await documents()).filter((item: any) => item?.sourceQuoteId === acceptedId).length).toBe(1);
   const saved = await documents();
-  expect(saved.find((item: any) => item.id === invoiceId)).toMatchObject({ documentType: 'invoice', stage: 'draft', customerId, sourceQuoteId: acceptedId, paidAmount: 0 });
+  expect(saved.find((item: any) => item.id === invoiceId)).toMatchObject({ documentType: 'invoice', stage: 'draft', customerId, sourceQuoteId: acceptedId,
+    billingPlan: 'parts-then-labor', paidAmount: 0, total: 200, lineItems: [{ id: 'quoted-part', type: 'part' }] });
   expect(saved.find((item: any) => item.id === acceptedId).stage).toBe('accepted');
   expect(saved.find((item: any) => item.id === historicalId).paidAmount).toBe(200);
   await send.getByRole('button', { name: 'Close send invoice', exact: true }).click();

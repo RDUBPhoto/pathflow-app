@@ -176,6 +176,31 @@
               </div>
             </div>
             <div class="settings-subsection">
+              <div class="email-section-title">Social Links</div>
+              <form class="sms-form" (ngSubmit)="saveSocialLinks()">
+                <div class="ui-item">
+                  <span class="ui-label">Instagram Page</span>
+                  <ui-input aria-label="Instagram Page" type="url" inputmode="url" name="instagramUrl"
+                    [(ngModel)]="instagramUrl" [disabled]="socialLinksLoading() || socialLinksSaving()"
+                    placeholder="https://www.instagram.com/yourshop"></ui-input>
+                </div>
+                <div class="ui-item">
+                  <span class="ui-label">Facebook Page</span>
+                  <ui-input aria-label="Facebook Page" type="url" inputmode="url" name="facebookUrl"
+                    [(ngModel)]="facebookUrl" [disabled]="socialLinksLoading() || socialLinksSaving()"
+                    placeholder="https://www.facebook.com/yourshop"></ui-input>
+                </div>
+                <div class="sms-actions">
+                  <button type="submit" class="btn btn-outline-primary btn-sm" [disabled]="socialLinksLoading() || socialLinksSaving()">
+                    <ui-icon name="device-floppy"></ui-icon>
+                    {{ socialLinksSaving() ? 'Saving...' : 'Save Social Links' }}
+                  </button>
+                </div>
+                @if (socialLinksStatus) { <div class="branding-help success" role="status">{{ socialLinksStatus }}</div> }
+                @if (socialLinksError) { <div class="branding-help error" role="alert">{{ socialLinksError }}</div> }
+              </form>
+            </div>
+            <div class="settings-subsection">
               <div class="email-section-title">Labor Rates Catalog</div>
               <div class="sms-help">
                 Add labor line presets used in Quotes/Invoices (examples: Alignment, Tire disposal fee, Mount &amp; Balance Tires).
@@ -589,6 +614,20 @@
                             <span>{{ area.label }}</span>
                           </label>
                         }
+                        @if (jobPortalEnabled) {
+                          @if (user.foreman) {
+                            <span class="area-access-option">Job Portal: Foreman</span>
+                          } @else {
+                            <label class="area-access-option">
+                              <ui-checkbox
+                                [checked]="user.technician === true"
+                                [disabled]="user.status === 'disabled' || isUserAccessSaving(user)"
+                                (controlChange)="setTechnicianAccess(user, $event.detail.checked)">
+                              </ui-checkbox>
+                              <span>Technician (Job Portal)</span>
+                            </label>
+                          }
+                        }
                       </div>
                     } @else {
                       <div class="area-access-admin-note">Admin users can access every app area.</div>
@@ -619,7 +658,7 @@
               }
             </div>
             @if (usersLoading()) {
-              <div class="sms-help">Loading users...</div>
+              <div class="sms-help trail-loader" role="status">Loading users...</div>
             }
             <div class="password-change-card">
               <div class="customer-import-section-title">Change Your Password</div>
@@ -1644,7 +1683,7 @@
               <div class="sms-feedback error">{{ supplierError }}</div>
             }
             @if (supplierLoading() && !supplierConnectors().length) {
-              <div class="sms-help">Loading supplier connections...</div>
+              <div class="sms-help trail-loader" role="status">Loading supplier connections...</div>
             }
             @for (connector of supplierConnectors(); track trackSupplierConnector($index, connector)) {
               <div class="integration-row">
@@ -1697,12 +1736,5 @@
 
 </div>
 
-@if (importOverlayActive()) {
-  <div class="import-lock-overlay" aria-live="polite" aria-busy="true">
-    <div class="import-lock-card">
-      <div class="import-lock-spinner" aria-hidden="true"></div>
-      <div class="import-lock-title">{{ importOverlayMessage() }}</div>
-      <div class="import-lock-subtitle">Please wait. Do not close or navigate away.</div>
-    </div>
-  </div>
-}
+<ng-container [trailBlock]="importOverlayActive()" [trailLabel]="importOverlayMessage()"
+  trailDetail="Please wait. Do not close or navigate away."></ng-container>

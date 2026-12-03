@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
+import { TrailBlock } from '../../ui/trail-loader';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { combineLatest, firstValueFrom } from 'rxjs';
@@ -8,11 +9,13 @@ import { CustomerPortalApi, CustomerVisit, PortalVisitStep } from '../../service
 import { QuoteResponseAction, QuoteResponseApiService } from '../../services/quote-response-api.service';
 import { UiIcon } from '../../ui/icons';
 import { appointmentCalendarLinks } from '../../utils/appointment-calendar-links';
+import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { downloadPortalDocument, portalDocument, PortalDocumentKind } from './portal-document';
+import { SharedPhotosComponent } from './shared-photos.component';
 
 @Component({
   standalone: true,
-  imports: [CommonModule, RouterLink, UiIcon],
+  imports: [CommonModule, RouterLink, UiIcon, TrailBlock, SharedPhotosComponent],
   templateUrl: './customer-portal.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './customer-portal.component.scss'
@@ -25,6 +28,8 @@ export default class CustomerPortalComponent {
   readonly tenant = signal('');
   readonly token = signal('');
   readonly visit = signal<CustomerVisit | null>(null);
+  readonly failedLogoUrl = signal('');
+  readonly quoteLaborNotice = QUOTE_LABOR_NOTICE;
   readonly loading = signal(true);
   readonly error = signal('');
   readonly decisionError = signal('');
@@ -32,8 +37,23 @@ export default class CustomerPortalComponent {
   readonly message = signal('');
   readonly timeline = computed(() => this.visit()?.timeline || []);
   readonly expandedStep = signal<string | null>(null);
+  private readonly timelineTrack = viewChild<ElementRef<HTMLOListElement>>('timelineTrack');
   readonly downloadBusy = signal('');
   readonly downloadError = signal('');
+  readonly appointmentWhen = computed(() => {
+    const appointment = this.visit()?.appointment;
+    if (!appointment) return '';
+    const start = new Date(appointment.start);
+    const end = new Date(appointment.end);
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: appointment.timeZone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+    });
+    const zone = (date: Date) => formatter.formatToParts(date).find(part => part.type === 'timeZoneName')?.value;
+    return zone(start) === zone(end) && formatter.formatRange
+      ? formatter.formatRange(start, end)
+      : `${formatter.format(start)} - ${formatter.format(end)}`;
+  });
   readonly calendarLinks = computed(() => {
     const visit = this.visit();
     if (!visit?.appointment) return null;
@@ -50,12 +70,28 @@ export default class CustomerPortalComponent {
       this.tenant.set(params.get('tenant') || '');
       this.token.set(token || '');
       this.visit.set(null);
+      this.failedLogoUrl.set('');
       this.message.set('');
       this.decisionError.set('');
       this.pendingDecision.set(null);
       this.expandedStep.set(null);
       this.downloadError.set('');
       void this.load();
+    });
+    afterRenderEffect({
+      earlyRead: () => {
+        const track = this.timelineTrack()?.nativeElement;
+        const expanded = this.timeline().some(step => this.isStepExpanded(step));
+        if (!track || !expanded || track.scrollWidth <= track.clientWidth) return;
+        const step = track.querySelector('[aria-expanded="true"]')?.getBoundingClientRect();
+        const strip = track.getBoundingClientRect();
+        if (!step || (step.left >= strip.left && step.right <= strip.right)) return;
+        return { track, left: track.scrollLeft + step.left - strip.left - (track.clientWidth - step.width) / 2 };
+      },
+      write: position => {
+        const target = position();
+        if (target) target.track.scrollLeft = target.left;
+      }
     });
   }
 
@@ -65,7 +101,12 @@ export default class CustomerPortalComponent {
     this.error.set('');
     try {
       const visit = await this.portal.read(this.tenant(), this.token());
-      if (generation === this.loadGeneration) this.visit.set(visit);
+      if (generation === this.loadGeneration) {
+        const expanded = this.expandedStep();
+        if (expanded && !visit.timeline.some(step => step.id === expanded)) this.expandedStep.set(null);
+        this.failedLogoUrl.set('');
+        this.visit.set(visit);
+      }
     } catch (error) {
       if (generation !== this.loadGeneration) return;
       this.visit.set(null);
@@ -102,16 +143,6 @@ export default class CustomerPortalComponent {
     }
   }
 
-  appointmentDate(value: string, timeZone: string): string {
-    const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + 'Z');
-    if (Number.isNaN(date.getTime())) return value;
-    const isInstant = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: isInstant ? timeZone : 'UTC', weekday: 'short', month: 'short', day: 'numeric',
-      hour: 'numeric', minute: '2-digit', ...(isInstant ? { timeZoneName: 'short' } : {})
-    }).format(date);
-  }
-
   isStepExpanded(step: PortalVisitStep): boolean {
     return this.expandedStep() === null ? step.state === 'current' || step.state === 'closed' : this.expandedStep() === step.id;
   }
@@ -121,8 +152,10 @@ export default class CustomerPortalComponent {
   }
 
   stepStateLabel(step: PortalVisitStep): string {
+    if (step.id === 'schedule' && step.state === 'current') return 'Confirmed';
+    if (step.id === 'awaiting-schedule') return 'Pending';
     if (step.state === 'upcoming' && this.timeline().some(item => item.state === 'closed')) return 'Not started';
-    return { complete: 'Complete', current: 'You are here', upcoming: 'Upcoming', closed: 'Closed' }[step.state];
+    return { complete: 'Complete', current: 'You are here', upcoming: 'Upcoming', closed: 'Closed', due: 'Balance due' }[step.state];
   }
 
   async downloadPdf(kind: PortalDocumentKind, index?: number): Promise<void> {

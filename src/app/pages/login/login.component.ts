@@ -1,5 +1,6 @@
 import { UiIcon } from '../../ui/icons';
 import { UiModal } from '../../ui/overlays';
+import { TrailBlock } from '../../ui/trail-loader';
 import { Component, computed, effect, ElementRef, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
@@ -13,6 +14,7 @@ import { StartupTelemetryService } from '../../services/startup-telemetry.servic
   selector: 'app-login',
   standalone: true,
   imports: [
+    TrailBlock,
     FormsModule,
     UiIcon,
     UiModal

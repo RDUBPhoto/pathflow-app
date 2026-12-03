@@ -3,11 +3,12 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { createHandler } = require("../parts-requests");
 const { syncSimulatedReceipts } = require("../_shared/parts-request-purchase-order");
+const { STAFF_TABLE, saveStaff } = require("../_shared/parts-request-access");
 
 const tenant = "parts-test";
-const owner = { userId: "owner", userRoles: ["admin"], displayName: "Owner" };
-const foreman = { userId: "foreman", userRoles: ["parts-foreman"], displayName: "Foreman" };
-const tech = { userId: "tech", userRoles: ["authenticated"], displayName: "Tech" };
+const owner = { userId: "owner", email: "owner@example.test", userRoles: ["admin"], displayName: "Owner" };
+const foreman = { userId: "foreman", email: "foreman@example.test", userRoles: ["authenticated"], displayName: "Foreman" };
+const tech = { userId: "tech", email: "tech@example.test", userRoles: ["authenticated"], displayName: "Tech" };
 const miss = () => Object.assign(new Error("Not found"), { statusCode: 404 });
 
 function setup(isLocal = true) {
@@ -46,7 +47,10 @@ function setup(isLocal = true) {
       },
       async *listEntities({ queryOptions: { filter } }) {
         const partition = filter.split("'")[1];
-        for (const row of rows.values()) if (row.partitionKey === partition) yield structuredClone(row);
+        const resource = filter.match(/ and resource eq '([^']+)'/)?.[1];
+        for (const row of rows.values()) {
+          if (row.partitionKey === partition && (!resource || row.resource === resource)) yield structuredClone(row);
+        }
       }
     };
     tables.set(name, client);
@@ -72,19 +76,30 @@ function setup(isLocal = true) {
   };
 }
 
-async function seed({ table }) {
-  await table("workitems").createEntity({ partitionKey: tenant, rowKey: "work-1", invoiceId: "inv-1", jobId: "job-1", vehicleId: "v-1" });
+async function addMember(app, actor, role = "tech", location = tenant) {
+  await app.table("useraccess").createEntity({
+    partitionKey: "v1", rowKey: actor.email, email: actor.email, displayName: actor.displayName, status: "active",
+    locationIdsJson: JSON.stringify([location])
+  });
+  if (role) await saveStaff(app.table(STAFF_TABLE), location, actor.email, { role, active: true });
+}
+
+async function seed(app) {
+  const { table } = app;
+  await table("workitems").createEntity({ partitionKey: tenant, rowKey: "work-1", invoiceId: "inv-1", jobId: "job-1", vehicleId: "v-1", customerId: "customer-1" });
   await table("servicedocuments").createEntity({
     partitionKey: tenant, rowKey: "inv-1", revision: randomUUID(),
     documentJson: JSON.stringify({
       id: "inv-1", documentType: "invoice", invoiceNumber: "INV-100", stage: "accepted",
-      vehicleId: "v-1", subtotal: 100, taxTotal: 0, total: 100,
+      vehicleId: "v-1", customerId: "customer-1", subtotal: 100, taxTotal: 0, total: 100,
       paidAmount: 100, paymentDate: "2026-11-01", lineItems: [
         { id: "labor", type: "labor", lineSubtotal: 100, taxAmount: 0, lineTotal: 100 }
       ], paymentTransactions: [{ transactionId: "original-payment" }], timeline: []
     })
   });
   await table("appsettings").createEntity({ partitionKey: tenant, rowKey: "business.tax.rate", valueJson: "8.25" });
+  await addMember(app, tech);
+  await addMember(app, foreman, "foreman");
 }
 
 function request(sku = "DEMO-OF330", quantity = 1) {
@@ -99,10 +114,10 @@ test("requires local staff and uses the exact linked invoice", async () => {
   assert.equal((await setup(false).call(owner)).status, 404);
   const app = setup();
   assert.equal((await app.call(null)).status, 401);
-  assert.equal((await app.call(tech, request())).status, 409);
+  assert.equal((await app.call(tech, request())).status, 403);
   await seed(app);
   assert.equal((await app.call(tech)).body.jobs[0].invoiceNumber, "INV-100");
-  assert.equal((await app.call(tech, request(), "another-tenant")).status, 409);
+  assert.equal((await app.call(tech, request(), "another-tenant")).status, 403);
 });
 
 test("catalog lookups are read-only and do not expose jobs or requests", async () => {
@@ -141,6 +156,8 @@ test("only the requester gets and can clear a denied request alert", async () =>
   await seed(app);
   const requester = { ...tech, source: "dev", userId: "dev-user", email: "requester@example.test" };
   const coworker = { ...requester, email: "coworker@example.test" };
+  await addMember(app, requester);
+  await addMember(app, coworker);
   const input = request();
   await app.call(requester, input);
   const ack = { op: "acknowledge-denial", id: input.id };
@@ -167,42 +184,78 @@ test("only the requester gets and can clear a denied request alert", async () =>
   assert.equal((await orders.next()).done, true);
 });
 
-test("staff PIN sessions cannot fall back to Pathflow, cross locations or request unassigned jobs", async () => {
+test("technicians see all location jobs without assignments and still require live permissions", async () => {
   const app = setup();
   await seed(app);
-  await app.table("workitems").createEntity({ partitionKey: tenant, rowKey: "work-2", invoiceId: "inv-1" });
-  const staffMode = { "x-parts-staff": "1" };
-  const staff = (body, cookie, location = tenant, query) => app.call(null, body, location, query, { ...staffMode, cookie });
-  const member = { op: "save-staff", name: "Bay Technician", pin: "358419", role: "tech", active: true, jobs: ["work-1"] };
+  await app.table("workitems").createEntity({ partitionKey: tenant, rowKey: "work-2", invoiceId: "inv-1", customerId: "customer-1" });
+  await app.table("workitems").createEntity({ partitionKey: tenant, rowKey: "completed", invoiceId: "inv-1", completedAt: "2026-11-02T12:00:00Z" });
+  await app.table("workitems").createEntity({ partitionKey: tenant, rowKey: "lead-with-no-invoice" });
+  const staff = (body, location = tenant, query) => app.call(tech, body, location, query);
+  const member = { op: "save-staff", email: tech.email, role: "tech", active: true };
   assert.equal((await app.call(tech, member)).status, 403);
   const saved = await app.call(owner, member);
   assert.equal(saved.status, 200);
-  assert.equal(saved.body.pinHash, undefined);
-  assert.equal((await app.call(owner, undefined, tenant, undefined, staffMode)).status, 401);
-  const login = await staff({ op: "staff-login", name: "bay technician", pin: member.pin });
-  assert.equal(login.status, 200);
-  assert.match(login.headers["set-cookie"], /Path=\/api\/parts-requests; HttpOnly; SameSite=Strict/);
-  const cookie = login.headers["set-cookie"].split(";")[0];
-  const shop = await staff(undefined, cookie);
-  assert.deepEqual(shop.body.jobs.map(job => job.id), ["work-1"]);
-  assert.equal(shop.body.staffName, "Bay Technician");
-  assert.equal((await app.call(null, undefined, tenant, undefined, { cookie })).status, 401);
-  assert.equal((await staff(undefined, cookie, "other-tenant")).status, 401);
-  assert.equal((await staff(undefined, cookie, tenant, { scope: "setup" })).status, 403);
-  assert.equal((await staff({ ...request(), jobId: "work-2" }, cookie)).status, 404);
+  assert.equal(saved.body.email, tech.email);
+  const shop = await staff();
+  assert.deepEqual(shop.body.jobs.map(job => job.id), ["work-1", "work-2"]);
+  assert.deepEqual(shop.body.workOrders.map(job => job.id), ["work-1", "work-2", "completed"]);
+  assert.equal(shop.body.workOrders.at(-1).stage, "Completed");
+  assert.equal(shop.body.staffName, tech.displayName);
+  assert.equal((await app.call(null, undefined, tenant, undefined, { cookie: "pf_parts_staff=previous-pin-session" })).status, 401);
+  assert.equal((await staff(undefined, "other-tenant")).status, 403);
+  assert.equal((await staff(undefined, tenant, { scope: "setup" })).status, 403);
+  assert.equal((await staff({ ...request(), jobId: "work-2" })).status, 201);
+  assert.equal((await staff({ op: "save-job-photo", jobId: "work-2", dataUrl: "" })).status, 400, "reaches image validation without an assignment");
+  for (const op of ["save-job-photo", "share-job-photo"]) {
+    assert.equal((await app.call(null, { op, jobId: "work-1" })).status, 401);
+    assert.equal((await staff({ op, jobId: "work-1" }, "other-tenant")).status, 403);
+    assert.equal((await staff({ op, jobId: "missing-job" })).status, 404);
+  }
   const mine = request();
-  assert.equal((await staff(mine, cookie)).status, 201);
-  assert.equal((await staff({ op: "review", id: mine.id, decision: "approve" }, cookie)).status, 403);
-  const updated = await app.call(owner, { ...member, id: saved.body.id, pin: "", jobs: ["work-2"] });
-  assert.equal(updated.status, 200);
-  assert.deepEqual((await staff(undefined, cookie)).body.jobs.map(job => job.id), ["work-2"]);
-  assert.equal((await staff({ op: "staff-logout" }, cookie)).status, 200);
-  assert.equal((await staff(undefined, cookie)).status, 401);
-  const newLogin = await staff({ op: "staff-login", name: member.name, pin: member.pin });
-  assert.equal(newLogin.status, 200);
-  const nextCookie = newLogin.headers["set-cookie"].split(";")[0];
-  assert.equal((await app.call(owner, { ...member, id: saved.body.id, pin: "", active: false })).status, 200);
-  assert.equal((await staff(undefined, nextCookie)).status, 401);
+  assert.equal((await staff(mine)).status, 201);
+  assert.equal((await staff({ op: "review", id: mine.id, decision: "approve" })).status, 403);
+  assert.equal((await app.call(owner, { ...member, active: false })).status, 200);
+  assert.equal((await staff()).status, 403);
+});
+
+test("a lift move updates only the linked appointment and rejects occupied, stale, or unrelated bookings", async () => {
+  const app = setup();
+  await seed(app);
+  await app.table("appsettings").createEntity({ partitionKey: tenant, rowKey: "schedule.settings", valueJson: JSON.stringify({
+    timeZone: "America/Los_Angeles", bays: [{ id: "lift-a", name: "Lift A" }, { id: "lift-b", name: "Lift B" }, { id: "lift-c", name: "Lift C" }]
+  }) });
+  const start = "2099-01-15T09:00:00";
+  const end = "2099-01-15T11:00:00";
+  const schedule = app.table("schedule");
+  const slot = { partitionKey: tenant, rowKey: "visit-block", workItemId: "work-1", invoiceId: "inv-1",
+    customerId: "customer-1", start, end, resource: "lift-a", notes: "Existing appointment note",
+    appointmentInfoSentAt: "2026-11-01T16:00:00Z" };
+  await schedule.createEntity(slot);
+  await schedule.createEntity({ ...slot, rowKey: "blocked", resource: "lift-b", customerId: "", workItemId: "", isBlocked: true });
+  await schedule.createEntity({ ...slot, rowKey: "other-job", workItemId: "different-job", resource: "lift-c", end: start,
+    start: "2099-01-15T08:00:00" });
+  await schedule.createEntity({ ...slot, rowKey: "later-block", resource: "lift-a", start: "2099-01-16T09:00:00", end: "2099-01-16T11:00:00" });
+  await schedule.createEntity({ ...slot, rowKey: "foreign-tenant", partitionKey: "other-location", resource: "lift-c" });
+  const [{ next, appointments }] = (await app.call(tech)).body.workOrders;
+  assert.equal(next.lift, "Lift A");
+  assert.deepEqual(appointments.map(a => a.id), ["visit-block", "later-block"]);
+  assert.deepEqual(next.lifts.map(lift => [lift.id, lift.available]), [["lift-a", true], ["lift-b", false], ["lift-c", true]]);
+  const move = { op: "move-lift", jobId: "work-1", appointmentId: slot.rowKey, expectedResource: "lift-a",
+    expectedStart: start, expectedEnd: end, resource: "lift-c" };
+  assert.equal((await app.call(foreman, move)).status, 403);
+  assert.equal((await app.call(tech, { ...move, appointmentId: "other-job" })).status, 404);
+  assert.equal((await app.call(tech, { ...move, resource: "made-up-lift" })).status, 400);
+  assert.equal((await app.call(tech, { ...move, resource: "lift-b" })).status, 409);
+  assert.equal((await app.call(tech, { ...move, expectedEnd: "2099-01-15T12:00:00" })).status, 409);
+  assert.equal((await app.call(tech, move)).status, 200);
+  const saved = await schedule.getEntity(tenant, slot.rowKey);
+  assert.equal(saved.resource, "lift-c");
+  assert.equal(saved.start, start);
+  assert.equal(saved.end, end);
+  assert.equal(saved.notes, slot.notes);
+  assert.equal(saved.appointmentInfoSentResource, "lift-c");
+  assert.equal((await schedule.getEntity(tenant, "later-block")).resource, "lift-a");
+  assert.equal((await app.call(tech, move)).status, 409, "the same request is stale after the move");
 });
 
 test("a foreman only sees permitted requests and approved markup is frozen for PO and invoice retries", async () => {
@@ -213,26 +266,21 @@ test("a foreman only sees permitted requests and approved markup is frozen for P
   assert.equal((await app.call(owner, { ...op, foremanLimit: -1 })).status, 400);
   assert.equal((await app.call(owner, op)).status, 200);
   assert.equal((await app.call(owner, undefined, "another-tenant", { scope: "setup" })).body.rules.foremanLimit, 5000);
-  const member = { op: "save-staff", name: "Shop Foreman", pin: "713498", role: "foreman", active: true, jobs: [] };
-  assert.equal((await app.call(owner, member)).status, 200);
-  const staffMode = { "x-parts-staff": "1" };
-  const login = await app.call(null, { op: "staff-login", name: member.name, pin: member.pin }, tenant, undefined, staffMode);
-  const headers = { ...staffMode, cookie: login.headers["set-cookie"].split(";")[0] };
   const requestAtLimit = request("DEMO-BP101");
   const aboveLimit = request("DEMO-BR220");
   await app.call(tech, requestAtLimit);
   await app.call(tech, aboveLimit);
-  const scope = await app.call(null, undefined, tenant, undefined, headers);
+  const scope = await app.call(foreman);
   assert.equal(scope.body.role, "foreman");
   assert.deepEqual(scope.body.jobs, []);
   assert.deepEqual(scope.body.invoices, []);
   assert.deepEqual(scope.body.requests.map(item => item.id), [requestAtLimit.id]);
-  assert.equal((await app.call(null, { op: "review", id: aboveLimit.id, decision: "approve" }, tenant, undefined, headers)).status, 404);
+  assert.equal((await app.call(foreman, { op: "review", id: aboveLimit.id, decision: "approve" })).status, 404);
   app.failNextInvoiceEdit();
-  const ordered = await app.call(null, { op: "review", id: requestAtLimit.id, decision: "approve" }, tenant, undefined, headers);
+  const ordered = await app.call(foreman, { op: "review", id: requestAtLimit.id, decision: "approve" });
   assert.equal(ordered.body.invoiceSynced, false);
   assert(ordered.body.purchaseOrderId);
-  assert.equal((await app.call(null, { op: "sync-invoice", id: requestAtLimit.id }, tenant, undefined, headers)).status, 403);
+  assert.equal((await app.call(foreman, { op: "sync-invoice", id: requestAtLimit.id })).status, 403);
   assert.equal((await app.call(owner, { ...op, markupPercent: 10 })).status, 200);
   assert.equal((await app.call(owner, { op: "sync-invoice", id: requestAtLimit.id })).body.invoiceSynced, true);
   const saved = await invoice(app);
@@ -243,16 +291,14 @@ test("a foreman only sees permitted requests and approved markup is frozen for P
   assert.equal(saved.paidAmount, 100);
 });
 
-test("repeated incorrect PINs lock a staff account until the admin resets the PIN", async () => {
+test("the old PIN login cannot mint a session or attach a staff account", async () => {
   const app = setup();
-  const member = { op: "save-staff", name: "Bay Tech", pin: "917382", role: "tech", active: true, jobs: [] };
-  const saved = await app.call(owner, member);
-  const login = pin => app.call(null, { op: "staff-login", name: member.name, pin }, tenant, undefined, { "x-parts-staff": "1" });
-  for (let i = 0; i < 5; i++) assert.equal((await login("918373")).status, 401);
-  assert.equal((await login(member.pin)).status, 429);
-  await app.call(owner, { ...member, id: saved.body.id, pin: "746318" });
-  assert.equal((await login(member.pin)).status, 401);
-  assert.equal((await login("746318")).status, 200);
+  const login = await app.call(null, { op: "staff-login", name: "Bay Tech", pin: "917382" });
+  assert.equal(login.status, 410);
+  assert.equal(login.headers["set-cookie"], undefined);
+  const member = { ...tech, email: "foreign@example.test" };
+  await addMember(app, member, null, "other-tenant");
+  assert.equal((await app.call(owner, { op: "save-staff", email: member.email, role: "tech", active: true, jobs: [] })).status, 404);
 });
 
 test("a final invoice sent after submission is not updated or ordered", async () => {
@@ -278,7 +324,9 @@ test("uses authoritative cost and enforces approval and visibility boundaries", 
   assert.equal(created.status, 201);
   assert.equal(created.body.lines[0].part.unitCost, 5899);
   assert.equal((await app.call(tech, expensive)).status, 200);
-  assert.equal((await app.call({ ...tech, userId: "other-tech" })).body.requests.length, 0);
+  const otherTech = { ...tech, userId: "other-tech", email: "other-tech@example.test" };
+  await addMember(app, otherTech);
+  assert.equal((await app.call(otherTech)).body.requests.length, 0);
   assert.equal((await app.call(foreman)).body.requests.length, 0);
   assert.equal((await app.call(foreman, { op: "review", id: expensive.id, decision: "approve" })).status, 404);
   assert.equal((await app.call(tech, { op: "review", id: expensive.id, decision: "approve" })).status, 403);

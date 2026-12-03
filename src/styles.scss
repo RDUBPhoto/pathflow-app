@@ -1,4 +1,5 @@
 @use 'app/ui/icons';
+@use 'trail-loader';
 
 // Tabler CSS is bundled by Angular from the pinned npm package.
 :root {
@@ -118,7 +119,6 @@ ui-icon { display: inline-block; width: 1.125em; height: 1.125em; flex: none; ve
 .ui-badge[data-color="danger"] { color: var(--tblr-danger); background: color-mix(in srgb, var(--tblr-danger) 12%, transparent); }
 .ui-badge[data-color="success"] { color: var(--tblr-success); background: color-mix(in srgb, var(--tblr-success) 12%, transparent); }
 .ui-badge[data-color="warning"] { color: var(--tblr-warning); background: color-mix(in srgb, var(--tblr-warning) 12%, transparent); }
-.ui-spinner { color: var(--tblr-primary); }
 .ui-dialog {
   position: fixed;
   inset: 0;

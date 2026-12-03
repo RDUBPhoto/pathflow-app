@@ -313,6 +313,8 @@ test("payment receipt embeds the invoice logo, disables link rewriting, and send
       businessPhone: "512-555-0100", businessAddress: "123 Test Street" });
     rows("appsettings").set("shop-a|branding.logoUrl", { partitionKey: "shop-a", rowKey: "branding.logoUrl",
       valueJson: JSON.stringify("/api/brandingUpload?blob=shop-a%2Fnew-logo.png") });
+    rows("appsettings").set("shop-a|business.profile", { partitionKey: "shop-a", rowKey: "business.profile",
+      valueJson: JSON.stringify({ companyName: "Exodus 4x4" }) });
     const portal = await managePortal("shop-a", "invoice-a", "open");
     const publicToken = portal.path.split("#")[1];
     const pending = request({ publicToken });
@@ -324,6 +326,7 @@ test("payment receipt embeds the invoice logo, disables link rewriting, and send
     assert.equal(confirmed.body.receiptSent, true);
     assert.equal(outboundEmails.length, 1);
     const sent = outboundEmails[0];
+    assert.equal(sent.from.name, "Exodus 4x4");
     assert.deepEqual(sent.tracking_settings, { click_tracking: { enable: false, enable_text: false } });
     const html = sent.content.find(item => item.type === "text/html").value;
     const plain = sent.content.find(item => item.type === "text/plain").value;

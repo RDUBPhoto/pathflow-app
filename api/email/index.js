@@ -15,6 +15,7 @@ const LANES_TABLE = "lanes";
 const WORKITEMS_TABLE = "workitems";
 const NOTIFICATIONS_TABLE = "notifications";
 const USERS_TABLE = "useraccess";
+const TENANTS_TABLE = "tenants";
 const APP_SETTINGS_TABLE = "appsettings";
 const BRANDING_CONTAINER = "branding";
 const USERS_PARTITION = "v1";
@@ -318,11 +319,10 @@ async function clearSenderConfig(templateClient, tenantId) {
   } catch (_) {}
 }
 
-async function getConfigStatus(templateClient, tenantId) {
+function getConfigStatus(sender) {
   const mode = getEmailMode();
   const hasApiKey = !!asString(process.env.SENDGRID_API_KEY);
   const hasAzureConnection = !!getAzureEmailConnectionString();
-  const sender = await getSenderConfig(templateClient, tenantId);
   const fromEmail = asString(sender.fromEmail);
   const hasFromEmail = !!fromEmail;
   const readyForLive = mode === "sendgrid"
@@ -453,6 +453,27 @@ async function getAppSettingValue(settingsClient, tenantId, key) {
   } catch (_) {
     return "";
   }
+}
+
+function businessSenderName(value) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim() : "";
+}
+
+async function getOutboundSender(templateClient, settingsClient, tenantId) {
+  const [sender, profile] = await Promise.all([
+    getSenderConfig(templateClient, tenantId),
+    settingsClient.getEntity(tenantId, "business.profile").then(row => asObject(row.valueJson)).catch(() => ({}))
+  ]);
+  let fromName = businessSenderName(profile.companyName);
+  if (!fromName) {
+    try {
+      const tenant = await (await getTableClient(TENANTS_TABLE)).getEntity("v1", tenantId);
+      fromName = businessSenderName(tenant.name);
+    } catch (_) {
+      // Missing workspace branding should not stop email delivery.
+    }
+  }
+  return { ...sender, fromName: fromName || "Service Team" };
 }
 
 async function getEmailFooterTerms(settingsClient, tenantId) {
@@ -1138,7 +1159,8 @@ module.exports = async function (context, req) {
       const scope = readQueryParam(req, "scope").toLowerCase();
       const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
       if (!scope) {
-        const config = await getConfigStatus(templateClient, tenantId);
+        const sender = await getOutboundSender(templateClient, await getTableClient(APP_SETTINGS_TABLE), tenantId);
+        const config = getConfigStatus(sender);
         context.res = json(200, {
           ok: true,
           ...config
@@ -1377,7 +1399,6 @@ module.exports = async function (context, req) {
 
       const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
       const sender = await getSenderConfig(templateClient, tenantId);
-      const config = await getConfigStatus(templateClient, tenantId);
       const settingsClient = await getTableClient(APP_SETTINGS_TABLE);
       const ordersInboxEmail = normalizeEmail(
         await getAppSettingValue(settingsClient, tenantId, ORDERS_INBOX_EMAIL_KEY)
@@ -1388,7 +1409,7 @@ module.exports = async function (context, req) {
         customerName: resolvedCustomerName,
         direction: "inbound",
         from: requestFrom,
-        to: requestTo || ordersInboxEmail || sender.fromEmail || config.fromEmail || "",
+        to: requestTo || ordersInboxEmail || sender.fromEmail || "",
         subject: requestSubject || "New email inquiry",
         message: requestMessage || "",
         html: requestHtml,
@@ -1456,12 +1477,14 @@ module.exports = async function (context, req) {
 
 async function sendOutboundEmail(context, tenantId, payload) {
   const { to, subject, message, html, customerId, customerName, skipFooterTerms, disableClickTracking, calendarAttachment } = payload;
-  const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
-  const sender = await getSenderConfig(templateClient, tenantId);
-  const config = await getConfigStatus(templateClient, tenantId);
+  const [templateClient, settingsClient] = await Promise.all([
+    getTableClient(EMAIL_TEMPLATE_TABLE), getTableClient(APP_SETTINGS_TABLE)
+  ]);
+  const sender = await getOutboundSender(templateClient, settingsClient, tenantId);
+  const config = getConfigStatus(sender);
   const composed = skipFooterTerms
     ? { message, html: html || "" }
-    : appendGlobalFooter(message, html, await getEmailFooterTerms(await getTableClient(APP_SETTINGS_TABLE), tenantId));
+    : appendGlobalFooter(message, html, await getEmailFooterTerms(settingsClient, tenantId));
   let simulated = true;
   let provider = config.provider;
   let providerMessageId = "";

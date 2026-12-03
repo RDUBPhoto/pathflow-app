@@ -51,6 +51,9 @@ test("staff appointment emails attach the saved shop-time event with Azure and S
       if (name === "appsettings" && partition === "primary-location" && id === "business.profile") {
         return { valueJson: '{"companyName":"Test Shop","companyAddress":"100 Main St, Suite 2"}' };
       }
+      if (name === "emailtemplates" && partition === "primary-location" && id === "__sender__") {
+        return { fromEmail: "owner@example.test", fromName: "Robert", replyTo: "service@example.test" };
+      }
       throw Object.assign(new Error("Not found"), { statusCode: 404 });
     },
     async upsertEntity() {}
@@ -81,6 +84,8 @@ test("staff appointment emails attach the saved shop-time event with Azure and S
   assert.equal((await send()).status, 200);
   process.env.EMAIL_MODE = "sendgrid";
   assert.equal((await send()).status, 200);
+  assert.deepEqual(providers[1].from, { email: "owner@example.test", name: "Test Shop" });
+  assert.deepEqual(providers[1].reply_to, { email: "service@example.test" });
   const [azure, sendgrid] = providers.map(provider => provider.attachments[0]);
   assert.equal(azure.name, "appointment.ics");
   assert.equal(azure.contentType, "text/calendar");

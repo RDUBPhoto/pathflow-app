@@ -59,7 +59,9 @@ test('idle logout with an open overlay reaches a usable login and signs back in 
   const user = await account(page, request);
   const previousSession = (await page.context().cookies()).find(cookie => cookie.name === 'pf_session')!.value;
   const before = await documents(page);
-  await page.getByRole('textbox', { name: 'Global search', exact: true }).fill('idle test');
+  const search = page.getByRole('textbox', { name: 'Global search', exact: true });
+  await search.click();
+  await search.fill('idle test');
   await expect(page.getByRole('textbox', { name: 'Search the workspace', exact: true })).toBeVisible();
   await expectCloseAlignment(page.getByRole('button',{name:'Close search',exact:true}));
   await page.clock.fastForward(31 * 60 * 1000);

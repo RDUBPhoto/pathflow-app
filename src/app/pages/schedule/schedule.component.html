@@ -170,8 +170,8 @@
       }
 
       <div class="ui-item">
-        <span class="ui-label">Lift / Bay (Category)</span>
-        <select class="form-select" aria-label="Lift / Bay (Category)"
+        <span class="ui-label">Lift / Bay (Category) <span class="app-field-required">Required</span></span>
+        <select class="form-select" aria-label="Lift / Bay (Category)" required
           [ngModel]="editorResource()"
           (ngModelChange)="editorResource.set($event || '')">
           @for (bay of resources(); track bay) {
@@ -184,8 +184,8 @@
 
       @if (editorBlocked()) {
         <div class="ui-item">
-          <span class="ui-label">Block label</span>
-          <ui-input aria-label="Block label" [ngModel]="editorTitle()" (ngModelChange)="editorTitle.set($event)"></ui-input>
+          <span class="ui-label">Block label <span class="app-field-required">Required</span></span>
+          <ui-input aria-label="Block label" required [ngModel]="editorTitle()" (ngModelChange)="editorTitle.set($event)"></ui-input>
         </div>
       }
       @if (editorBlocked() && !editorTitle().trim()) {
@@ -238,8 +238,8 @@
       }
 
       <div class="ui-item">
-        <span class="ui-label">Start</span>
-        <ui-input aria-label="Start"
+        <span class="ui-label">Start <span class="app-field-required">Required</span></span>
+        <ui-input aria-label="Start" required
           type="datetime-local"
           [ngModel]="editorStart()"
           (ngModelChange)="onEditorStartChange($event)">
@@ -247,8 +247,8 @@
       </div>
 
       <div class="ui-item">
-        <span class="ui-label">End</span>
-        <ui-input aria-label="End"
+        <span class="ui-label">End <span class="app-field-required">Required</span></span>
+        <ui-input aria-label="End" required
           type="datetime-local"
           [ngModel]="editorEnd()"
           (ngModelChange)="onEditorEndChange($event)">

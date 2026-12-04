@@ -23,6 +23,163 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('quote staff see missing requirements and can save and reuse exact line items', async ({ page, request, playwright, baseURL }) => {
+  const admin = await workspace(request);
+  const headers = { 'x-tenant-id': admin.tenant };
+  const email = 'template-staff-' + randomUUID() + '@example.test';
+  const password = randomUUID();
+  const staff = await playwright.request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  try {
+    const signup = await staff.post('/api/access', { data: {
+      op: 'password-signup', email, password, displayName: 'Quote Template Staff', phone: '5125550100'
+    } });
+    expect(signup.ok(), await signup.text()).toBeTruthy();
+    const invite = await request.post('/api/access', { headers, data: {
+      op: 'invite-user', name: 'Quote Template Staff', email, role: 'user'
+    } });
+    expect(invite.ok(), await invite.text()).toBeTruthy();
+    const profile = await (await staff.get('/api/access?scope=me')).json();
+    expect(profile.profile.email).toBe(email);
+    expect(profile.profile.roles).not.toContain('admin');
+    const access = await request.post('/api/access', { headers, data: {
+      op: 'update-user-access', email, areaAccess: { quotes: true, invoices: false }
+    } });
+    expect(access.ok(), await access.text()).toBeTruthy();
+
+    const customer = await request.post('/api/customers', { headers, data: {
+      name: 'Template Quote Customer', email: 'template-quote@example.test'
+    } });
+    expect(customer.ok(), await customer.text()).toBeTruthy();
+    const customerId = (await customer.json()).id;
+    const part = await request.post('/api/inventory', { headers, data: {
+      op: 'upsertItem', name: 'Template Catalog Part', sku: 'TPL-PART', price: 100
+    } });
+    expect(part.ok(), await part.text()).toBeTruthy();
+    const partId = (await part.json()).item.id;
+    const laborRate = { id: 'template-install', name: 'Catalog Installation', price: 120, cost: 50, taxable: false, linkedPartItemId: partId };
+    const settings = async (key: string, value: unknown) => {
+      const result = await request.post('/api/settings', { headers, data: { op: 'set', key, value } });
+      expect(result.ok(), await result.text()).toBeTruthy();
+    };
+    const extraRates = Array.from({ length: 4 }, (_, index) => ({
+      id: 'extra-rate-' + index, name: 'Extra rate ' + index, price: 10, cost: 5, taxable: false
+    }));
+    await settings('business.labor.rates', [laborRate, ...extraRates]);
+    for (let index = 0; index < 4; index++) {
+      const extra = await request.post('/api/inventory', { headers, data: {
+        op: 'upsertItem', name: 'Extra part ' + index, sku: 'EXTRA-' + index, price: 10
+      } });
+      expect(extra.ok(), await extra.text()).toBeTruthy();
+    }
+
+    let rejectSave = true;
+    await page.route('**/api/settings', route => {
+      const req = route.request();
+      if (rejectSave && req.method() === 'POST' && req.postDataJSON()?.key === 'business.document.templates') {
+        rejectSave = false;
+        return route.fulfill({ status: 403, json: { error: 'Forbidden' } });
+      }
+      return route.continue();
+    });
+    await signIn(page, email, password);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto('/invoices/new?type=quote&customerId=' + customerId);
+    const next = page.getByRole('button', { name: 'Continue', exact: true });
+    await next.click();
+    await expect(page.getByRole('heading', { name: 'Step 2: Template' })).toBeVisible();
+    const requirement = page.locator('#quote-step-requirement');
+    await expect(next).toBeDisabled();
+    await expect(requirement).toContainText('add a part or labor line');
+    await page.getByRole('checkbox', { name: /Save this manual quote as a template/ }).check();
+    const name = page.getByRole('textbox', { name: 'Template name', exact: true });
+    const subject = page.getByRole('textbox', { name: 'Subject', exact: true });
+    const message = page.getByRole('textbox', { name: 'Message', exact: true });
+    for (const field of [name, subject, message]) await expect(field).toHaveAttribute('required', '');
+    await expect(requirement).toHaveText('Required to save as a template: template name.');
+    await name.fill('Suspension service template');
+    const defaultSubject = await subject.inputValue();
+    const defaultMessage = await message.inputValue();
+    await subject.clear();
+    await message.clear();
+    await expect(next).toBeDisabled();
+    await expect(requirement).toHaveText('Required to save as a template: subject, message.');
+    await subject.fill(defaultSubject);
+    await message.fill(defaultMessage);
+    const parts = page.getByRole('region', { name: 'Parts', exact: true });
+    const labor = page.getByRole('region', { name: 'Labor', exact: true });
+    const items = page.getByRole('region', { name: 'Quote Items', exact: true });
+    await parts.getByRole('button', { name: 'Next parts' }).click();
+    await expect(parts.getByRole('navigation', { name: 'Parts results' })).toContainText('2 / 2');
+    await labor.getByRole('button', { name: 'Next labor rates' }).click();
+    await expect(labor.getByRole('navigation', { name: 'Labor rates' })).toContainText('2 / 2');
+    await parts.getByLabel('Add part from inventory').fill('TPL-PART');
+    await parts.getByRole('button', { name: /Template Catalog Part/ }).click();
+    await parts.getByRole('button', { name: 'Custom Part' }).click();
+    await labor.getByRole('button', { name: 'Add Labor Line' }).click();
+    const expectedLines = [
+      { description: 'Template Catalog Part', unitPrice: 94.5, quantity: 3, taxRate: 5 },
+      { description: 'Catalog Installation', unitPrice: 177, quantity: 1.5, taxRate: 0 },
+      { description: 'Shop hardware', unitPrice: 15, quantity: 4, taxRate: 0 },
+      { description: 'Additional prep time', unitPrice: 45.25, quantity: 2, taxRate: 0 }
+    ];
+    const rows = items.locator('.line-item-row:not(.line-item-header)');
+    await expect(rows).toHaveCount(expectedLines.length);
+    for (const [index, line] of expectedLines.entries()) {
+      const row = rows.nth(index);
+      await row.getByRole('textbox', { name: 'Description' }).fill(line.description);
+      await row.getByRole('spinbutton', { name: 'Price' }).fill(String(line.unitPrice));
+      await row.getByRole('spinbutton', { name: 'Quantity' }).fill(String(line.quantity));
+      await row.getByRole('spinbutton', { name: 'Tax rate' }).fill(String(line.taxRate));
+    }
+    await next.click();
+    await expect(page.locator('.status-row')).toContainText('You do not have permission to save this template.');
+    await expect(name).toHaveValue('Suspension service template');
+    await next.click();
+    await expect(page.getByRole('heading', { name: 'Step 3: Delivery channels' })).toBeVisible();
+    const recipient = page.getByRole('checkbox', { name: 'template-quote@example.test' });
+    await recipient.uncheck();
+    await expect(next).toBeDisabled();
+    await expect(requirement).toContainText('Select at least one email address or phone number');
+    const templates = await (await request.get('/api/settings?key=business.document.templates', { headers })).json();
+    expect(templates.value).toHaveLength(1);
+    const saved = templates.value[0];
+    expect(saved).toMatchObject({ name: 'Suspension service template', documentType: 'quote', lineItems: expectedLines });
+    expect(saved.lineItems[0].relatedInventoryItemId).toBe(partId);
+    expect(saved.lineItems[1].linkedPartLineId).toBe(saved.lineItems[0].id);
+    const changedPart = await request.post('/api/inventory', { headers, data: {
+      op: 'upsertItem', id: partId, name: 'Template Catalog Part', sku: 'TPL-PART', price: 250
+    } });
+    expect(changedPart.ok(), await changedPart.text()).toBeTruthy();
+    await settings('business.labor.rates', [{ ...laborRate, price: 300 }]);
+    await settings('business.document.templates', [saved, {
+      id: 'legacy-template', name: 'Legacy Catalog Defaults', documentType: 'quote',
+      partItemIds: [partId], laborRateIds: [laborRate.id]
+    }]);
+
+    await page.reload();
+    await next.click();
+    const template = page.getByLabel('Template (optional)');
+    await template.selectOption(saved.id);
+    await expect(rows).toHaveCount(expectedLines.length);
+    for (const [index, line] of expectedLines.entries()) {
+      const row = rows.nth(index);
+      await expect(row.getByRole('textbox', { name: 'Description' })).toHaveValue(line.description);
+      await expect(row.getByRole('spinbutton', { name: 'Price' })).toHaveValue(String(line.unitPrice));
+      await expect(row.getByRole('spinbutton', { name: 'Quantity' })).toHaveValue(String(line.quantity));
+      await expect(row.getByRole('spinbutton', { name: 'Tax rate' })).toHaveValue(String(line.taxRate));
+    }
+    await items.getByRole('button', { name: 'Remove Template Catalog Part' }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first().getByRole('textbox', { name: 'Description' })).toHaveValue('Shop hardware');
+    await template.selectOption('legacy-template');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).getByRole('spinbutton', { name: 'Price' })).toHaveValue('250');
+    await expect(rows.nth(1).getByRole('spinbutton', { name: 'Price' })).toHaveValue('300');
+  } finally {
+    await staff.dispose();
+  }
+});
+
 test('a labor rate can be linked and relinked to a catalog part for quotes only', async ({ page, request }) => {
   const account = await workspace(request);
   const headers = { 'x-tenant-id': account.tenant };

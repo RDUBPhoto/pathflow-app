@@ -1,7 +1,7 @@
 import {
   Component, Directive, ElementRef, EventEmitter, forwardRef, HostBinding, HostListener,
   inject, Input, Output,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy, booleanAttribute
 } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 
@@ -28,6 +28,7 @@ abstract class FormControl implements ControlValueAccessor {
 abstract class TextControl extends FormControl {
   @Input() placeholder = '';
   @Input() label = '';
+  @Input({ transform: booleanAttribute }) required = false;
   @Input('aria-label') ariaLabel = '';
   @Input() readonly: boolean | string = false;
   @Input() maxlength: string | number | null = null;
@@ -52,10 +53,12 @@ abstract class TextControl extends FormControl {
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (label) {
-      <label class="form-label" [for]="inputId">{{ label }}</label>
+      <label class="form-label" [for]="inputId">{{ label }}
+        @if (required) { <span class="app-field-required" aria-hidden="true">Required</span> }
+      </label>
     }
     <input class="form-control" [id]="inputId" [type]="type" [value]="value"
-      [placeholder]="placeholder" [readOnly]="readonly !== false" [disabled]="disabled"
+      [placeholder]="placeholder" [readOnly]="readonly !== false" [disabled]="disabled" [required]="required"
       [attr.name]="name || null" [attr.autocomplete]="autocomplete || null" [attr.inputmode]="inputmode || null"
       [attr.min]="min" [attr.max]="max" [attr.step]="step" [attr.maxlength]="maxlength"
       [attr.aria-label]="ariaLabel || label || placeholder || null"
@@ -81,7 +84,7 @@ export class UiInput extends TextControl {
   template: `
     <textarea class="form-control" [id]="inputId" [attr.name]="name || null" [value]="value" [placeholder]="placeholder" [rows]="rows"
       [style.field-sizing]="autoGrow ? 'content' : null"
-      [readOnly]="readonly !== false" [disabled]="disabled" [attr.maxlength]="maxlength"
+      [readOnly]="readonly !== false" [disabled]="disabled" [required]="required" [attr.maxlength]="maxlength"
       [attr.aria-label]="ariaLabel || label || placeholder || null" (input)="edit($any($event.target).value)"
       (blur)="blur()"></textarea>
   `

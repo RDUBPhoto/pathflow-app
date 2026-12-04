@@ -210,7 +210,7 @@ async function sendDocumentFromWizard(page: Page, type: 'quote' | 'invoice', cus
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText('Step 2: Template')).toBeVisible();
 
-  await page.getByRole('button', { name: '+ Add Labor Line' }).click();
+  await page.getByRole('button', { name: 'Add Labor Line' }).click();
   await expect(page.locator('.line-item-row').nth(1)).toBeVisible();
 
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -489,7 +489,7 @@ test('quote wizard blocks progress when no delivery channels are selected', asyn
   await page.locator('.customer-option', { hasText: customer.displayName }).first().click();
 
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('button', { name: '+ Add Labor Line' }).click();
+  await page.getByRole('button', { name: 'Add Labor Line' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText('Step 3: Delivery channels')).toBeVisible();
 

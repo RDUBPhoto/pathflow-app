@@ -51,6 +51,7 @@ import {
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
+import { BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY, DocumentTemplate, normalizeDocumentTemplates } from '../../utils/document-templates';
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { DEFAULT_SHOP_TIME_ZONE, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY, shopTimeZones, validShopTimeZone } from '../../utils/shop-time';
 import * as XLSX from 'xlsx';
@@ -73,16 +74,6 @@ type ScheduleSettings = {
   federalYear: number;
   federalInitialized: boolean;
 };
-type DocumentTemplateType = 'quote' | 'invoice' | 'both';
-type DocumentTemplate = {
-  id: string;
-  name: string;
-  documentType: DocumentTemplateType;
-  subject: string;
-  body: string;
-  partItemIds: string[];
-  laborRateIds: string[];
-};
 
 const ADMIN_INTEGRATIONS_SETTING_KEY = 'admin.integrations';
 const EMAIL_FOOTER_TERMS_SETTING_KEY = 'email.footer.terms.html';
@@ -91,7 +82,6 @@ const ORDERS_INBOX_EMAIL_SETTING_KEY = 'orders.inbox.email';
 const ORDERS_INBOX_PROVIDER_SETTING_KEY = 'orders.inbox.provider';
 const COMPANY_PARTS_EMAIL_SETTING_KEY = 'parts.company.email';
 const BUSINESS_TAX_RATE_SETTING_KEY = 'business.tax.rate';
-const BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY = 'business.document.templates';
 const AUTHORIZE_NET_CREDENTIALS_SETTING_KEY = 'billing.paymentProviders.authorizeNetCredentials';
 const DEFAULT_ADMIN_USERS: WorkspaceUser[] = [
   {
@@ -581,6 +571,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   editingLaborPartId = '';
   laborPartQuery = '';
   documentTemplates: DocumentTemplate[] = [];
+  readonly documentTemplatesLoading = signal(true);
   templateInventoryQuery = '';
   readonly inventoryItems = signal<InventoryItem[]>([]);
   businessAddressSuggestions = signal<AddressSuggestion[]>([]);
@@ -930,7 +921,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       ),
       documentTemplates: this.settingsApi.setValue<DocumentTemplate[]>(
         BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY,
-        this.normalizeDocumentTemplates(this.documentTemplates)
+        normalizeDocumentTemplates(this.documentTemplates)
       )
     }).subscribe({
       next: ({ routingInbox }) => {
@@ -1075,7 +1066,8 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
         subject: 'Quote for {{customer_name}}',
         body: '<p>Hi {{customer_name}},</p><p>Here is your quote for {{vehicle_summary}}.</p>',
         partItemIds: [],
-        laborRateIds: []
+        laborRateIds: [],
+        lineItems: []
       }
     ];
   }
@@ -1084,6 +1076,18 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     const key = String(id || '').trim();
     if (!key) return;
     this.documentTemplates = this.documentTemplates.filter(template => template.id !== key);
+  }
+
+  removeSavedTemplateLine(template: DocumentTemplate, id: string): void {
+    template.lineItems = template.lineItems.filter(line => line.id !== id && line.linkedPartLineId !== id);
+  }
+
+  hasSavedTemplatePart(template: DocumentTemplate, id: string): boolean {
+    return template.lineItems.some(line => line.relatedInventoryItemId === id);
+  }
+
+  hasSavedTemplateLabor(template: DocumentTemplate, id: string): boolean {
+    return template.lineItems.some(line => line.type === 'labor' && line.code === id);
   }
 
   toggleTemplatePart(templateId: string, partId: string, checked: boolean): void {
@@ -3486,44 +3490,15 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   private loadDocumentTemplates(): void {
     this.settingsApi.getValue<DocumentTemplate[]>(BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY)
+      .pipe(finalize(() => this.documentTemplatesLoading.set(false)))
       .subscribe({
         next: value => {
-          this.documentTemplates = this.normalizeDocumentTemplates(Array.isArray(value) ? value : []);
+          this.documentTemplates = normalizeDocumentTemplates(value);
         },
         error: () => {
           this.documentTemplates = [];
         }
       });
-  }
-
-  private normalizeDocumentTemplates(value: unknown): DocumentTemplate[] {
-    const source = Array.isArray(value) ? value : [];
-    return source
-      .map((item, index) => {
-        const row = item && typeof item === 'object' ? (item as Partial<DocumentTemplate>) : null;
-        if (!row) return null;
-        const id = String(row.id || '').trim() || `tmpl-${Date.now()}-${index}`;
-        const name = String(row.name || '').trim();
-        const documentTypeRaw = String(row.documentType || '').trim().toLowerCase();
-        const documentType: DocumentTemplateType =
-          documentTypeRaw === 'invoice'
-            ? 'invoice'
-            : documentTypeRaw === 'both'
-              ? 'both'
-              : 'quote';
-        const subject = String(row.subject || '').trim() || 'Quote for {{customer_name}}';
-        const body = String(row.body || '').trim() || '<p>Hi {{customer_name}},</p><p>Here is your quote for {{vehicle_summary}}.</p>';
-        const partItemIds = Array.isArray(row.partItemIds)
-          ? row.partItemIds.map(idValue => String(idValue || '').trim()).filter(Boolean)
-          : [];
-        const laborRateIds = Array.isArray(row.laborRateIds)
-          ? row.laborRateIds.map(idValue => String(idValue || '').trim()).filter(Boolean)
-          : [];
-
-        if (!name) return null;
-        return { id, name, documentType, subject, body, partItemIds, laborRateIds };
-      })
-      .filter((item): item is DocumentTemplate => !!item);
   }
 
   private normalizeTaxRate(value: unknown): number {

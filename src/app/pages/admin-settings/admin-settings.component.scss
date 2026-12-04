@@ -455,6 +455,23 @@ card-subtitle {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.template-saved-lines {
+  display: grid;
+  gap: 8px;
+}
+
+.template-saved-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 6rem)) 40px;
+  align-items: end;
+  gap: 8px;
+}
+
+.template-saved-line > button {
+  width: 40px;
+  height: 40px;
+}
+
 .template-catalog-preset-head {
   font-size: 12px;
   font-weight: 700;
@@ -1294,6 +1311,14 @@ card-subtitle {
 
   .template-catalog-grid {
     grid-template-columns: 1fr;
+  }
+
+  .template-saved-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 40px;
+  }
+
+  .template-line-description {
+    grid-column: 1 / -1;
   }
 
   .schedule-settings-grid {

@@ -11,7 +11,7 @@
   </div>
 </header>
 
-<div class="ui-content app-content invoices-new-content app-padding">
+<div #wizardContent class="ui-content app-content invoices-new-content app-padding">
   <div class="wizard-layout">
     <section class="wizard-left app-surface">
       <header class="wizard-head">
@@ -26,6 +26,7 @@
             class="step-chip"
             [class.active]="wizardStep() === step.id"
             [class.done]="wizardStep() > step.id"
+            [disabled]="advancing() || sending() || step.id > wizardStep() + 1 || (step.id > wizardStep() && !canContinue())"
             (click)="setWizardStep(step.id)">
             <span class="step-index">{{ step.id }}</span>
             <span>{{ step.title }}</span>
@@ -37,7 +38,7 @@
         <section class="step-body">
           <h3>Step 1: Add customer to {{ documentLabelLower() }}</h3>
           <p class="step-help">Search or choose from your 5 most recent leads.</p>
-          <label class="field-label" for="customer-search">Search customers</label>
+          <label class="field-label" for="customer-search">Search customers <span class="app-field-required" aria-hidden="true">Customer required</span></label>
           <input
             id="customer-search"
             class="form-control field-input"
@@ -72,6 +73,8 @@
               <span class="text-secondary">No matching customers.</span>
               @if (canAddCustomers()) {
                 <button type="button" class="btn btn-outline-primary btn-sm" (click)="addCustomerOpen.set(true)">Add Customer</button>
+              } @else {
+                <span class="inline-help">Your account does not have permission to add customers.</span>
               }
             </div>
           }
@@ -89,7 +92,6 @@
       @if (wizardStep() === 2) {
         <section class="step-body">
           <h3>Step 2: Template</h3>
-          <p class="step-help">Select a template or leave blank for manual quote/invoice building. Add parts/labor from inventory below.</p>
           <label class="field-label" for="document-template-select">Template (optional)</label>
           <select
             id="document-template-select"
@@ -104,42 +106,51 @@
             }
           </select>
           @if (!availableDocumentTemplates().length) {
-            <div class="inline-help">
-              No saved templates yet. Add them in Admin → Business Branding → Quote/Invoice Template Management.
-            </div>
+            <div class="inline-help">No saved templates yet.</div>
           }
-          <div class="manual-grid">
-            <label class="field-label">Subject</label>
-            <input class="form-control field-input" [value]="manualTemplateSubject()" (input)="manualTemplateSubject.set($any($event.target).value)" />
-            <label class="field-label">HTML body</label>
-            <textarea class="form-control field-textarea" rows="8" [value]="manualTemplateBody()" (input)="manualTemplateBody.set($any($event.target).value)"></textarea>
+          <fieldset class="manual-grid" [disabled]="advancing()">
             <label class="channel-toggle">
               <input class="form-check-input"
                 type="checkbox"
                 [checked]="saveManualAsTemplate()"
                 [disabled]="!!selectedTemplate()"
-                (change)="saveManualAsTemplate.set($any($event.target).checked)" />
+                (change)="setSaveAsTemplate($any($event.target).checked)" />
               Save this manual {{ documentLabelLower() }} as a template for later
             </label>
             @if (selectedTemplate()) {
               <div class="inline-help">Template selected. Leave dropdown blank to save as a new manual template.</div>
             }
-            @if (saveManualAsTemplate() && !selectedTemplate()) {
+            @if (savingNewTemplate()) {
               <div>
-                <label class="field-label">Template name</label>
-                <input class="form-control field-input" [value]="manualTemplateName()" (input)="manualTemplateName.set($any($event.target).value)" />
+                <label class="field-label" for="manual-template-name">Template name <span class="app-field-required" aria-hidden="true">Required</span></label>
+                <input id="manual-template-name" class="form-control field-input" required [value]="manualTemplateName()" (input)="manualTemplateName.set($any($event.target).value)" />
               </div>
             }
-          </div>
+            <div>
+              <label class="field-label" for="manual-template-subject">Subject
+                @if (savingNewTemplate()) { <span class="app-field-required" aria-hidden="true">Required</span> }
+              </label>
+              <input id="manual-template-subject" class="form-control field-input" [required]="savingNewTemplate()" [value]="manualTemplateSubject()" (input)="manualTemplateSubject.set($any($event.target).value)" />
+            </div>
+            <div>
+              <label class="field-label" for="manual-template-message">Message
+                @if (savingNewTemplate()) { <span class="app-field-required" aria-hidden="true">Required</span> }
+              </label>
+              <textarea id="manual-template-message" class="form-control field-textarea" rows="5" [required]="savingNewTemplate()" [value]="manualTemplateBody()" (input)="manualTemplateBody.set($any($event.target).value)"></textarea>
+            </div>
+          </fieldset>
           <div class="toggle-row">
             <label><input class="form-check-input" type="checkbox" [checked]="includeLogo()" (change)="includeLogo.set($any($event.target).checked)" /> Include logo</label>
             <label><input class="form-check-input" type="checkbox" [checked]="includeSignature()" (change)="includeSignature.set($any($event.target).checked)" /> Include signature</label>
           </div>
           <div class="line-builder">
-            <div class="line-builder-head">
-              <h4>Quote Items</h4>
-              <div class="inline-help">Tax rate: {{ businessTaxRate() }}%</div>
-            </div>
+          <section class="line-builder-section" aria-labelledby="quote-parts-heading">
+            <header class="line-builder-head">
+              <h4 id="quote-parts-heading"><ui-icon name="package" aria-hidden="true"></ui-icon> Parts</h4>
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addManualLine('part')">
+                <ui-icon name="plus"></ui-icon> Custom Part
+              </button>
+            </header>
             <label class="field-label" for="inventory-search">Add part from inventory</label>
             <input
               id="inventory-search"
@@ -150,7 +161,7 @@
               (input)="setInventoryQuery($any($event.target).value)" />
             @if (filteredInventoryItems().length) {
               <div class="inventory-picker">
-                @for (item of filteredInventoryItems(); track trackInventory($index, item)) {
+                @for (item of visibleInventoryItems(); track trackInventory($index, item)) {
                   <button
                     type="button"
                     class="inventory-option"
@@ -160,11 +171,33 @@
                   </button>
                 }
               </div>
+            } @else if (inventoryQuery().trim()) {
+              <div class="inline-help">No matching parts.</div>
             }
-            <label class="field-label">Add labor from saved rates</label>
+            @if (inventoryPageCount() > 1) {
+              <nav class="picker-pagination" aria-label="Parts results">
+                <button class="btn btn-icon btn-outline-secondary btn-sm" type="button" aria-label="Previous parts" title="Previous parts"
+                  [disabled]="inventoryPage() <= 1" (click)="inventoryPage.set(inventoryPage() - 1)">
+                  <ui-icon name="chevron-left"></ui-icon>
+                </button>
+                <span aria-live="polite">{{ inventoryPage() }} / {{ inventoryPageCount() }}</span>
+                <button class="btn btn-icon btn-outline-secondary btn-sm" type="button" aria-label="Next parts" title="Next parts"
+                  [disabled]="inventoryPage() >= inventoryPageCount()" (click)="inventoryPage.set(inventoryPage() + 1)">
+                  <ui-icon name="chevron-right"></ui-icon>
+                </button>
+              </nav>
+            }
+          </section>
+          <section class="line-builder-section" aria-labelledby="quote-labor-heading">
+            <header class="line-builder-head">
+              <h4 id="quote-labor-heading"><ui-icon name="tools" aria-hidden="true"></ui-icon> Labor</h4>
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addManualLine('labor')">
+                <ui-icon name="plus"></ui-icon> Add Labor Line
+              </button>
+            </header>
             @if (laborRates().length) {
               <div class="labor-picker">
-                @for (rate of laborRates(); track rate) {
+                @for (rate of visibleLaborRates(); track rate.id) {
                   <button
                     type="button"
                     class="labor-option"
@@ -183,9 +216,27 @@
                 }
               </div>
             } @else {
-              <div class="inline-help">No saved labor rates yet. Add them in Admin → Business Profile.</div>
+              <div class="inline-help">No saved labor rates yet.</div>
             }
-            <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addManualLabor()">+ Add Labor Line</button>
+            @if (laborPageCount() > 1) {
+              <nav class="picker-pagination" aria-label="Labor rates">
+                <button class="btn btn-icon btn-outline-secondary btn-sm" type="button" aria-label="Previous labor rates" title="Previous labor rates"
+                  [disabled]="laborPage() <= 1" (click)="laborPage.set(laborPage() - 1)">
+                  <ui-icon name="chevron-left"></ui-icon>
+                </button>
+                <span aria-live="polite">{{ laborPage() }} / {{ laborPageCount() }}</span>
+                <button class="btn btn-icon btn-outline-secondary btn-sm" type="button" aria-label="Next labor rates" title="Next labor rates"
+                  [disabled]="laborPage() >= laborPageCount()" (click)="laborPage.set(laborPage() + 1)">
+                  <ui-icon name="chevron-right"></ui-icon>
+                </button>
+              </nav>
+            }
+          </section>
+          <section class="line-builder-section" aria-labelledby="quote-items-heading">
+            <header class="line-builder-head">
+              <h4 id="quote-items-heading"><ui-icon name="file-text" aria-hidden="true"></ui-icon> {{ documentLabel() }} Items</h4>
+              <div class="inline-help">Default tax: {{ businessTaxRate() }}%</div>
+            </header>
             @if (quoteLineItems().length) {
               <div class="line-item-table">
                 <div class="line-item-row line-item-header">
@@ -226,8 +277,9 @@
                 </div>
               </div>
             } @else {
-              <div class="inline-help">No quote items yet. Select parts from inventory or add labor lines.</div>
+              <div class="inline-help">No line items yet.</div>
             }
+          </section>
           </div>
         </section>
       }
@@ -235,7 +287,7 @@
       @if (wizardStep() === 3) {
         <section class="step-body">
           <h3>Step 3: Delivery channels</h3>
-          <p class="step-help">Choose where this {{ documentLabelLower() }} should be sent.</p>
+          <p class="step-help">Recipients <span class="app-field-required">At least one required</span></p>
           <div class="channel-card">
             <label class="channel-toggle"><input class="form-check-input" type="checkbox" [checked]="sendEmail()" (change)="sendEmail.set($any($event.target).checked)" /> Email</label>
             @if (sendEmail()) {
@@ -304,18 +356,24 @@
         </section>
       }
 
-      <footer class="wizard-actions">
-        <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="previousStep()" [disabled]="wizardStep() === 1">Back</button>
-        <button class="btn ui-button btn-primary btn-sm" type="button" (click)="continueStep()" [disabled]="wizardStep() === 5 || !canContinue()">Continue</button>
-      </footer>
-
-      @if (status()) {
-        <section class="status-row">
-          <div class="feedback-row" [class.success]="statusTone() === 'success'" [class.error]="statusTone() === 'error'">
+      <footer class="wizard-footer">
+        @if (stepRequirement(); as requirement) {
+          <p id="quote-step-requirement" class="app-form-requirement" role="status">{{ requirement }}</p>
+        }
+        @if (status() && statusTone() === 'error') {
+          <div class="feedback-row status-row error">
             {{ status() }}
           </div>
-        </section>
-      }
+        }
+        <div class="wizard-actions">
+          <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="previousStep()" [disabled]="wizardStep() === 1 || advancing() || sending()">Back</button>
+          @if (wizardStep() < 5) {
+            <button class="btn ui-button btn-primary btn-sm" type="button" (click)="continueStep()" [disabled]="!canContinue()"
+              [attr.aria-describedby]="stepRequirement() ? 'quote-step-requirement' : null">{{ advancing() ? 'Saving...' : 'Continue' }}</button>
+          }
+        </div>
+      </footer>
+
     </section>
 
     <aside class="wizard-preview app-surface">

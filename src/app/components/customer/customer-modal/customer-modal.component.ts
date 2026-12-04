@@ -108,7 +108,6 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
 
   phoneValid = computed(() => this.normalizePhone(this.phone()).length >= 10);
   emailValid = computed(() => this.email().trim() !== '' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email().trim()));
-  nameValid = computed(() => !!this.firstName().trim() && (this.mode() === 'lead' || !!this.lastName().trim()));
   addressValid = computed(() => this.address().trim().length >= 3);
   vehicleYearValid = computed(() => {
     const y = this.vehicleYear().trim();
@@ -123,12 +122,21 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
     return /^[A-HJ-NPR-Z0-9]{17}$/.test(v);
   });
   formDirty = computed(() => this.formSnapshotValue() !== this.initialFormSnapshot());
-  canSave = computed(() => {
-    if (!this.nameValid() || !this.phoneValid() || !this.vinValid() || !this.formDirty()) return false;
-    return (this.emailValid() || (this.mode() === 'lead' && !this.email().trim())) &&
-      (!this.address().trim() || this.addressValid()) &&
-      (!this.vehicleYear().trim() || this.vehicleYearValid());
+  readonly saveRequirement = computed(() => {
+    const isLead = this.mode() === 'lead';
+    const required = [
+      !this.firstName().trim() ? 'first name' : '',
+      !isLead && !this.lastName().trim() ? 'last name' : '',
+      !this.phoneValid() ? 'a valid phone number' : '',
+      (!isLead || this.email().trim()) && !this.emailValid() ? 'a valid email address' : ''
+    ].filter(Boolean);
+    if (required.length) return `To save, enter ${required.join(', ')}.`;
+    if (!this.vinValid()) return 'Enter a valid VIN or leave it blank.';
+    if (this.address().trim() && !this.addressValid()) return 'Enter a valid address or leave it blank.';
+    if (this.vehicleYear().trim() && !this.vehicleYearValid()) return 'Enter a valid vehicle year or leave it blank.';
+    return this.formDirty() ? '' : 'Make a change to save.';
   });
+  canSave = computed(() => !this.saveRequirement());
   hasVinDetails = computed(() => Object.values(this.vinDecoded()).some(v => !!v));
 
   constructor(

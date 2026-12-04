@@ -1,7 +1,8 @@
 import { ToastController, UiModal } from '../../ui/overlays';
 import { UiIcon } from '../../ui/icons';
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal, ChangeDetectionStrategy, ElementRef, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -32,6 +33,10 @@ import { QuoteResponseApiService } from '../../services/quote-response-api.servi
 import { SmsApiService } from '../../services/sms-api.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { WorkItem, WorkItemsApi, workItemDocumentRef } from '../../services/workitems-api.service';
+import {
+  BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY, DocumentTemplate, documentTemplateLines,
+  normalizeDocumentTemplates, restoreDocumentTemplateLines
+} from '../../utils/document-templates';
 import { normalizePhoneToE164 } from '../../utils/phone-format';
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
@@ -43,18 +48,6 @@ type WizardStep = 1 | 2 | 3 | 4 | 5;
 const EMAIL_FOOTER_TERMS_SETTING_KEY = 'email.footer.terms.html';
 const LEGACY_QUOTE_TERMS_SETTING_KEY = 'quote.terms.html';
 const BUSINESS_TAX_RATE_SETTING_KEY = 'business.tax.rate';
-const BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY = 'business.document.templates';
-
-type DocumentTemplateType = 'quote' | 'invoice' | 'both';
-type DocumentTemplate = {
-  id: string;
-  name: string;
-  documentType: DocumentTemplateType;
-  subject: string;
-  body: string;
-  partItemIds: string[];
-  laborRateIds: string[];
-};
 
 type CustomerPrefill = {
   name: string;
@@ -100,6 +93,7 @@ export default class InvoicesNewComponent {
   private readonly customerPortal = inject(CustomerPortalApi);
   private readonly toastController = inject(ToastController);
   private readonly tenantContext = inject(TenantContextService);
+  private readonly wizardContent = viewChild<ElementRef<HTMLElement>>('wizardContent');
 
   readonly wizardStep = signal<WizardStep>(1);
   readonly documentType = signal<InvoiceDocumentType>('quote');
@@ -108,6 +102,7 @@ export default class InvoicesNewComponent {
   readonly statusTone = signal<StatusTone>('neutral');
   readonly loading = signal(false);
   readonly sending = signal(false);
+  readonly advancing = signal(false);
 
   readonly customerQuery = signal('');
   readonly addCustomerOpen = signal(false);
@@ -137,10 +132,10 @@ export default class InvoicesNewComponent {
   readonly selectedTemplateId = signal<string>('');
   readonly selectedTemplateSubject = signal('');
   readonly saveManualAsTemplate = signal(false);
+  readonly savingNewTemplate = computed(() => this.saveManualAsTemplate() && !this.selectedTemplate());
   readonly manualTemplateName = signal('');
   readonly manualTemplateSubject = signal('Quote for {{customer_name}}');
   readonly manualTemplateBody = signal('');
-  readonly creatingTemplate = signal(false);
   readonly emailSignature = signal('');
   readonly includeLogo = signal(true);
   readonly includeSignature = signal(true);
@@ -148,6 +143,9 @@ export default class InvoicesNewComponent {
   readonly businessTaxRate = signal(0);
   readonly laborRates = signal<LaborRate[]>([]);
   readonly inventoryQuery = signal('');
+  readonly inventoryPage = signal(1);
+  readonly laborPage = signal(1);
+  readonly pickerPageSize = 4;
   readonly inventoryItems = signal<InventoryItem[]>([]);
   readonly quoteLineItems = signal<InvoiceLineItem[]>([]);
 
@@ -265,6 +263,10 @@ export default class InvoicesNewComponent {
       })
       .slice(0, 40);
   });
+  readonly inventoryPageCount = computed(() => Math.max(1, Math.ceil(this.filteredInventoryItems().length / this.pickerPageSize)));
+  readonly laborPageCount = computed(() => Math.max(1, Math.ceil(this.laborRates().length / this.pickerPageSize)));
+  readonly visibleInventoryItems = computed(() => this.pickerPage(this.filteredInventoryItems(), this.inventoryPage()));
+  readonly visibleLaborRates = computed(() => this.pickerPage(this.laborRates(), this.laborPage()));
 
   readonly quoteParts = computed(() => this.quoteLineItems().filter(item => item.type === 'part'));
   readonly quoteLabor = computed(() => this.quoteLineItems().filter(item => item.type === 'labor'));
@@ -272,20 +274,8 @@ export default class InvoicesNewComponent {
   readonly quoteTaxTotal = computed(() => this.roundCurrency(this.quoteLineItems().reduce((sum, item) => sum + item.taxAmount, 0)));
   readonly quoteGrandTotal = computed(() => this.roundCurrency(this.quoteSubtotal() + this.quoteTaxTotal()));
 
-  readonly canContinue = computed(() => {
-    const step = this.wizardStep();
-    if (step === 1) return this.hasSelectedCustomer();
-    if (step === 2) {
-      const hasTemplate = !!this.selectedTemplate();
-      const hasBody = !!this.manualTemplateBody().trim();
-      const hasLines = this.quoteLineItems().length > 0;
-      const hasNameWhenSaving = !this.saveManualAsTemplate() || !!this.manualTemplateName().trim();
-      const hasBodyWhenSaving = !this.saveManualAsTemplate() || hasBody;
-      return (hasTemplate || hasBody || hasLines) && hasNameWhenSaving && hasBodyWhenSaving;
-    }
-    if (step === 3) return this.deliverySelectionValid();
-    return true;
-  });
+  readonly stepRequirement = computed(() => this.requirementForStep(this.wizardStep()));
+  readonly canContinue = computed(() => !this.advancing() && !this.stepRequirement());
 
   readonly previewHtml = computed(() => this.buildPreviewHtml());
 
@@ -317,45 +307,39 @@ export default class InvoicesNewComponent {
   }
 
   setWizardStep(step: WizardStep): void {
-    if (step > 1 && !this.hasSelectedCustomer()) return;
-    if (step > 3 && !this.deliverySelectionValid()) return;
-    if (step > this.wizardStep() + 1) return;
-    this.wizardStep.set(step);
+    if (this.advancing() || this.sending()) return;
+    if (step <= this.wizardStep()) this.showStep(step);
+    else if (step === this.wizardStep() + 1) void this.continueStep();
   }
 
   async continueStep(): Promise<void> {
     if (!this.canContinue()) return;
     const current = this.wizardStep();
-
-    if (current === 1) {
-      await this.ensureDraftSaved();
-      this.wizardStep.set(2);
-      return;
-    }
-
-    if (current === 2) {
-      await this.maybeSaveManualTemplate();
-      await this.ensureDraftSaved();
-      this.wizardStep.set(3);
-      return;
-    }
-
-    if (current === 3) {
-      this.wizardStep.set(4);
-      return;
-    }
-
-    if (current === 4) {
-      await this.ensureDraftSaved();
-      this.wizardStep.set(5);
-      return;
+    if (current === 5) return;
+    this.clearStatus();
+    this.advancing.set(true);
+    try {
+      if (current === 2 && !(await this.maybeSaveManualTemplate())) return;
+      if (current !== 3 && !(await this.ensureDraftSaved())) {
+        this.setStatus(`Could not save the ${this.documentLabelLower()} draft. Try again.`, 'error');
+        return;
+      }
+      this.showStep((current + 1) as WizardStep);
+    } finally {
+      this.advancing.set(false);
     }
   }
 
   previousStep(): void {
     const current = this.wizardStep();
     if (current <= 1) return;
-    this.wizardStep.set((current - 1) as WizardStep);
+    this.showStep((current - 1) as WizardStep);
+  }
+
+  private showStep(step: WizardStep): void {
+    if (this.wizardStep() === step) return;
+    this.wizardStep.set(step);
+    this.wizardContent()?.nativeElement.scrollTo({ top: 0 });
   }
 
   setCustomerQuery(value: string): void {
@@ -403,47 +387,19 @@ export default class InvoicesNewComponent {
     }
     const template = this.availableDocumentTemplates().find(item => item.id === id) || null;
     if (!template) return;
+    this.saveManualAsTemplate.set(false);
     this.selectExistingTemplate(template);
   }
 
-  async createTemplate(): Promise<void> {
-    if (this.creatingTemplate()) return;
-    const name = this.manualTemplateName().trim();
-    const subject = this.manualTemplateSubject().trim();
-    const body = this.manualTemplateBody().trim();
-    if (!name || !subject || !body) {
-      this.setStatus('Template name, subject, and body are required.', 'error');
-      return;
-    }
-
-    this.creatingTemplate.set(true);
+  setSaveAsTemplate(enabled: boolean): void {
+    this.saveManualAsTemplate.set(enabled);
     this.clearStatus();
-    try {
-      const created: DocumentTemplate = {
-        id: `tmpl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        name,
-        documentType: this.documentType(),
-        subject,
-        body,
-        partItemIds: [],
-        laborRateIds: []
-      };
-      const nextTemplates = [...this.documentTemplates(), created];
-      await firstValueFrom(
-        this.settingsApi.setValue<DocumentTemplate[]>(
-          BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY,
-          this.normalizeDocumentTemplates(nextTemplates)
-        )
-      );
-      this.documentTemplates.set(this.normalizeDocumentTemplates(nextTemplates));
-      if (created) {
-        this.selectExistingTemplate(created);
-      }
-      this.setStatus('Template saved.', 'success');
-    } catch {
-      this.setStatus('Could not save template.', 'error');
-    } finally {
-      this.creatingTemplate.set(false);
+    if (!enabled) return;
+    if (!this.manualTemplateSubject().trim()) {
+      this.manualTemplateSubject.set(`${this.documentLabel()} for {{customer_name}}`);
+    }
+    if (!this.manualTemplateBody().trim()) {
+      this.manualTemplateBody.set(`Hi {{customer_name}}, here is your ${this.documentLabelLower()} for {{vehicle_summary}}.`);
     }
   }
 
@@ -467,8 +423,9 @@ export default class InvoicesNewComponent {
 
   async sendQuote(): Promise<void> {
     if (this.sending()) return;
-    if (!this.canContinue()) {
-      this.setStatus('Complete all required steps before sending.', 'error');
+    const incomplete = ([1, 2, 3] as const).find(step => this.requirementForStep(step));
+    if (incomplete) {
+      this.showStep(incomplete);
       return;
     }
     const customer = this.selectedCustomer();
@@ -644,7 +601,7 @@ export default class InvoicesNewComponent {
       );
       this.businessTaxRate.set(this.normalizeTaxRate(taxRateValue));
       this.laborRates.set(normalizeLaborRates(laborRates));
-      this.documentTemplates.set(this.normalizeDocumentTemplates(documentTemplatesValue));
+      this.documentTemplates.set(normalizeDocumentTemplates(documentTemplatesValue));
       this.computeRecentLeadCustomers(customers);
       this.trySelectPendingCustomer();
     } catch {
@@ -770,42 +727,33 @@ export default class InvoicesNewComponent {
     return updated;
   }
 
-  private async maybeSaveManualTemplate(): Promise<void> {
-    if (!this.saveManualAsTemplate()) return;
-    if (this.selectedTemplate()) return;
-    if (this.creatingTemplate()) return;
-    const name = this.manualTemplateName().trim();
-    const subject = this.manualTemplateSubject().trim();
-    const body = this.manualTemplateBody().trim();
-    if (!name || !subject || !body) {
-      this.setStatus('Template name, subject, and body are required when saving a template.', 'error');
-      return;
-    }
-
-    this.creatingTemplate.set(true);
+  private async maybeSaveManualTemplate(): Promise<boolean> {
+    if (!this.savingNewTemplate()) return true;
     try {
       const newTemplate: DocumentTemplate = {
         id: `tmpl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        name,
+        name: this.manualTemplateName().trim(),
         documentType: this.documentType(),
-        subject,
-        body,
+        subject: this.manualTemplateSubject().trim(),
+        body: this.manualTemplateBody().trim(),
         partItemIds: [],
-        laborRateIds: []
+        laborRateIds: [],
+        lineItems: documentTemplateLines(this.quoteLineItems())
       };
-      const nextTemplates = [...this.documentTemplates(), newTemplate];
-      await firstValueFrom(
-        this.settingsApi.setValue<DocumentTemplate[]>(
-          BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY,
-          this.normalizeDocumentTemplates(nextTemplates)
-        )
-      );
-      this.documentTemplates.set(this.normalizeDocumentTemplates(nextTemplates));
+      const nextTemplates = normalizeDocumentTemplates([...this.documentTemplates(), newTemplate]);
+      await firstValueFrom(this.settingsApi.setValue(BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY, nextTemplates));
+      this.documentTemplates.set(nextTemplates);
+      this.selectedTemplateId.set(newTemplate.id);
+      this.selectedTemplateSubject.set(newTemplate.subject);
+      this.saveManualAsTemplate.set(false);
       this.setStatus('Template saved for later use.', 'success');
-    } catch {
-      this.setStatus('Could not save template.', 'error');
-    } finally {
-      this.creatingTemplate.set(false);
+      return true;
+    } catch (error) {
+      const message = error instanceof HttpErrorResponse && error.status === 403
+        ? 'You do not have permission to save this template. Uncheck the template option to continue with the draft.'
+        : 'Could not save the template. Try again, or uncheck the template option to continue with the draft.';
+      this.setStatus(message, 'error');
+      return false;
     }
   }
 
@@ -848,6 +796,12 @@ export default class InvoicesNewComponent {
 
   setInventoryQuery(value: string): void {
     this.inventoryQuery.set(String(value || ''));
+    this.inventoryPage.set(1);
+  }
+
+  private pickerPage<T>(items: T[], page: number): T[] {
+    const start = (page - 1) * this.pickerPageSize;
+    return items.slice(start, start + this.pickerPageSize);
   }
 
   addInventoryPart(item: InventoryItem): void {
@@ -878,12 +832,13 @@ export default class InvoicesNewComponent {
     return rate ? [line, this.recalculateLine(laborRateLine(rate, this.businessTaxRate(), line.id))] : [line];
   }
 
-  addManualLabor(): void {
+  addManualLine(type: InvoiceLineType): void {
     const line = this.recalculateLine({
       id: `li-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      type: 'labor',
+      type,
+      partStatus: type === 'part' ? 'out-of-stock' : undefined,
       code: '',
-      description: 'Labor',
+      description: type === 'part' ? 'Custom Part' : 'Labor',
       quantity: 1,
       unitPrice: 0,
       taxRate: this.businessTaxRate(),
@@ -904,17 +859,17 @@ export default class InvoicesNewComponent {
   private applyDocumentTemplatePrefill(template: DocumentTemplate): void {
     const inventoryById = new Map(this.inventoryItems().map(item => [String(item.id || '').trim(), item]));
     const laborById = new Map(this.laborRates().map(rate => [String(rate.id || '').trim(), rate]));
-    const lines: InvoiceLineItem[] = [];
+    const lines = restoreDocumentTemplateLines(template, new Set(inventoryById.keys())).map(line => this.recalculateLine(line));
 
-    for (const partId of template.partItemIds || []) {
-      const item = inventoryById.get(String(partId || '').trim());
-      if (!item) continue;
+    for (const partId of template.partItemIds) {
+      const item = inventoryById.get(partId);
+      if (!item || lines.some(line => line.relatedInventoryItemId === partId)) continue;
       lines.push(...this.catalogPartLines(item));
     }
 
-    for (const laborId of template.laborRateIds || []) {
-      const rate = laborById.get(String(laborId || '').trim());
-      if (!rate || lines.some(line => line.linkedPartLineId && line.code === rate.id)) continue;
+    for (const laborId of template.laborRateIds) {
+      const rate = laborById.get(laborId);
+      if (!rate || lines.some(line => line.type === 'labor' && line.code === rate.id)) continue;
       lines.push(this.recalculateLine(laborRateLine(rate, this.businessTaxRate())));
     }
 
@@ -951,35 +906,6 @@ export default class InvoicesNewComponent {
       })
     );
     this.clearStatus();
-  }
-
-  private normalizeDocumentTemplates(value: unknown): DocumentTemplate[] {
-    const source = Array.isArray(value) ? value : [];
-    return source
-      .map((item, index) => {
-        const row = item && typeof item === 'object' ? (item as Partial<DocumentTemplate>) : null;
-        if (!row) return null;
-        const id = String(row.id || '').trim() || `tmpl-${Date.now()}-${index}`;
-        const name = String(row.name || '').trim();
-        if (!name) return null;
-        const typeRaw = String(row.documentType || '').trim().toLowerCase();
-        const documentType: DocumentTemplateType =
-          typeRaw === 'invoice' ? 'invoice' : typeRaw === 'both' ? 'both' : 'quote';
-        return {
-          id,
-          name,
-          documentType,
-          subject: String(row.subject || '').trim() || 'Quote for {{customer_name}}',
-          body: String(row.body || '').trim() || '<p>Hi {{customer_name}},</p><p>Here is your quote for {{vehicle_summary}}.</p>',
-          partItemIds: Array.isArray(row.partItemIds)
-            ? row.partItemIds.map(idValue => String(idValue || '').trim()).filter(Boolean)
-            : [],
-          laborRateIds: Array.isArray(row.laborRateIds)
-            ? row.laborRateIds.map(idValue => String(idValue || '').trim()).filter(Boolean)
-            : []
-        };
-      })
-      .filter((item): item is DocumentTemplate => !!item);
   }
 
   private seedTargetsFromCustomer(customer: Customer): void {
@@ -1798,6 +1724,33 @@ export default class InvoicesNewComponent {
     const hasEmail = this.sendEmail() && this.selectedEmailTargets().length > 0;
     const hasSms = this.sendSms() && this.selectedPhoneTargets().length > 0;
     return hasEmail || hasSms;
+  }
+
+  private requirementForStep(step: WizardStep): string {
+    if (step === 1) {
+      if (this.hasSelectedCustomer()) return '';
+      return this.customerSelectionLoading() ? 'Loading customers...' : 'Select a customer to continue.';
+    }
+    if (step === 2) {
+      const hasBody = !!this.manualTemplateBody().trim();
+      if (this.savingNewTemplate()) {
+        const missing = [
+          !this.manualTemplateName().trim() ? 'template name' : '',
+          !this.manualTemplateSubject().trim() ? 'subject' : '',
+          !hasBody ? 'message' : ''
+        ].filter(Boolean);
+        return missing.length ? `Required to save as a template: ${missing.join(', ')}.` : '';
+      }
+      return this.selectedTemplate() || hasBody || this.quoteLineItems().length
+        ? ''
+        : 'Select a template, enter a message, or add a part or labor line.';
+    }
+    if (step === 3 && !this.deliverySelectionValid()) {
+      return this.availableEmailTargets().length || this.availablePhoneTargets().length
+        ? 'Select at least one email address or phone number for delivery.'
+        : 'The selected customer needs an email address or phone number for delivery.';
+    }
+    return '';
   }
 
   private formatAddressHtml(address: string): string {

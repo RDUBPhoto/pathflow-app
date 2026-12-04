@@ -570,7 +570,7 @@
             <form class="brand-rule-editor" (ngSubmit)="saveBrand(draft)">
               <h3>{{ draft.id ? 'Edit brand rule' : 'New brand rule' }}</h3>
               <label class="sourcing-field">
-                <span>Brand name</span>
+                <span>Brand name <span class="app-field-required" aria-hidden="true">Required</span></span>
                 <input class="form-control" name="brandName" maxlength="100" required [ngModel]="draft.name" (ngModelChange)="patchBrand({ name: $event })">
               </label>
               <label class="sourcing-check"><input type="checkbox" name="directOnly" [ngModel]="draft.directOnly" (ngModelChange)="patchBrand({ directOnly: $event })">
@@ -578,8 +578,8 @@
               </label>
               @if (draft.directOnly) {
                 <label class="sourcing-field">
-                  <span>Manufacturer</span>
-                  <select class="form-select" name="manufacturer" [ngModel]="draft.manufacturerVendorId" (ngModelChange)="patchBrand({ manufacturerVendorId: $event })">
+                  <span>Manufacturer <span class="app-field-required" aria-hidden="true">Required</span></span>
+                  <select class="form-select" name="manufacturer" required [ngModel]="draft.manufacturerVendorId" (ngModelChange)="patchBrand({ manufacturerVendorId: $event })">
                     <option value="">Choose manufacturer</option>
                     @for (vendor of activeVendors(); track vendor.id) {
                       <option [value]="vendor.id">{{ vendor.name }}</option>

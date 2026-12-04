@@ -271,7 +271,7 @@
                 Build templates that can auto-prefill parts and labor lines in the Quote/Invoice wizard.
               </div>
               <div class="sms-actions">
-                <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addDocumentTemplate()">
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="documentTemplatesLoading()" (click)="addDocumentTemplate()">
                   <ui-icon slot="start" name="plus"></ui-icon>
                   Add Template
                 </button>
@@ -313,6 +313,21 @@
                           [placeholder]="'<p>Hi {{customer_name}},</p><p>Here is your quote for {{vehicle_summary}}.</p>'">
                         </ui-textarea>
                       </div>
+                      @if (template.lineItems.length) {
+                        <div class="template-catalog-preset-head">Saved Line Items</div>
+                        <div class="template-saved-lines">
+                          @for (line of template.lineItems; track line.id) {
+                            <div class="template-saved-line">
+                              <ui-input class="template-line-description" [label]="line.type === 'part' ? 'Part' : 'Labor'" [(ngModel)]="line.description"></ui-input>
+                              <ui-input label="Quantity" type="number" min="0" step="any" [(ngModel)]="line.quantity"></ui-input>
+                              <ui-input label="Unit price" type="number" min="0" step="0.01" [(ngModel)]="line.unitPrice"></ui-input>
+                              <button class="btn ui-button btn-icon btn-ghost-danger" type="button"
+                                [attr.aria-label]="'Remove ' + (line.description || line.type)" title="Remove saved line"
+                                (click)="removeSavedTemplateLine(template, line.id)"><ui-icon name="trash"></ui-icon></button>
+                            </div>
+                          }
+                        </div>
+                      }
                       <div class="template-catalog-preset-head">Prefill Parts</div>
                       <input
                         class="form-control template-catalog-search"
@@ -322,12 +337,13 @@
                         (input)="setTemplateInventoryQuery($any($event.target).value)" />
                       <div class="template-checkbox-list">
                         @for (item of filteredInventoryForTemplates(); track trackInventoryItem($index, item)) {
+                          @let saved = hasSavedTemplatePart(template, item.id);
                           <label class="template-checkbox-item">
                             <input class="form-check-input"
                               type="checkbox"
-                              [checked]="isPartSelected(template, item.id)"
+                              [checked]="saved || isPartSelected(template, item.id)" [disabled]="saved"
                               (change)="toggleTemplatePart(template.id, item.id, $any($event.target).checked)" />
-                            <span>{{ item.name }} <small>({{ item.sku || 'No SKU' }})</small></span>
+                            <span>{{ item.name }} <small>({{ item.sku || 'No SKU' }}){{ saved ? ' · Saved line' : '' }}</small></span>
                           </label>
                         }
                       </div>
@@ -335,12 +351,13 @@
                       @if (laborRates.length) {
                         <div class="template-checkbox-list">
                           @for (rate of laborRates; track trackLaborRate($index, rate)) {
+                            @let saved = hasSavedTemplateLabor(template, rate.id);
                             <label class="template-checkbox-item">
                               <input class="form-check-input"
                                 type="checkbox"
-                                [checked]="isLaborSelected(template, rate.id)"
+                                [checked]="saved || isLaborSelected(template, rate.id)" [disabled]="saved"
                                 (change)="toggleTemplateLabor(template.id, rate.id, $any($event.target).checked)" />
-                              <span>{{ rate.name }} <small>({{ rate.price | currency:'USD':'symbol':'1.2-2' }})</small></span>
+                              <span>{{ rate.name }} <small>({{ rate.price | currency:'USD':'symbol':'1.2-2' }}){{ saved ? ' · Saved line' : '' }}</small></span>
                             </label>
                           }
                         </div>
@@ -355,7 +372,7 @@
               }
             </div>
             <div class="sms-actions">
-              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="laborRatesLoading()" (click)="saveBusinessProfile()">
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="laborRatesLoading() || documentTemplatesLoading()" (click)="saveBusinessProfile()">
                 <ui-icon slot="start" name="device-floppy"></ui-icon>
                 Save Business Profile
               </button>
@@ -1551,12 +1568,12 @@
                 </div>
                 <div class="sms-form">
                   <div class="ui-item" [class.setup-invalid]="showSectionSetupError('email') && !emailTemplateName.trim()">
-                    <span class="ui-label">Template name</span>
-                    <ui-input aria-label="Template name" [(ngModel)]="emailTemplateName" placeholder="Appointment follow-up"></ui-input>
+                    <span class="ui-label">Template name <span class="app-field-required">Required</span></span>
+                    <ui-input aria-label="Template name" required [(ngModel)]="emailTemplateName" placeholder="Appointment follow-up"></ui-input>
                   </div>
                   <div class="ui-item" [class.setup-invalid]="showSectionSetupError('email') && !emailTemplateSubject.trim()">
-                    <span class="ui-label">Subject</span>
-                    <ui-input aria-label="Subject" [(ngModel)]="emailTemplateSubject" placeholder="Your service update"></ui-input>
+                    <span class="ui-label">Subject <span class="app-field-required">Required</span></span>
+                    <ui-input aria-label="Subject" required [(ngModel)]="emailTemplateSubject" placeholder="Your service update"></ui-input>
                   </div>
                   <div class="sms-actions">
                     <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="insertEmailMergeTag('{{customer_name}}', 'subject')">
@@ -1564,8 +1581,8 @@
                     </button>
                   </div>
                   <div class="ui-item" [class.setup-invalid]="showSectionSetupError('email') && !emailTemplateBody.trim()">
-                    <span class="ui-label">HTML body</span>
-                    <ui-textarea aria-label="HTML body"
+                    <span class="ui-label">HTML body <span class="app-field-required">Required</span></span>
+                    <ui-textarea aria-label="HTML body" required
                       class="email-template-code"
                       [(ngModel)]="emailTemplateBody"
                       [autoGrow]="true"

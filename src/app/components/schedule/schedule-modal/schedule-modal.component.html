@@ -68,8 +68,8 @@
 
       @if (editorBlocked()) {
         <div class="ui-item">
-          <span class="ui-label">Block label</span>
-          <ui-input aria-label="Block label" [ngModel]="editorTitle()" (ngModelChange)="editorTitle.set($event)"></ui-input>
+          <span class="ui-label">Block label <span class="app-field-required">Required</span></span>
+          <ui-input aria-label="Block label" required [ngModel]="editorTitle()" (ngModelChange)="editorTitle.set($event)"></ui-input>
         </div>
       }
       @if (editorBlocked() && !editorTitle().trim()) {
@@ -80,16 +80,16 @@
 
       <div class="appointment-times">
         <div class="ui-item">
-          <span class="ui-label">Start</span>
-          <ui-input aria-label="Start"
+          <span class="ui-label">Start <span class="app-field-required">Required</span></span>
+          <ui-input aria-label="Start" required
             type="datetime-local"
             [ngModel]="editorStart()"
             (ngModelChange)="setEditorTime('start', $event)">
           </ui-input>
         </div>
         <div class="ui-item">
-          <span class="ui-label">End</span>
-          <ui-input aria-label="End"
+          <span class="ui-label">End <span class="app-field-required">Required</span></span>
+          <ui-input aria-label="End" required
             type="datetime-local"
             [ngModel]="editorEnd()"
             (ngModelChange)="setEditorTime('end', $event)">
@@ -98,7 +98,7 @@
       </div>
 
       <fieldset class="bay-picker">
-        <legend>Lift / Bay</legend>
+        <legend>Lift / Bay <span class="app-field-required" aria-hidden="true">Required</span></legend>
         <div class="bay-options">
           @for (bay of editorBays(); track bay.id) {
             <label class="bay-option" [class.open]="bay.status === 'Open'">

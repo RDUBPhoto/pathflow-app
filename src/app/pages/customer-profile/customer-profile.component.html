@@ -171,16 +171,16 @@
         <div class="form-grid contact-grid">
           <div class="contact-row contact-row-name">
             <div class="ui-item">
-              <span class="ui-label">First Name *</span>
-              <ui-input aria-label="First Name *" [(ngModel)]="firstName"></ui-input>
+              <span class="ui-label">First Name <span class="app-field-required">Required</span></span>
+              <ui-input aria-label="First Name" required [(ngModel)]="firstName"></ui-input>
             </div>
 
             <div class="ui-item">
-              <span class="ui-label">Last Name *</span>
-              <ui-input aria-label="Last Name *" [(ngModel)]="lastName"></ui-input>
+              <span class="ui-label">Last Name</span>
+              <ui-input aria-label="Last Name" [(ngModel)]="lastName"></ui-input>
             </div>
           </div>
-          @if (showInlineValidation() && !firstName.trim()) {
+          @if (hasCustomerChanges() && !firstName.trim()) {
             <div class="field-error">
               A customer name is required.
             </div>
@@ -188,8 +188,8 @@
 
           <div class="contact-row contact-row-single">
             <div class="ui-item">
-              <span class="ui-label">Phone *</span>
-              <ui-input aria-label="Phone *" [ngModel]="phone" (ngModelChange)="onPrimaryPhoneInput($event)" placeholder="(555) 555-5555"></ui-input>
+              <span class="ui-label">Phone <span class="app-field-required">Required</span></span>
+              <ui-input aria-label="Phone" required [ngModel]="phone" (ngModelChange)="onPrimaryPhoneInput($event)" placeholder="(555) 555-5555"></ui-input>
             </div>
             @if (!showSecondaryPhone) {
               <button
@@ -202,7 +202,7 @@
               </button>
             }
           </div>
-          @if (showInlineValidation() && !isPhoneValid()) {
+          @if (hasCustomerChanges() && !isPhoneValid()) {
             <div class="field-error">Enter a valid phone number.</div>
           }
 
@@ -222,8 +222,8 @@
 
           <div class="contact-row contact-row-single">
             <div class="ui-item">
-              <span class="ui-label">Email *</span>
-              <ui-input aria-label="Email *" [(ngModel)]="email" type="email"></ui-input>
+              <span class="ui-label">Email</span>
+              <ui-input aria-label="Email" [(ngModel)]="email" type="email"></ui-input>
             </div>
             @if (!showSecondaryEmail) {
               <button
@@ -236,7 +236,7 @@
               </button>
             }
           </div>
-          @if (showInlineValidation() && !isEmailValid()) {
+          @if (hasCustomerChanges() && !isEmailValid()) {
             <div class="field-error">Enter a valid email address.</div>
           }
 

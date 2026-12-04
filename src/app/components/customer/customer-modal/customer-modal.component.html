@@ -18,28 +18,28 @@
     <div style="display:grid; gap:12px; grid-template-columns: repeat(auto-fit,minmax(240px,1fr));">
       <div class="ui-item">
         <span class="ui-label">First Name *</span>
-        <ui-input aria-label="First Name *" [ngModel]="firstName()" (ngModelChange)="onFirstChange($event)"></ui-input>
+        <ui-input aria-label="First Name *" required [ngModel]="firstName()" (ngModelChange)="onFirstChange($event)"></ui-input>
         @if (showErrors() && !firstName().trim()) {
           <span class="text-secondary ui-note text-danger" slot="helper">Required</span>
         }
       </div>
       <div class="ui-item">
         <span class="ui-label">Last Name{{ mode() === 'lead' ? ' (optional)' : ' *' }}</span>
-        <ui-input [aria-label]="mode() === 'lead' ? 'Last Name' : 'Last Name *'" [ngModel]="lastName()" (ngModelChange)="onLastChange($event)"></ui-input>
+        <ui-input [aria-label]="mode() === 'lead' ? 'Last Name' : 'Last Name *'" [required]="mode() !== 'lead'" [ngModel]="lastName()" (ngModelChange)="onLastChange($event)"></ui-input>
         @if (showErrors() && mode() !== 'lead' && !lastName().trim()) {
           <span class="text-secondary ui-note text-danger" slot="helper">Required</span>
         }
       </div>
       <div class="ui-item">
         <span class="ui-label">Phone *</span>
-        <ui-input aria-label="Phone *" [ngModel]="phone()" (ngModelChange)="onPhoneInput($event)"></ui-input>
+        <ui-input aria-label="Phone *" required [ngModel]="phone()" (ngModelChange)="onPhoneInput($event)"></ui-input>
         @if (showErrors() && !phoneValid()) {
           <span class="text-secondary ui-note text-danger" slot="helper">Enter a valid phone</span>
         }
       </div>
       <div class="ui-item">
         <span class="ui-label">Email{{ mode() === 'lead' ? ' (optional)' : ' *' }}</span>
-        <ui-input [aria-label]="mode() === 'lead' ? 'Email' : 'Email *'" [ngModel]="email()" (ngModelChange)="onEmailChange($event)"></ui-input>
+        <ui-input [aria-label]="mode() === 'lead' ? 'Email' : 'Email *'" [required]="mode() !== 'lead'" [ngModel]="email()" (ngModelChange)="onEmailChange($event)"></ui-input>
         @if ((showErrors() || (mode() === 'lead' && email().trim())) && !emailValid()) {
           <span class="text-secondary ui-note text-danger" slot="helper">Enter a valid email</span>
         }
@@ -214,6 +214,9 @@
 
 </div>
 <footer class="ui-footer modal-form-footer">
+  @if (!loading() && !loadingForm() && saveRequirement(); as requirement) {
+    <p class="app-form-requirement px-3 pt-2" role="status">{{ requirement }}</p>
+  }
   <div class="ui-toolbar">
     <div class="modal-footer-row">
       <div class="modal-footer-right">

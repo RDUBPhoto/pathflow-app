@@ -110,8 +110,8 @@
                   </app-vendor-picker>
                 } @else if (supplierOptions(); as vendors) {
                   <label class="native-field">
-                    <span>Allowed Supplier</span>
-                    <select class="form-select" [ngModel]="canSubmitDraft() ? order.vendorId : ''"
+                    <span>Allowed Supplier <span class="app-field-required" aria-hidden="true">Required</span></span>
+                    <select class="form-select" required [ngModel]="canSubmitDraft() ? order.vendorId : ''"
                       [disabled]="saving() || !vendors.length" (ngModelChange)="selectAllowedVendor(order, $event)">
                       <option value="" disabled>{{ vendors.length ? 'Choose a supplier' : 'No common supplier' }}</option>
                       @for (vendor of vendors; track vendor.id) {

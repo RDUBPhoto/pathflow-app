@@ -74,6 +74,18 @@ app-internal-shell .page-pane > router-outlet + * {
 .ui-item { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .75rem; padding: .5rem 0; min-width: 0; }
 .ui-item > .ui-label:first-child { flex-basis: 100%; font-size: .875rem; font-weight: 500; }
 .ui-item > [slot="end"] { margin-inline-start: auto; }
+.app-field-required {
+  margin-inline-start: .35rem;
+  color: var(--app-text-muted);
+  font-size: .75rem;
+  font-weight: 400;
+}
+.app-form-requirement {
+  margin: 0;
+  color: var(--app-text-muted);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
 button.ui-item { width: 100%; padding: .45rem .75rem; text-align: start; }
 button.ui-item > .ui-label:first-child { flex-basis: auto; }
 .ui-list { display: block; }

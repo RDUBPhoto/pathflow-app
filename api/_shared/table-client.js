@@ -8,6 +8,7 @@ try {
 }
 
 const SQL_ENTITY_TABLE = "PathflowEntities";
+const SQL_WRITE_TIMESTAMP = Symbol("sql-write-timestamp");
 const SQL_TENANT_MAP_TABLE = asString(process.env.SQL_TENANT_MAP_TABLE || "TenantSqlDatabases") || "TenantSqlDatabases";
 const GLOBAL_SQL_TABLES = new Set([
   "authchallenges",
@@ -580,7 +581,13 @@ function buildEntity(row) {
       ? row.updated_at.toISOString()
       : asString(row.updated_at) || asString(entity.timestamp);
   if (ts) entity.timestamp = ts;
+  // Keep all SQL fractional digits for conditional writes, without saving the token in entity JSON.
+  if (row.write_timestamp) Object.defineProperty(entity, SQL_WRITE_TIMESTAMP, { value: row.write_timestamp });
   return entity;
+}
+
+function entityWriteTimestamp(entity) {
+  return entity[SQL_WRITE_TIMESTAMP] || entity.timestamp;
 }
 
 function tokenizeFilter(input) {
@@ -947,7 +954,8 @@ class SqlEntityTableClient {
         request.input("partitionKey", sql.NVarChar(128), asString(partitionKey));
         request.input("rowKey", sql.NVarChar(256), asString(rowKey));
         return request.query(`
-SELECT TOP 1 partition_key, row_key, entity_json, updated_at
+SELECT TOP 1 partition_key, row_key, entity_json, updated_at,
+       CONVERT(varchar(33), updated_at, 126) AS write_timestamp
 FROM dbo.${SQL_ENTITY_TABLE}
 WHERE table_name = @tableName
   AND partition_key = @partitionKey
@@ -1046,6 +1054,7 @@ VALUES (@tableName, @partitionKey, @rowKey, @entityJson, SYSUTCDATETIME());
 
   async replaceIfRevision(entity, expectedRevision, expectedTimestamp) {
     const { partitionKey, rowKey } = entity;
+    const timestamp = expectedTimestamp instanceof Date ? expectedTimestamp.toISOString() : asString(expectedTimestamp);
     const result = await withRecoveredPool(
       () => this.resolvePoolForPartitionKey(partitionKey),
       async pool => {
@@ -1055,14 +1064,14 @@ VALUES (@tableName, @partitionKey, @rowKey, @entityJson, SYSUTCDATETIME());
         request.input("rowKey", sql.NVarChar(256), rowKey);
         request.input("entityJson", sql.NVarChar(sql.MAX), JSON.stringify(entity));
         request.input("revision", sql.NVarChar(64), expectedRevision ?? null);
-        request.input("expectedTimestamp", sql.DateTime2(3), expectedTimestamp ? new Date(expectedTimestamp) : null);
+        request.input("expectedTimestamp", sql.NVarChar(33), timestamp.replace(/Z$/i, "") || null);
         return request.query(`
 UPDATE dbo.${SQL_ENTITY_TABLE}
 SET entity_json = @entityJson, updated_at = SYSUTCDATETIME()
 WHERE table_name = @tableName AND partition_key = @partitionKey AND row_key = @rowKey
   AND (JSON_VALUE(entity_json, '$.revision') = @revision
     OR (@revision IS NULL AND JSON_VALUE(entity_json, '$.revision') IS NULL))
-  AND (@expectedTimestamp IS NULL OR updated_at = @expectedTimestamp);
+  AND (@expectedTimestamp IS NULL OR updated_at = CONVERT(datetime2(7), @expectedTimestamp, 126));
         `);
       }
     );
@@ -1108,7 +1117,8 @@ WHERE table_name = @tableName
             request.input(parameter.name, sql.NVarChar(Math.max(parameter.length, parameter.value.length)), parameter.value);
           }
           return request.query(`
-SELECT partition_key, row_key, entity_json, updated_at
+SELECT partition_key, row_key, entity_json, updated_at,
+       CONVERT(varchar(33), updated_at, 126) AS write_timestamp
 FROM dbo.${SQL_ENTITY_TABLE}
 WHERE table_name = @tableName
   AND ${predicate.clause}
@@ -1151,6 +1161,7 @@ module.exports = {
     });
   },
   TableClient: TableClientProxy,
+  entityWriteTimestamp,
   isSqlBackendEnabled: shouldUseSqlBackend,
   ensureTenantSqlDatabase,
   getTenantSqlDatabase: getTenantMappedDatabaseName,

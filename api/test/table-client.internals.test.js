@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const tableClientModule = require("../_shared/table-client");
+const { updateSourcingFields } = require("../_shared/inventory-sourcing");
 
 const {
   sanitizeTenantId,
@@ -12,7 +13,8 @@ const {
   getConnectionStringDatabase,
   setConnectionStringDatabase,
   cloneSqlConfigWithDatabase,
-  catalogDatabaseName
+  catalogDatabaseName,
+  SqlEntityTableClient
 } = tableClientModule._internals;
 
 test("sanitizeTenantId normalizes and strips unsupported characters", () => {
@@ -102,4 +104,55 @@ test("catalogDatabaseName prefers explicit catalog env override", () => {
   else process.env.SQL_USER = originalUser;
   if (originalPassword === undefined) delete process.env.SQL_PASSWORD;
   else process.env.SQL_PASSWORD = originalPassword;
+});
+
+test("SQL sourcing writes use the full database timestamp and reject genuinely changed rows", async () => {
+  const client = new SqlEntityTableClient("inventoryitems");
+  const version = "2026-12-04T18:12:13.4567890";
+  let storedVersion = version;
+  let entity = { name: "Control arm", unitCost: 79, price: 125, onHand: 4, brandId: "" };
+  client.resolvePoolForPartitionKey = async () => ({
+    request() {
+      const params = {};
+      return {
+        input(name, _type, value) { params[name] = value; },
+        async query(query) {
+          assert.equal(params.tableName, "inventoryitems");
+          assert.equal(params.partitionKey, "shop-a");
+          assert.equal(params.rowKey, "arm");
+          if (query.includes("SELECT TOP 1")) {
+            assert.match(query, /CONVERT\(varchar\(33\), updated_at, 126\) AS write_timestamp/);
+            return { recordset: [{
+              partition_key: "shop-a", row_key: "arm", entity_json: JSON.stringify(entity),
+              updated_at: new Date(storedVersion + "Z"), write_timestamp: storedVersion
+            }] };
+          }
+          assert.match(query, /updated_at = CONVERT\(datetime2\(7\), @expectedTimestamp, 126\)/);
+          if (params.expectedTimestamp !== storedVersion || params.revision !== (entity.revision ?? null)) {
+            return { rowsAffected: [0] };
+          }
+          entity = JSON.parse(params.entityJson);
+          return { rowsAffected: [1] };
+        }
+      };
+    }
+  });
+
+  const original = await client.getEntity("shop-a", "arm");
+  assert.equal(original.timestamp, "2026-12-04T18:12:13.456Z");
+  assert.equal(tableClientModule.entityWriteTimestamp(original), version);
+  await updateSourcingFields(client, original, { brandId: "brand-a" });
+  assert.equal(entity.brandId, "brand-a");
+  assert.equal(entity.price, 125);
+  assert.equal(entity.unitCost, 79);
+  assert.equal(entity.onHand, 4);
+  assert.ok(entity.revision);
+  assert.ok(!JSON.stringify(entity).includes(version));
+
+  const stale = await client.getEntity("shop-a", "arm");
+  storedVersion = "2026-12-04T18:12:13.4567891";
+  entity.price = 135;
+  await assert.rejects(updateSourcingFields(client, stale, { brandId: "brand-b" }), { statusCode: 409 });
+  assert.equal(entity.brandId, "brand-a");
+  assert.equal(entity.price, 135);
 });

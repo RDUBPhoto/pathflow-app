@@ -1,4 +1,4 @@
-const { TableClient } = require("./table-client");
+const { TableClient, entityWriteTimestamp } = require("./table-client");
 const { randomUUID } = require("crypto");
 
 const text = value => String(value ?? "").trim();
@@ -191,7 +191,7 @@ async function createIfAbsent(client, entity) {
 async function updateSourcingFields(client, entity, fields) {
   if (typeof client.replaceIfRevision === "function") {
     const saved = await client.replaceIfRevision(
-      { ...entity, ...fields, revision: randomUUID() }, entity.revision, entity.timestamp
+      { ...entity, ...fields, revision: randomUUID() }, entity.revision, entityWriteTimestamp(entity)
     );
     if (!saved) throw sourcingError("This record changed. Reload it and try again.", 409);
     return;

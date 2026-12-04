@@ -22,7 +22,7 @@
             class="admin-section-btn"
             [class.active]="activeSection() === section.key"
             [class.needs-setup]="sectionHasPending(section.key)"
-            (click)="setActiveSection(section.key)">
+            (click)="selectSection(section.key)">
             <ui-icon [name]="section.icon"></ui-icon>
             <span class="admin-section-copy">
               <span class="label">{{ section.label }}</span>
@@ -200,43 +200,71 @@
                 @if (socialLinksError) { <div class="branding-help error" role="alert">{{ socialLinksError }}</div> }
               </form>
             </div>
-            <div class="settings-subsection">
-              <div class="email-section-title">Labor Rates Catalog</div>
-              <div class="sms-help">
-                Add labor line presets used in Quotes/Invoices (examples: Alignment, Tire disposal fee, Mount &amp; Balance Tires).
-              </div>
+            <section class="settings-subsection labor-catalog" aria-labelledby="labor-catalog-title">
+              <header class="labor-catalog-header">
+                <h3 class="email-section-title labor-catalog-title" id="labor-catalog-title">Labor Rates Catalog</h3>
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="laborRatesLoading()" (click)="addLaborRate()">
+                  <ui-icon name="plus"></ui-icon>
+                  Add Labor Rate
+                </button>
+              </header>
               <div class="labor-rates-list">
-                @for (rate of laborRates; track rate; let i = $index) {
+                @for (rate of laborRates; track rate.id) {
                   <div class="labor-rate-row">
-                    <div class="ui-item">
-                      <span class="ui-label">Labor Name</span>
-                      <ui-input aria-label="Labor Name" [(ngModel)]="rate.name" placeholder="Alignment"></ui-input>
+                    <ui-input class="labor-rate-name" label="Labor Name" [(ngModel)]="rate.name" placeholder="Alignment"></ui-input>
+                    <ui-input label="Default Price" type="number" min="0" step="0.01" [(ngModel)]="rate.price" placeholder="150.00"></ui-input>
+                    <ui-input label="Default Cost" type="number" min="0" step="0.01" [(ngModel)]="rate.cost" placeholder="60.00"></ui-input>
+                    <div class="labor-rate-actions">
+                      <label class="labor-rate-check">
+                        <input class="form-check-input" type="checkbox" [(ngModel)]="rate.taxable" />
+                        <span>Taxable</span>
+                      </label>
+                      <label class="labor-rate-check">
+                        <input class="form-check-input" type="checkbox"
+                          [checked]="!!rate.linkedPartItemId || editingLaborPartId === rate.id"
+                          (change)="toggleLaborPart(rate, $any($event.target).checked)" />
+                        <span>Link to a part</span>
+                      </label>
+                      <button class="btn ui-button btn-icon btn-ghost-danger labor-rate-remove" type="button"
+                        [attr.aria-label]="'Remove labor rate' + (rate.name ? ': ' + rate.name : '')"
+                        title="Remove labor rate" (click)="removeLaborRate(rate.id)">
+                        <ui-icon name="trash"></ui-icon>
+                      </button>
                     </div>
-                    <div class="ui-item">
-                      <span class="ui-label">Default Price</span>
-                      <ui-input aria-label="Default Price" type="number" min="0" step="0.01" [(ngModel)]="rate.price" placeholder="150.00"></ui-input>
-                    </div>
-                    <div class="ui-item">
-                      <span class="ui-label">Default Cost</span>
-                      <ui-input aria-label="Default Cost" type="number" min="0" step="0.01" [(ngModel)]="rate.cost" placeholder="60.00"></ui-input>
-                    </div>
-                    <div class="ui-item labor-taxable-item">
-                      <ui-checkbox slot="start" [(ngModel)]="rate.taxable"></ui-checkbox>
-                      <span class="ui-label">Taxable</span>
-                    </div>
-                    <button class="btn ui-button btn-ghost-danger" type="button" (click)="removeLaborRate(rate.id)" [disabled]="laborRates.length <= 0">
-                      <ui-icon name="trash"></ui-icon>
-                    </button>
+                    @if (rate.linkedPartItemId || editingLaborPartId === rate.id) {
+                      <div class="labor-part-link">
+                        @if (rate.linkedPartItemId) {
+                          <div class="labor-part-link-header">
+                            <ui-icon name="link" aria-hidden="true"></ui-icon>
+                            <span class="labor-part-label">{{ laborPartLabel(rate) }}</span>
+                            @if (editingLaborPartId !== rate.id) {
+                              <button class="btn ui-button btn-ghost-primary btn-sm" type="button" (click)="editLaborPart(rate)">Edit</button>
+                            }
+                          </div>
+                        }
+                        @if (editingLaborPartId === rate.id) {
+                          <div class="labor-part-search">
+                            <ui-input aria-label="Search parts to link" type="search" placeholder="Part name, SKU, or vendor" [(ngModel)]="laborPartQuery"></ui-input>
+                            <button class="btn ui-button btn-outline-secondary btn-sm" type="button" (click)="closeLaborPartPicker()">Cancel</button>
+                          </div>
+                          <div class="labor-part-results" aria-label="Catalog parts">
+                            @for (item of laborPartResults(); track item.id) {
+                              @let alreadyLinked = laborPartAlreadyLinked(rate, item);
+                              <button class="labor-part-result" type="button" (click)="selectLaborPart(rate, item)" [disabled]="alreadyLinked">
+                                <span>{{ item.name }}</span>
+                                <small>{{ item.sku || 'No SKU' }}{{ item.vendor ? ' · ' + item.vendor : '' }}{{ alreadyLinked ? ' · Already linked' : '' }}</small>
+                              </button>
+                            } @empty {
+                              <span class="sms-help">No matching catalog parts.</span>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
                   </div>
                 }
-                <div class="sms-actions">
-                  <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLaborRate()">
-                    <ui-icon slot="start" name="plus"></ui-icon>
-                    Add Labor Rate
-                  </button>
-                </div>
               </div>
-            </div>
+            </section>
             <div class="settings-subsection">
               <div class="email-section-title">Quote/Invoice Template Management</div>
               <div class="sms-help">
@@ -327,7 +355,7 @@
               }
             </div>
             <div class="sms-actions">
-              <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="saveBusinessProfile()">
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="laborRatesLoading()" (click)="saveBusinessProfile()">
                 <ui-icon slot="start" name="device-floppy"></ui-icon>
                 Save Business Profile
               </button>
@@ -595,60 +623,106 @@
               <div class="sms-feedback error" role="alert">{{ usersError }}</div>
             }
             <div class="user-list">
-              @for (user of users(); track user) {
-                <div class="user-row">
-                  <div class="user-main">
-                    <div>
+              @for (user of users(); track user.id) {
+                <article class="user-row" [attr.aria-label]="user.name">
+                  <div class="user-row-summary">
+                    <div class="user-main">
                       <div class="name">{{ user.name }}</div>
                       <div class="meta">{{ user.email }}</div>
+                      @if (user.accountRestriction) {
+                        <div class="meta">{{ userAccountRestrictionLabel(user) }}</div>
+                      }
                     </div>
-                    @if (user.role !== 'admin') {
-                      <div class="area-access-grid">
-                        @for (area of appAreaAccessOptions; track area) {
+                    <div class="badges">
+                      <span class="ui-badge" uiBadge [color]="user.role === 'admin' ? 'warning' : 'medium'">{{ user.role | titlecase }}</span>
+                      @if (user.technician && user.role === 'user') {
+                        <span class="ui-badge" uiBadge color="medium">Technician</span>
+                      }
+                      <span class="ui-badge" uiBadge [color]="user.status === 'active' ? 'success' : (user.status === 'disabled' ? 'danger' : 'tertiary')">
+                        {{ user.status === 'disabled' ? 'Deactivated' : user.status }}
+                      </span>
+                      @if (canEditUserAccess(user)) {
+                        <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="editUserAccess(user)"
+                          [disabled]="userAccessSaving()" [attr.aria-expanded]="userAccessDraft()?.email === user.email">
+                          <ui-icon name="shield-check"></ui-icon> Edit access
+                        </button>
+                      }
+                      @if (!user.accountRestriction) {
+                        @if (user.status === 'invited') {
+                          <button class="btn ui-button btn-ghost-primary btn-sm" type="button" (click)="resendInvite(user)" [disabled]="!!invitationEmailSending() || userAccessSaving()">
+                            {{ invitationEmailSending() === user.email ? 'Sending…' : 'Resend invite' }}
+                          </button>
+                        } @else if (user.status === 'active') {
+                          <button class="btn ui-button btn-ghost-primary btn-sm" type="button" (click)="resetUserPassword(user)" [disabled]="userAccessSaving()">
+                            Reset password
+                          </button>
+                        }
+                        @if (user.status === 'disabled') {
+                          <button class="btn ui-button btn-primary btn-sm" type="button" (click)="reactivateUser(user)" [disabled]="userAccessSaving()">
+                            <ui-icon name="circle-check"></ui-icon> Reactivate
+                          </button>
+                        } @else {
+                          <button class="btn ui-button btn-ghost-danger btn-sm" type="button" (click)="openUserAccountConfirmation(user, 'deactivate')" [disabled]="userAccessSaving() || !!invitationEmailSending()">
+                            Deactivate
+                          </button>
+                        }
+                        <button class="btn ui-button btn-ghost-danger btn-sm" type="button" (click)="openUserAccountConfirmation(user, 'delete')" [disabled]="userAccessSaving() || !!invitationEmailSending()"
+                          aria-label="Delete user" title="Delete user">
+                          <ui-icon name="trash"></ui-icon>
+                        </button>
+                      }
+                    </div>
+                  </div>
+                  @if (userAccessDraft(); as draft) {
+                    @if (draft.email === user.email) {
+                      <form class="user-access-editor" (ngSubmit)="saveUserAccess(user)" aria-label="Edit user access">
+                        @if (!user.accountRestriction) {
+                          <label class="user-role-field">
+                            <span class="form-label">Access level</span>
+                            <select class="form-select" name="accessLevel" [ngModel]="draft.role"
+                              (ngModelChange)="updateUserAccessDraft({ role: $event })" [disabled]="userAccessSaving()">
+                              <option value="user">User</option>
+                              <option value="admin">Admin</option>
+                            </select>
+                          </label>
+                          @if (draft.role === 'user') {
+                            <fieldset class="user-area-access">
+                              <legend class="form-label">App permissions</legend>
+                              <div class="area-access-grid">
+                                @for (area of appAreaAccessOptions; track area.key) {
+                                  <label class="area-access-option">
+                                    <ui-checkbox [aria-label]="area.label"
+                                      [checked]="draft.areaAccess[area.key] !== false" [disabled]="userAccessSaving()"
+                                      (controlChange)="setUserAreaDraft(area.key, $event.detail.checked)">
+                                    </ui-checkbox>
+                                    <span>{{ area.label }}</span>
+                                  </label>
+                                }
+                              </div>
+                            </fieldset>
+                          } @else {
+                            <div class="area-access-admin-note">Admins have access to every app area.</div>
+                          }
+                        }
+                        @if (draft.role === 'user' && user.status !== 'disabled') {
                           <label class="area-access-option">
-                            <ui-checkbox
-                              [checked]="userHasArea(user, area.key)"
-                              [disabled]="isUserAccessSaving(user)"
-                              (controlChange)="setUserAreaAccess(user, area.key, $event.detail.checked)">
+                            <ui-checkbox aria-label="Technician (Job Portal)" [checked]="draft.technician" [disabled]="userAccessSaving()"
+                              (controlChange)="updateUserAccessDraft({ technician: $event.detail.checked })">
                             </ui-checkbox>
-                            <span>{{ area.label }}</span>
+                            <span>Technician (Job Portal)</span>
                           </label>
                         }
-                        <label class="area-access-option">
-                          <ui-checkbox
-                            [checked]="user.technician === true"
-                            [disabled]="user.status === 'disabled' || isUserAccessSaving(user)"
-                            (controlChange)="setTechnicianAccess(user, $event.detail.checked)">
-                          </ui-checkbox>
-                          <span>Technician (Job Portal)</span>
-                        </label>
-                      </div>
-                    } @else {
-                      <div class="area-access-admin-note">Admin users can access every app area.</div>
+                        @if (userAccessError()) {
+                          <div class="sms-feedback error" role="alert">{{ userAccessError() }}</div>
+                        }
+                        <div class="badges">
+                          <button class="btn ui-button btn-outline-secondary btn-sm" type="button" (click)="userAccessDraft.set(null)" [disabled]="userAccessSaving()">Cancel</button>
+                          <button class="btn ui-button btn-primary btn-sm" type="submit" [disabled]="userAccessSaving()">Save access</button>
+                        </div>
+                      </form>
                     }
-                  </div>
-                  <div class="badges">
-                    <span class="ui-badge" uiBadge [color]="user.role === 'admin' ? 'warning' : 'medium'">{{ user.role }}</span>
-                    <span class="ui-badge" uiBadge [color]="user.status === 'active' ? 'success' : (user.status === 'disabled' ? 'danger' : 'tertiary')">
-                      {{ user.status }}
-                    </span>
-                    @if (user.status === 'invited') {
-                      <button class="btn ui-button btn-ghost-primary btn-sm" type="button" (click)="resendInvite(user)" [disabled]="!!invitationEmailSending()">
-                        {{ invitationEmailSending() === user.email ? 'Sending…' : 'Resend invite' }}
-                      </button>
-                    } @else {
-                      <button class="btn ui-button btn-ghost-primary btn-sm" type="button" (click)="resetUserPassword(user)">
-                        Reset password
-                      </button>
-                    }
-                    <button class="btn ui-button btn-ghost-danger btn-sm" type="button" (click)="removeUser(user)">
-                      <ui-icon name="circle-minus"></ui-icon>
-                    </button>
-                    <button class="btn ui-button btn-ghost-danger btn-sm" type="button" (click)="deleteUser(user)">
-                      <ui-icon name="trash"></ui-icon>
-                    </button>
-                  </div>
-                </div>
+                  }
+                </article>
               }
             </div>
             @if (usersLoading()) {
@@ -1729,6 +1803,40 @@
   </div>
 
 </div>
+
+<ui-modal class="user-account-modal"
+  [isOpen]="!!userAccountConfirmation()"
+  [label]="userAccountConfirmation()?.action === 'delete' ? 'Delete user' : 'Deactivate user'"
+  [backdropDismiss]="!userAccessSaving()"
+  (didDismiss)="closeUserAccountConfirmation()">
+  <ng-template>
+    @if (userAccountConfirmation(); as pending) {
+      @let deleting = pending.action === 'delete';
+      <header class="modal-header">
+        <h2 class="modal-title">{{ deleting ? 'Delete user' : 'Deactivate user' }}</h2>
+        <button class="btn-close app-close-button" type="button" aria-label="Close confirmation"
+          [disabled]="userAccessSaving()" (click)="closeUserAccountConfirmation()"></button>
+      </header>
+      <div class="modal-body user-account-modal-body">
+        <p class="fw-semibold mb-2">{{ pending.email }}</p>
+        <p class="mb-0">{{ deleting
+          ? 'This permanently removes their user record from Pathflow and cannot be undone.'
+          : 'They will be signed out and cannot sign in until you reactivate their account.' }}</p>
+        @if (userAccountConfirmationError(); as error) {
+          <div class="alert alert-danger mt-3 mb-0" role="alert">{{ error }}</div>
+        }
+      </div>
+      <footer class="modal-footer">
+        <button class="btn ui-button btn-outline-secondary" type="button" autofocus
+          [disabled]="userAccessSaving()" (click)="closeUserAccountConfirmation()">Cancel</button>
+        <button class="btn ui-button btn-danger user-account-confirm" type="button"
+          [disabled]="userAccessSaving()" (click)="confirmUserAccountAction()">
+          {{ deleting ? (userAccessSaving() ? 'Deleting...' : 'Delete') : (userAccessSaving() ? 'Deactivating...' : 'Deactivate') }}
+        </button>
+      </footer>
+    }
+  </ng-template>
+</ui-modal>
 
 <ng-container [trailBlock]="importOverlayActive()" [trailLabel]="importOverlayMessage()"
   trailDetail="Please wait. Do not close or navigate away."></ng-container>

@@ -33,6 +33,7 @@ import { SmsApiService } from '../../services/sms-api.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { WorkItem, WorkItemsApi, workItemDocumentRef } from '../../services/workitems-api.service';
 import { normalizePhoneToE164 } from '../../utils/phone-format';
+import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { environment } from '../../../environments/environment';
 import { CustomerVehicle, customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
@@ -42,15 +43,7 @@ type WizardStep = 1 | 2 | 3 | 4 | 5;
 const EMAIL_FOOTER_TERMS_SETTING_KEY = 'email.footer.terms.html';
 const LEGACY_QUOTE_TERMS_SETTING_KEY = 'quote.terms.html';
 const BUSINESS_TAX_RATE_SETTING_KEY = 'business.tax.rate';
-const BUSINESS_LABOR_RATES_SETTING_KEY = 'business.labor.rates';
 const BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY = 'business.document.templates';
-type LaborRate = {
-  id: string;
-  name: string;
-  price: number;
-  cost: number;
-  taxable: boolean;
-};
 
 type DocumentTemplateType = 'quote' | 'invoice' | 'both';
 type DocumentTemplate = {
@@ -650,17 +643,7 @@ export default class InvoicesNewComponent {
         (Array.isArray(inventoryRes?.items) ? inventoryRes.items : []).map(item => this.normalizeInventoryItem(item))
       );
       this.businessTaxRate.set(this.normalizeTaxRate(taxRateValue));
-      this.laborRates.set(
-        (Array.isArray(laborRates) ? laborRates : [])
-          .map((item, index) => ({
-            id: String(item?.id || '').trim() || `labor-${index}`,
-            name: String(item?.name || '').trim(),
-            price: this.roundCurrency(Math.max(0, Number(item?.price) || 0)),
-            cost: this.roundCurrency(Math.max(0, Number(item?.cost) || 0)),
-            taxable: !!item?.taxable
-          }))
-          .filter(item => !!item.name)
-      );
+      this.laborRates.set(normalizeLaborRates(laborRates));
       this.documentTemplates.set(this.normalizeDocumentTemplates(documentTemplatesValue));
       this.computeRecentLeadCustomers(customers);
       this.trySelectPendingCustomer();
@@ -868,6 +851,11 @@ export default class InvoicesNewComponent {
   }
 
   addInventoryPart(item: InventoryItem): void {
+    this.quoteLineItems.update(current => [...current, ...this.catalogPartLines(item)]);
+    this.clearStatus();
+  }
+
+  private catalogPartLines(item: InventoryItem): InvoiceLineItem[] {
     const price = this.safeNumber(
       item?.price,
       this.safeNumber(item?.unitCost, this.safeNumber(item?.cost, 0))
@@ -886,8 +874,8 @@ export default class InvoicesNewComponent {
       taxAmount: 0,
       lineTotal: 0
     });
-    this.quoteLineItems.update(current => [...current, line]);
-    this.clearStatus();
+    const rate = this.documentType() === 'quote' ? linkedLaborRate(this.laborRates(), line) : undefined;
+    return rate ? [line, this.recalculateLine(laborRateLine(rate, this.businessTaxRate(), line.id))] : [line];
   }
 
   addManualLabor(): void {
@@ -908,18 +896,7 @@ export default class InvoicesNewComponent {
   }
 
   addSavedLaborRate(rate: LaborRate): void {
-    const line = this.recalculateLine({
-      id: `li-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      type: 'labor',
-      code: String(rate?.id || '').trim(),
-      description: String(rate?.name || '').trim() || 'Labor',
-      quantity: 1,
-      unitPrice: this.safeNumber(rate?.price, 0),
-      taxRate: rate?.taxable ? this.businessTaxRate() : 0,
-      lineSubtotal: 0,
-      taxAmount: 0,
-      lineTotal: 0
-    });
+    const line = this.recalculateLine(laborRateLine(rate, this.businessTaxRate()));
     this.quoteLineItems.update(current => [...current, line]);
     this.clearStatus();
   }
@@ -932,36 +909,13 @@ export default class InvoicesNewComponent {
     for (const partId of template.partItemIds || []) {
       const item = inventoryById.get(String(partId || '').trim());
       if (!item) continue;
-      lines.push(this.recalculateLine({
-        id: `li-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        type: 'part',
-        partStatus: 'out-of-stock',
-        code: this.inventorySku(item),
-        description: this.inventoryName(item) || 'Part',
-        quantity: 1,
-        unitPrice: this.safeNumber(item.price, this.safeNumber(item.unitCost, this.safeNumber(item.cost, 0))),
-        taxRate: this.businessTaxRate(),
-        lineSubtotal: 0,
-        taxAmount: 0,
-        lineTotal: 0
-      }));
+      lines.push(...this.catalogPartLines(item));
     }
 
     for (const laborId of template.laborRateIds || []) {
       const rate = laborById.get(String(laborId || '').trim());
-      if (!rate) continue;
-      lines.push(this.recalculateLine({
-        id: `li-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        type: 'labor',
-        code: String(rate.id || '').trim(),
-        description: String(rate.name || '').trim() || 'Labor',
-        quantity: 1,
-        unitPrice: this.safeNumber(rate.price, 0),
-        taxRate: rate.taxable ? this.businessTaxRate() : 0,
-        lineSubtotal: 0,
-        taxAmount: 0,
-        lineTotal: 0
-      }));
+      if (!rate || lines.some(line => line.linkedPartLineId && line.code === rate.id)) continue;
+      lines.push(this.recalculateLine(laborRateLine(rate, this.businessTaxRate())));
     }
 
     if (lines.length) {
@@ -972,7 +926,7 @@ export default class InvoicesNewComponent {
   removeQuoteLineItem(lineId: string): void {
     const id = String(lineId || '').trim();
     if (!id) return;
-    this.quoteLineItems.update(current => current.filter(item => item.id !== id));
+    this.quoteLineItems.update(current => current.filter(item => item.id !== id && item.linkedPartLineId !== id));
     this.clearStatus();
   }
 

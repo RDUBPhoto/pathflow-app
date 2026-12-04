@@ -39,6 +39,7 @@ export type InvoiceLineItem = {
   type: InvoiceLineType;
   jobPartId?: string;
   relatedInventoryItemId?: string;
+  linkedPartLineId?: string;
   partStatus?: InvoicePartStatus;
   trackingNumber?: string;
   code: string;
@@ -1418,6 +1419,7 @@ export class InvoicesDataService {
         type,
         jobPartId: type === 'part' ? this.safeText((line as Partial<InvoiceLineItem>).jobPartId) : '',
         relatedInventoryItemId: type === 'part' ? this.safeText((line as Partial<InvoiceLineItem>).relatedInventoryItemId) : '',
+        linkedPartLineId: type === 'labor' ? this.safeText(line.linkedPartLineId) || undefined : undefined,
         partStatus: type === 'part' ? this.normalizePartStatus(line.partStatus) : undefined,
         trackingNumber: type === 'part' ? this.safeText((line as Partial<InvoiceLineItem>).trackingNumber) : '',
         code: this.safeText(line.code),

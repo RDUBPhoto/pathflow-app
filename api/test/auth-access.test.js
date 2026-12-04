@@ -111,7 +111,7 @@ test("technician permission can be managed per location without changing other a
     op: "update-user-access", email, technician: enabled
   }, headers(location));
   const member = response => response.body.items.find(row => row.email === technician);
-  assert.equal((await update("shop-a", foreign, true)).status, 403);
+  assert.equal((await update("shop-a", foreign, true)).status, 404);
   const granted = await update("shop-a", technician, true);
   assert.equal(granted.status, 200);
   assert.equal(member(granted).technician, true);
@@ -156,6 +156,74 @@ test("in production, the Job Portal requires a current session and a location-sp
   assert.equal(rows("partsrequests").size, 0);
   assert.equal((await update(adminCookie, false)).status, 200);
   assert.equal((await call(techHeaders)).status, 403);
+}));
+
+test("admins can deactivate, reactivate and change the access of an existing staff account", () => fixture(async ({ request, put, rows }) => {
+  const admin = "owner@example.test";
+  const staff = "staff@example.test";
+  const invited = "pending@example.test";
+  for (const [email, role, status] of [[admin, "admin", "active"], [staff, "user", "active"], [invited, "user", "invited"]]) {
+    put("useraccess", { partitionKey: "v1", rowKey: email, email, status, locationIdsJson: '["shop-a"]',
+      rolesJson: role === "admin" ? '["authenticated","admin"]' : '["authenticated"]' });
+  }
+  const password = hashPassword("OriginalStaffPassword-123");
+  put("authlocalaccounts", { partitionKey: "v1", rowKey: staff, passwordHash: password.hash,
+    passwordSalt: password.salt, passwordIterations: password.iterations });
+  const cookie = "pf_session=" + (await issueSession({ email: admin, userId: admin })).token;
+  const headers = { cookie, "x-tenant-id": "shop-a" };
+  const write = (op, fields, email = staff) => request("POST", { op, email, ...fields }, headers);
+  const login = () => request("POST", { op: "password-login", email: staff, password: "OriginalStaffPassword-123" });
+  const status = (response, email = staff) => response.body.items.find(row => row.email === email);
+  const firstSession = (await login()).headers["set-cookie"].split(";")[0];
+  assert.equal((await write("update-user-access", { role: "owner" })).status, 400);
+  assert.equal((await write("update-user-access", { areaAccess: { reports: "false" } })).status, 400);
+  const promoted = await write("update-user-access", { role: "admin" });
+  assert.equal(status(promoted).role, "admin");
+  assert.equal((await request("GET", null, { cookie: firstSession }, { scope: "me" })).body.principal, null);
+
+  const changed = await write("update-user-access", { role: "user", areaAccess: { reports: false }, technician: true });
+  assert.equal(status(changed).role, "user");
+  assert.deepEqual(status(changed).areaAccess, { reports: false });
+  assert.equal(status(changed).technician, true);
+  const secondSession = (await login()).headers["set-cookie"].split(";")[0];
+  assert.equal(status(await write("set-user-status", { status: "disabled" })).status, "disabled");
+  assert.equal((await login()).status, 403);
+  const restored = status(await write("set-user-status", { status: "active" }));
+  assert.equal(restored.status, "active");
+  assert.deepEqual(restored.areaAccess, { reports: false });
+  assert.equal(restored.technician, true);
+  assert.equal((await request("GET", null, { cookie: secondSession }, { scope: "me" })).body.principal, null);
+  assert.equal((await login()).status, 200, "the same password works after reactivation");
+
+  assert.equal(status(await write("remove-user-access", {}, invited), invited).status, "disabled");
+  assert.equal(status(await write("set-user-status", { status: "active" }, invited), invited).status, "invited");
+  assert.equal(rows("useraccess").get("v1|" + staff).locationIdsJson, '["shop-a"]');
+}));
+
+test("a location admin cannot edit their own account, a platform admin or accounts outside their scope", () => fixture(async ({ request, put }) => {
+  const admin = "admin@example.test";
+  const users = [
+    { email: admin, locations: ["shop-a"], roles: ["authenticated", "admin"] },
+    { email: "shared@example.test", locations: ["shop-a", "shop-b"], roles: ["authenticated"] },
+    { email: "foreign@example.test", locations: ["shop-b"], roles: ["authenticated"] },
+    { email: "platform@example.test", locations: ["shop-a"], roles: ["authenticated", "admin"], isSuperAdmin: true }
+  ];
+  for (const user of users) put("useraccess", { partitionKey: "v1", rowKey: user.email, email: user.email, status: "active",
+    locationIdsJson: JSON.stringify(user.locations), rolesJson: JSON.stringify(user.roles), isSuperAdmin: user.isSuperAdmin });
+  const cookie = "pf_session=" + (await issueSession({ email: admin, userId: admin })).token;
+  const headers = { cookie, "x-tenant-id": "shop-a" };
+  const listed = await request("GET", null, headers, { scope: "users" });
+  const restriction = email => listed.body.items.find(user => user.email === email)?.accountRestriction;
+  assert.equal(restriction(admin), "self");
+  assert.equal(restriction("platform@example.test"), "super-admin");
+  assert.equal(restriction("shared@example.test"), "other-locations");
+  assert.equal(restriction("foreign@example.test"), undefined);
+  for (const [email, expected] of users.map(user => [user.email, user.email === "foreign@example.test" ? 404 : 403])) {
+    assert.equal((await request("POST", { op: "set-user-status", email, status: "disabled" }, headers)).status, expected);
+    assert.equal((await request("POST", { op: "update-user-access", email, role: "admin" }, headers)).status, expected);
+    assert.equal((await request("POST", { op: "delete-user", email }, headers)).status, expected);
+  }
+  assert.equal((await request("POST", { op: "update-user-access", email: "shared@example.test", technician: true }, headers)).status, 200);
 }));
 
 test("an invitation email sets up a password once and activates only the invited shop membership", () => invitationFixture(async ({ request, headers, messages, rows }) => {

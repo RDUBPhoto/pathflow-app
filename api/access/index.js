@@ -830,7 +830,7 @@ function parseUserAreaAccess(userEntity) {
 
 function userIsRevoked(userEntity) {
   if (!userEntity || typeof userEntity !== "object") return false;
-  if (asBool(userEntity.accessRevoked) || asBool(userEntity.disabled)) return true;
+  if ([userEntity.accessRevoked, userEntity.disabled, userEntity.revoked].some(asBool)) return true;
   const status = asString(userEntity.status).toLowerCase();
   return status === "disabled" || status === "revoked";
 }
@@ -841,13 +841,11 @@ function userHasAdminRole(userEntity) {
 
 function userCanManageTenant(userEntity, tenantId) {
   const normalizedTenantId = sanitizeTenantId(tenantId);
-  if (!normalizedTenantId) return false;
+  if (!userEntity || !normalizedTenantId || userIsRevoked(userEntity)) return false;
   if (asBool(userEntity && userEntity.isSuperAdmin)) return true;
   if (!userHasAdminRole(userEntity)) return false;
   if (asBool(userEntity && userEntity.allLocations)) return true;
-  const locationIds = parseUserLocationIds(userEntity);
-  if (!locationIds.length) return true;
-  return locationIds.includes(normalizedTenantId);
+  return parseUserLocationIds(userEntity).includes(normalizedTenantId);
 }
 
 function userCanBeSeenInTenant(userEntity, tenantId) {
@@ -857,6 +855,26 @@ function userCanBeSeenInTenant(userEntity, tenantId) {
   const locationIds = parseUserLocationIds(userEntity);
   if (!locationIds.length) return false;
   return locationIds.includes(normalizedTenantId);
+}
+
+function accountRestriction(actor, actorEmail, target, targetEmail) {
+  if (actorEmail === targetEmail) return "self";
+  if (asBool(target.isSuperAdmin)) return "super-admin";
+  if (asBool(actor.isSuperAdmin) || asBool(actor.allLocations)) return "";
+  const actorLocations = new Set(parseUserLocationIds(actor));
+  if (asBool(target.allLocations) || parseUserLocationIds(target).some(id => !actorLocations.has(id))) return "other-locations";
+  return "";
+}
+
+async function revokeUserSessions(connectionString, email) {
+  const sessions = await getTableClient(connectionString, "authsessions");
+  for await (const row of sessions.listEntities({ queryOptions: {
+    filter: `PartitionKey eq 'v1' and email eq '${escapedFilterValue(email)}'`
+  } })) {
+    if (normalizeEmail(row.email) !== email) continue;
+    try { await sessions.deleteEntity("v1", row.rowKey); }
+    catch (error) { if (error.statusCode !== 404) throw error; }
+  }
 }
 
 function buildDevUserEntity(principal, tenantIdHint) {
@@ -1297,7 +1315,7 @@ async function sendPasswordResetEmail(context, req, payload) {
   });
 }
 
-async function listWorkspaceUsers(userClient, tenantId, connectionString) {
+async function listWorkspaceUsers(userClient, tenantId, connectionString, actor, actorEmail) {
   const out = [];
   const grants = await listStaff(await getTableClient(connectionString, STAFF_TABLE), tenantId);
   const filter = `PartitionKey eq '${escapedFilterValue(USERS_PARTITION)}'`;
@@ -1307,13 +1325,15 @@ async function listWorkspaceUsers(userClient, tenantId, connectionString) {
     const email = normalizeEmail(entity.email || entity.rowKey);
     if (!email) continue;
     const grant = grants.get(email);
+    const role = userHasAdminRole(entity) || asBool(entity.isSuperAdmin) ? "admin" : "user";
     out.push({
       id: email,
       name: asString(entity.displayName || email),
       email,
-      role: parseUserRoles(entity).includes("admin") ? "admin" : "user",
+      role,
       status: userIsRevoked(entity) ? "disabled" : normalizeUserStatus(entity.status),
       areaAccess: parseUserAreaAccess(entity),
+      accountRestriction: accountRestriction(actor, actorEmail, entity, email),
       ...(grant?.active === true ? { technician: grant.role === "tech", foreman: grant.role === "foreman" } : {})
     });
   }
@@ -1825,7 +1845,7 @@ module.exports = async function (context, req) {
           context.res = json(403, { ok: false, error: "You do not have access to manage users for this location." });
           return;
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
+        const users = await listWorkspaceUsers(userClient, tenantId, connectionString, userEntity, normalizeEmail(principal.email));
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
@@ -1854,6 +1874,7 @@ module.exports = async function (context, req) {
       "passkey-registration-verify",
       "invite-user",
       "update-user-access",
+      "set-user-status",
       "remove-user-access",
       "delete-user",
       "reset-user-password",
@@ -1982,7 +2003,7 @@ module.exports = async function (context, req) {
       return;
     }
 
-    if (op === "invite-user" || op === "update-user-access" || op === "remove-user-access" || op === "delete-user" || op === "reset-user-password") {
+    if (["invite-user", "update-user-access", "set-user-status", "remove-user-access", "delete-user", "reset-user-password"].includes(op)) {
       if (!userEntity) {
         context.res = json(403, { ok: false, error: "Admin access is required." });
         return;
@@ -2004,16 +2025,37 @@ module.exports = async function (context, req) {
         context.res = json(400, { ok: false, error: "User email is required." });
         return;
       }
-      if (targetEmail === normalizeEmail(principal.email) && (op === "remove-user-access" || op === "delete-user")) {
-        context.res = json(400, { ok: false, error: "You cannot remove your own access." });
+      const accountChange = ["update-user-access", "set-user-status", "remove-user-access", "delete-user"].includes(op);
+      if (accountChange && !(principal.source === "session" || isLocalDevelopmentRequest(req))) {
+        context.res = json(403, { ok: false, error: "Sign in again to manage users." });
         return;
       }
 
+      const actorEmail = normalizeEmail(principal.email);
+      const targetUser = await getUserEntity(userClient, targetEmail);
+      if (op !== "invite-user" && (!targetUser || !userCanBeSeenInTenant(targetUser, tenantId))) {
+        context.res = json(404, { ok: false, error: "User not found at this location." });
+        return;
+      }
+      const technicianOnly = op === "update-user-access" && Object.hasOwn(body, "technician") &&
+        !Object.hasOwn(body, "role") && !Object.hasOwn(body, "areaAccess");
+      const restriction = targetUser && accountRestriction(userEntity, actorEmail, targetUser, targetEmail);
+      if (restriction && !(technicianOnly && restriction === "other-locations")) {
+        context.res = json(403, { ok: false, error: restriction === "self" ? "You cannot change your own account access here."
+          : restriction === "super-admin" ? "Platform administrator accounts cannot be managed here."
+          : "This account also has access to locations you do not manage." });
+        return;
+      }
+      const listUsers = () => listWorkspaceUsers(userClient, tenantId, connectionString, userEntity, actorEmail);
       const now = new Date().toISOString();
       if (op === "invite-user") {
         const targetName = asString(body.name || body.displayName || targetEmail).slice(0, 120) || targetEmail;
         const requestedRole = asString(body.role).toLowerCase() === "admin" ? "admin" : "user";
-        const targetUser = await getUserEntity(userClient, targetEmail);
+        if (targetUser && (!userCanBeSeenInTenant(targetUser, tenantId) ||
+            userIsRevoked(targetUser) || targetUser.status !== "invited")) {
+          context.res = json(409, { ok: false, error: "This account already exists. Manage its access from the user list." });
+          return;
+        }
         const existingLocations = parseUserLocationIds(targetUser);
         const mergedLocationIds = Array.from(new Set([...existingLocations, tenantId]));
         const nextRoles = normalizeRoleList(
@@ -2063,7 +2105,7 @@ module.exports = async function (context, req) {
           text: inviteMarkup.text,
           html: inviteMarkup.html
         });
-        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
+        const users = await listUsers();
         if (!emailSent) {
           context.res = json(503, {
             ok: false, code: "INVITATION_EMAIL_FAILED", emailSent: false, items: users, tenantId,
@@ -2076,81 +2118,94 @@ module.exports = async function (context, req) {
       }
 
       if (op === "update-user-access") {
-        const targetUser = await getUserEntity(userClient, targetEmail);
-        if (!targetUser) {
-          context.res = json(404, { ok: false, error: "User not found." });
+        const hasRole = Object.hasOwn(body, "role");
+        const hasAreas = Object.hasOwn(body, "areaAccess");
+        const hasTechnician = Object.hasOwn(body, "technician");
+        const currentRole = userHasAdminRole(targetUser) ? "admin" : "user";
+        if (hasRole && !["admin", "user"].includes(body.role)) {
+          context.res = json(400, { ok: false, error: "Choose a valid user role." });
           return;
         }
-        if (Object.prototype.hasOwnProperty.call(body, "technician")) {
+        if (hasAreas && (body.areaAccess !== asObject(body.areaAccess) ||
+            Object.entries(body.areaAccess).some(([area, allowed]) => !APP_ACCESS_AREAS.includes(area) || typeof allowed !== "boolean"))) {
+          context.res = json(400, { ok: false, error: "Choose valid app permissions." });
+          return;
+        }
+        const nextRole = hasRole ? body.role : currentRole;
+        if (hasTechnician) {
           if (typeof body.technician !== "boolean") {
             context.res = json(400, { ok: false, error: "Choose whether to enable Technician access." });
             return;
           }
           if (!(principal.source === "session" || isLocalDevelopmentRequest(req)) ||
               !workspaceMember(userEntity, tenantId) || !workspaceMember(targetUser, tenantId) ||
-              userHasAdminRole(targetUser) || asBool(targetUser.isSuperAdmin)) {
+              nextRole === "admin" || userIsRevoked(targetUser)) {
             context.res = json(403, { ok: false, error: "Technician access can only be changed for staff at this location." });
             return;
           }
-          await setTechnician(await getTableClient(connectionString, STAFF_TABLE), tenantId, targetEmail, body.technician);
         }
-        if (Object.prototype.hasOwnProperty.call(body, "areaAccess")) {
+        if (nextRole !== currentRole || hasAreas) await revokeUserSessions(connectionString, targetEmail);
+        if (hasRole || hasAreas) {
           await userClient.upsertEntity(
             {
               partitionKey: USERS_PARTITION,
               rowKey: targetEmail,
-              areaAccessJson: JSON.stringify(normalizeAreaAccessMap(body.areaAccess)),
+              ...(hasRole ? { rolesJson: JSON.stringify(normalizeRoleList([
+                ...parseUserRoles(targetUser).filter(role => role !== "admin"),
+                ...(nextRole === "admin" ? ["admin"] : [])
+              ])) } : {}),
+              ...(hasAreas ? { areaAccessJson: JSON.stringify(normalizeAreaAccessMap(body.areaAccess)) } : {}),
               updatedAt: now
             },
             "Merge"
           );
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
+        if (hasTechnician) await setTechnician(await getTableClient(connectionString, STAFF_TABLE), tenantId, targetEmail, body.technician);
+        const users = await listUsers();
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
 
-      if (op === "remove-user-access") {
-        const targetUser = await getUserEntity(userClient, targetEmail);
-        if (!targetUser) {
-          context.res = json(404, { ok: false, error: "User not found." });
+      if (op === "set-user-status" || op === "remove-user-access") {
+        const status = op === "remove-user-access" ? "disabled" : body.status;
+        if (!["active", "disabled"].includes(status)) {
+          context.res = json(400, { ok: false, error: "Choose Active or Deactivated." });
           return;
         }
-        await userClient.upsertEntity(
-          {
+        const disable = status === "disabled";
+        if (disable !== userIsRevoked(targetUser)) {
+          // A reactivated account must sign in rather than inherit a previously revoked session.
+          await revokeUserSessions(connectionString, targetEmail);
+          await userClient.upsertEntity({
             partitionKey: USERS_PARTITION,
             rowKey: targetEmail,
-            status: "disabled",
-            accessRevoked: true,
-            disabled: true,
+            status: disable ? "disabled" : targetUser.accessStatusBeforeDisable === "invited" ? "invited" : "active",
+            accessStatusBeforeDisable: disable ? normalizeUserStatus(targetUser.status) : "",
+            accessRevoked: disable,
+            disabled: disable,
+            revoked: disable,
             updatedAt: now
-          },
-          "Merge"
-        );
-        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
+          }, "Merge");
+        }
+        const users = await listUsers();
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
 
       if (op === "delete-user") {
-        const targetUser = await getUserEntity(userClient, targetEmail);
-        if (!targetUser) {
-          context.res = json(404, { ok: false, error: "User not found." });
-          return;
-        }
         try {
+          await revokeUserSessions(connectionString, targetEmail);
           await userClient.deleteEntity(USERS_PARTITION, targetEmail);
         } catch {
           context.res = json(500, { ok: false, error: "Could not delete user." });
           return;
         }
-        const users = await listWorkspaceUsers(userClient, tenantId, connectionString);
+        const users = await listUsers();
         context.res = json(200, { ok: true, items: users, tenantId });
         return;
       }
 
       if (op === "reset-user-password") {
-        const targetUser = await getUserEntity(userClient, targetEmail);
         if (targetUser) {
           const emailSent = await sendPasswordResetEmail(context, req, {
             email: targetEmail,

@@ -1,11 +1,12 @@
 import { UiBadge, UiCheckbox, UiInput, UiTextarea } from '../../ui/controls';
 import { TrailBlock } from '../../ui/trail-loader';
 import { UiIcon } from '../../ui/icons';
+import { UiModal } from '../../ui/overlays';
 import { Component, OnDestroy, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription, catchError, finalize, firstValueFrom, forkJoin, of } from 'rxjs';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
@@ -50,6 +51,7 @@ import {
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
+import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { DEFAULT_SHOP_TIME_ZONE, normalizeShopTimeZone, SCHEDULE_SETTINGS_KEY, shopTimeZones, validShopTimeZone } from '../../utils/shop-time';
 import * as XLSX from 'xlsx';
 
@@ -71,14 +73,6 @@ type ScheduleSettings = {
   federalYear: number;
   federalInitialized: boolean;
 };
-type LaborRate = {
-  id: string;
-  name: string;
-  price: number;
-  cost: number;
-  taxable: boolean;
-};
-
 type DocumentTemplateType = 'quote' | 'invoice' | 'both';
 type DocumentTemplate = {
   id: string;
@@ -97,7 +91,6 @@ const ORDERS_INBOX_EMAIL_SETTING_KEY = 'orders.inbox.email';
 const ORDERS_INBOX_PROVIDER_SETTING_KEY = 'orders.inbox.provider';
 const COMPANY_PARTS_EMAIL_SETTING_KEY = 'parts.company.email';
 const BUSINESS_TAX_RATE_SETTING_KEY = 'business.tax.rate';
-const BUSINESS_LABOR_RATES_SETTING_KEY = 'business.labor.rates';
 const BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY = 'business.document.templates';
 const AUTHORIZE_NET_CREDENTIALS_SETTING_KEY = 'billing.paymentProviders.authorizeNetCredentials';
 const DEFAULT_ADMIN_USERS: WorkspaceUser[] = [
@@ -126,15 +119,17 @@ const DEFAULT_ADMIN_USERS: WorkspaceUser[] = [
 const APP_AREA_ACCESS_OPTIONS: Array<{ key: string; label: string }> = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'inventory', label: 'Inventory' },
-  { key: 'jobs', label: 'Jobs / Calendar' },
+  { key: 'jobs', label: 'Calendar / Job Detail' },
   { key: 'purchase-orders', label: 'Purchase Orders' },
-  { key: 'tasks', label: 'Tasks' },
+  { key: 'tasks', label: 'Active Jobs' },
   { key: 'quotes', label: 'Quotes' },
   { key: 'invoices', label: 'Invoices' },
   { key: 'customers', label: 'Customers' },
-  { key: 'reports', label: 'Reports' },
-  { key: 'settings-admin', label: 'Settings / Admin' }
+  { key: 'reports', label: 'Reports' }
 ];
+type UserAccessDraft = { email: string; role: WorkspaceUser['role']; areaAccess: Record<string, boolean>; technician: boolean };
+type UserAccountAction = 'deactivate' | 'delete';
+type UserAccountConfirmation = { action: UserAccountAction; email: string; tenantId: string };
 const DEFAULT_INTEGRATIONS: AppIntegration[] = [
   {
     key: 'quickbooks',
@@ -410,6 +405,7 @@ const INVENTORY_IMPORT_HEADER_MAP: Record<string, keyof InventoryImportRow> = {
     UiCheckbox,
     UiTextarea,
     UiBadge,
+    UiModal,
     UserMenuComponent,
     PageBackButtonComponent,
     CompanySwitcherComponent
@@ -431,6 +427,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   private readonly addressLookup = inject(AddressLookupService);
   private readonly tenantContext = inject(TenantContextService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly customersApi = inject(CustomersApi);
   private readonly scheduleApi = inject(ScheduleApi);
   private readonly workItemsApi = inject(WorkItemsApi);
@@ -552,7 +549,11 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   statusMessage = '';
   usersError = '';
   readonly usersLoading = signal(false);
-  readonly userAccessSaving = signal<Record<string, boolean>>({});
+  readonly userAccessSaving = signal(false);
+  readonly userAccessDraft = signal<UserAccessDraft | null>(null);
+  readonly userAccessError = signal('');
+  readonly userAccountConfirmation = signal<UserAccountConfirmation | null>(null);
+  readonly userAccountConfirmationError = signal('');
   readonly appAreaAccessOptions = APP_AREA_ACCESS_OPTIONS;
   passwordStatus = '';
   passwordError = '';
@@ -576,6 +577,9 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   readonly socialLinksLoading = signal(true);
   businessTaxRate = 0;
   laborRates: LaborRate[] = [];
+  readonly laborRatesLoading = signal(true);
+  editingLaborPartId = '';
+  laborPartQuery = '';
   documentTemplates: DocumentTemplate[] = [];
   templateInventoryQuery = '';
   readonly inventoryItems = signal<InventoryItem[]>([]);
@@ -786,7 +790,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     this.loadSmsConfig();
     this.loadEmailAdminData();
     this.loadSupplierConnections();
-    this.loadWorkspaceUsers();
+    if (this.activeSection() !== 'users') this.loadWorkspaceUsers();
     this.loadQuoteTerms();
     this.loadBusinessTaxRate();
     this.loadLaborRates();
@@ -922,15 +926,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       routingInbox: this.settingsApi.ensureOrdersInboxEmail(false).pipe(catchError(() => of(null))),
       laborRates: this.settingsApi.setValue<LaborRate[]>(
         BUSINESS_LABOR_RATES_SETTING_KEY,
-        this.laborRates
-          .map(rate => ({
-            id: String(rate.id || '').trim() || `labor-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            name: String(rate.name || '').trim(),
-            price: this.roundCurrency(Math.max(0, Number(rate.price) || 0)),
-            cost: this.roundCurrency(Math.max(0, Number(rate.cost) || 0)),
-            taxable: !!rate.taxable
-          }))
-          .filter(rate => !!rate.name)
+        normalizeLaborRates(this.laborRates)
       ),
       documentTemplates: this.settingsApi.setValue<DocumentTemplate[]>(
         BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY,
@@ -1000,11 +996,60 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   removeLaborRate(id: string): void {
     const key = String(id || '').trim();
     if (!key) return;
+    if (this.editingLaborPartId === key) this.closeLaborPartPicker();
     this.laborRates = this.laborRates.filter(rate => rate.id !== key);
     this.documentTemplates = this.documentTemplates.map(template => ({
       ...template,
       laborRateIds: template.laborRateIds.filter(rateId => rateId !== key)
     }));
+  }
+
+  toggleLaborPart(rate: LaborRate, enabled: boolean): void {
+    if (enabled) {
+      this.editLaborPart(rate);
+      return;
+    }
+    delete rate.linkedPartItemId;
+    if (this.editingLaborPartId === rate.id) this.closeLaborPartPicker();
+  }
+
+  editLaborPart(rate: LaborRate): void {
+    this.laborPartQuery = '';
+    this.editingLaborPartId = rate.id;
+  }
+
+  closeLaborPartPicker(): void {
+    this.editingLaborPartId = '';
+    this.laborPartQuery = '';
+  }
+
+  laborPartLabel(rate: LaborRate): string {
+    const item = this.inventoryItems().find(part => part.id === rate.linkedPartItemId);
+    return item ? [item.name, item.sku].filter(Boolean).join(' · ') : 'Catalog part unavailable';
+  }
+
+  laborPartResults(): InventoryItem[] {
+    const query = this.laborPartQuery.trim().toLowerCase();
+    const terms = query ? query.split(/\s+/) : [];
+    const results: InventoryItem[] = [];
+    for (const item of this.inventoryItems()) {
+      if (!item.id) continue;
+      const text = [item.name, item.sku, item.vendor].join(' ').toLowerCase();
+      if (!terms.every(term => text.includes(term))) continue;
+      results.push(item);
+      if (results.length === 8) break;
+    }
+    return results;
+  }
+
+  laborPartAlreadyLinked(rate: LaborRate, item: InventoryItem): boolean {
+    return this.laborRates.some(other => other.id !== rate.id && other.linkedPartItemId === item.id);
+  }
+
+  selectLaborPart(rate: LaborRate, item: InventoryItem): void {
+    if (this.laborPartAlreadyLinked(rate, item)) return;
+    rate.linkedPartItemId = item.id;
+    this.closeLaborPartPicker();
   }
 
   setTemplateInventoryQuery(value: string | null | undefined): void {
@@ -1186,52 +1231,62 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       });
   }
 
-  removeUser(user: WorkspaceUser): void {
-    this.usersError = '';
-    this.accessAdminApi
-      .removeUserAccess({
-        email: user.email,
-        tenantId: this.tenantContext.tenantId()
-      })
-      .subscribe({
-        next: res => {
-          this.users.set(Array.isArray(res.items) ? res.items : []);
-          this.statusMessage = `${user.email} access removed.`;
-          void this.setupProgress.refresh();
-        },
-        error: err => {
-          this.usersError = this.extractApiError(err, 'Could not remove user access.');
-        }
-      });
+  reactivateUser(user: WorkspaceUser): void {
+    if (user.accountRestriction || this.userAccessSaving()) return;
+    this.applyUserAccountAction('reactivate', user.email, this.tenantContext.tenantId());
   }
 
-  deleteUser(user: WorkspaceUser): void {
-    this.usersError = '';
+  openUserAccountConfirmation(user: WorkspaceUser, action: UserAccountAction): void {
+    if (user.accountRestriction || this.userAccessSaving()) return;
     const email = String(user?.email || '').trim().toLowerCase();
     if (!email) {
-      this.usersError = 'User email is required to delete this user.';
+      this.usersError = 'User email is required.';
       return;
     }
-    const confirmed = window.confirm(
-      `Delete ${email} from Pathflow completely?\n\nThis permanently removes their user record from the app.`
-    );
-    if (!confirmed) return;
+    this.userAccountConfirmationError.set('');
+    this.userAccountConfirmation.set({ action, email, tenantId: this.tenantContext.tenantId() });
+  }
 
-    this.accessAdminApi
-      .deleteUser({
-        email,
-        tenantId: this.tenantContext.tenantId()
-      })
-      .subscribe({
-        next: res => {
-          this.users.set(Array.isArray(res.items) ? res.items : []);
-          this.statusMessage = `${email} deleted from Pathflow.`;
-          void this.setupProgress.refresh();
-        },
-        error: err => {
-          this.usersError = this.extractApiError(err, 'Could not delete user.');
-        }
-      });
+  closeUserAccountConfirmation(): void {
+    if (this.userAccessSaving()) return;
+    this.userAccountConfirmation.set(null);
+    this.userAccountConfirmationError.set('');
+  }
+
+  confirmUserAccountAction(): void {
+    const pending = this.userAccountConfirmation();
+    if (!pending || this.userAccessSaving()) return;
+    if (pending.tenantId !== this.tenantContext.tenantId()) {
+      this.userAccountConfirmationError.set('The location changed. Close this dialog and try again.');
+      return;
+    }
+    this.applyUserAccountAction(pending.action, pending.email, pending.tenantId);
+  }
+
+  private applyUserAccountAction(action: UserAccountAction | 'reactivate', email: string, tenantId: string): void {
+    this.userAccessDraft.set(null);
+    this.usersError = '';
+    this.statusMessage = '';
+    this.userAccountConfirmationError.set('');
+    this.userAccessSaving.set(true);
+    const request = action === 'delete'
+      ? this.accessAdminApi.deleteUser({ email, tenantId })
+      : this.accessAdminApi.setUserStatus({ email, tenantId, status: action === 'reactivate' ? 'active' : 'disabled' });
+    request.pipe(finalize(() => this.userAccessSaving.set(false))).subscribe({
+      next: res => {
+        this.userAccountConfirmation.set(null);
+        if (tenantId !== this.tenantContext.tenantId()) return;
+        this.users.set(Array.isArray(res.items) ? res.items : []);
+        const result = action === 'delete' ? 'deleted from Pathflow' : action === 'deactivate' ? 'deactivated' : 'reactivated';
+        this.statusMessage = `${email} ${result}.`;
+        void this.setupProgress.refresh();
+      },
+      error: err => {
+        const message = this.extractApiError(err, action === 'delete' ? 'Could not delete user.' : 'Could not change the account status.');
+        if (action === 'reactivate') this.usersError = message;
+        else this.userAccountConfirmationError.set(message);
+      }
+    });
   }
 
   resetUserPassword(user: WorkspaceUser): void {
@@ -1252,61 +1307,70 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       });
   }
 
-  userHasArea(user: WorkspaceUser, area: string): boolean {
-    if (user.role === 'admin') return true;
-    const access = user.areaAccess || {};
-    if (!Object.prototype.hasOwnProperty.call(access, area)) return true;
-    return access[area] !== false;
+  canEditUserAccess(user: WorkspaceUser): boolean {
+    return !user.accountRestriction ||
+      (user.accountRestriction === 'other-locations' && user.role === 'user' && user.status !== 'disabled');
   }
 
-  setUserAreaAccess(user: WorkspaceUser, area: string, checked: boolean): void {
-    if (user.role === 'admin') return;
-    const normalizedArea = String(area || '').trim().toLowerCase();
-    if (!normalizedArea) return;
-    const areaAccess = {
-      ...(user.areaAccess || {}),
-      [normalizedArea]: !!checked
+  userAccountRestrictionLabel(user: WorkspaceUser): string {
+    switch (user.accountRestriction) {
+      case 'self': return 'Your account';
+      case 'super-admin': return 'Platform administrator';
+      case 'other-locations': return 'Account-wide access managed at multiple locations';
+      default: return '';
+    }
+  }
+
+  editUserAccess(user: WorkspaceUser): void {
+    if (!this.canEditUserAccess(user) || this.userAccessSaving()) return;
+    this.userAccessError.set('');
+    this.userAccessDraft.set({ email: user.email, role: user.role, areaAccess: { ...user.areaAccess }, technician: user.technician === true });
+  }
+
+  updateUserAccessDraft(changes: Partial<Omit<UserAccessDraft, 'email'>>): void {
+    this.userAccessDraft.update(draft => draft ? { ...draft, ...changes } : null);
+  }
+
+  setUserAreaDraft(area: string, checked: boolean): void {
+    this.userAccessDraft.update(draft => draft ? { ...draft, areaAccess: { ...draft.areaAccess, [area]: checked } } : null);
+  }
+
+  saveUserAccess(user: WorkspaceUser): void {
+    const draft = this.userAccessDraft();
+    if (!draft || draft.email !== user.email || !this.canEditUserAccess(user) || this.userAccessSaving()) return;
+    const changes = {
+      ...(!user.accountRestriction && draft.role !== user.role ? { role: draft.role } : {}),
+      ...(!user.accountRestriction && draft.role === 'user' &&
+        this.appAreaAccessOptions.some(({ key }) => (user.areaAccess?.[key] !== false) !== (draft.areaAccess[key] !== false))
+        ? { areaAccess: draft.areaAccess } : {}),
+      ...(draft.role === 'user' && user.status !== 'disabled' && draft.technician !== (user.technician === true)
+        ? { technician: draft.technician } : {})
     };
-    this.saveUserAccess(user, { areaAccess });
-  }
-
-  setTechnicianAccess(user: WorkspaceUser, checked: boolean): void {
-    if (user.role === 'admin' || user.status === 'disabled') return;
-    this.saveUserAccess(user, { technician: checked });
-  }
-
-  private saveUserAccess(user: WorkspaceUser, changes: { areaAccess?: Record<string, boolean>; technician?: boolean }): void {
-    const email = String(user.email || '').trim().toLowerCase();
-    if (!email) return;
-    this.userAccessSaving.set({
-      ...this.userAccessSaving(),
-      [email]: true
-    });
+    if (!Object.keys(changes).length) {
+      this.userAccessDraft.set(null);
+      return;
+    }
+    this.userAccessSaving.set(true);
+    this.userAccessError.set('');
     this.usersError = '';
+    this.statusMessage = '';
     this.accessAdminApi
       .updateUserAccess({
-        email,
+        email: user.email,
         ...changes,
         tenantId: this.tenantContext.tenantId()
       })
-      .pipe(finalize(() => {
-        const next = { ...this.userAccessSaving() };
-        delete next[email];
-        this.userAccessSaving.set(next);
-      }))
+      .pipe(finalize(() => this.userAccessSaving.set(false)))
       .subscribe({
         next: res => {
           this.users.set(Array.isArray(res.items) ? res.items : []);
-          this.statusMessage = `${email} access updated.`;
+          this.userAccessDraft.set(null);
+          this.statusMessage = `${user.email} access updated.`;
         },
         error: err => {
-          this.usersError = this.extractApiError(err, 'Could not update user access.');
+          this.userAccessError.set(this.extractApiError(err, 'Could not update user access.'));
         }
       });
-  }
-
-  isUserAccessSaving(user: WorkspaceUser): boolean {
-    return !!this.userAccessSaving()[String(user.email || '').trim().toLowerCase()];
   }
 
   canChangePassword(): boolean {
@@ -1342,7 +1406,16 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       });
   }
 
-  setActiveSection(section: AdminSectionKey): void {
+  selectSection(section: AdminSectionKey): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { section },
+      queryParamsHandling: 'merge',
+      replaceUrl: true
+    });
+  }
+
+  private setActiveSection(section: AdminSectionKey): void {
     this.activeSection.set(section);
     if (section === 'payments') {
       void this.paymentGatewaySettings.load();
@@ -3388,18 +3461,11 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   private loadLaborRates(): void {
     this.settingsApi.getValue<LaborRate[]>(BUSINESS_LABOR_RATES_SETTING_KEY)
+      .pipe(finalize(() => this.laborRatesLoading.set(false)))
       .subscribe({
         next: value => {
-          const rows = Array.isArray(value) ? value : [];
-          this.laborRates = rows
-            .map((item, index) => ({
-              id: String(item?.id || '').trim() || `labor-${Date.now()}-${index}`,
-              name: String(item?.name || '').trim(),
-              price: this.roundCurrency(Math.max(0, Number(item?.price) || 0)),
-              cost: this.roundCurrency(Math.max(0, Number(item?.cost) || 0)),
-              taxable: !!item?.taxable
-            }))
-            .filter(item => !!item.name);
+          this.closeLaborPartPicker();
+          this.laborRates = normalizeLaborRates(value);
         },
         error: () => {
           this.laborRates = [];
@@ -3466,10 +3532,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     if (numeric < 0) return 0;
     if (numeric > 100) return 100;
     return Math.round((numeric + Number.EPSILON) * 100) / 100;
-  }
-
-  private roundCurrency(value: number): number {
-    return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
   }
 
   private activeCompanyName(): string {

@@ -23,6 +23,91 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('a labor rate can be linked and relinked to a catalog part for quotes only', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  async function post(path: string, data: object) {
+    const response = await request.post('/api/' + path, { headers, data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  }
+  const { item: firstPart } = await post('inventory', { op: 'upsertItem', name: 'QA Leveling Kit', sku: 'QA-LEVEL', price: 110 });
+  const { item: linkedPart } = await post('inventory', { op: 'upsertItem', name: 'QA Suspension Kit', sku: 'QA-SUSP', price: 250 });
+  const { id: customerId } = await post('customers', { name: 'Labor Link Customer', email: 'labor-link@example.test' });
+  const invoiceId = randomUUID();
+  await post('service-documents', { id: invoiceId, document: {
+    id: invoiceId, documentType: 'invoice', invoiceNumber: 'INV-LABOR-QA', stage: 'draft', customerId,
+    customerName: 'Labor Link Customer', total: 0, lineItems: []
+  } });
+
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/admin-settings?section=branding');
+  await page.getByRole('button', { name: 'Add Labor Rate' }).click();
+  const row = page.locator('.labor-rate-row').last();
+  const link = row.getByRole('checkbox', { name: 'Link to a part' });
+  const search = row.getByRole('searchbox', { name: 'Search parts to link' });
+  const save = page.getByRole('button', { name: 'Save Business Profile' });
+  await row.getByRole('textbox', { name: 'Labor Name' }).fill('Suspension install labor');
+  await row.getByRole('spinbutton', { name: 'Default Price' }).fill('89.50');
+  await link.check();
+  await search.fill(firstPart.sku);
+  await row.getByRole('button', { name: /QA Leveling Kit/ }).click();
+  await save.click();
+  await expect(page.getByText('Business profile saved.')).toBeVisible();
+  await page.reload();
+  await expect(row).toContainText(firstPart.sku);
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await search.fill(linkedPart.sku);
+  await row.getByRole('button', { name: /QA Suspension Kit/ }).click();
+  await save.click();
+  await expect(page.getByText('Business profile saved.')).toBeVisible();
+
+  await page.goto('/invoices/new?type=quote');
+  await page.getByLabel('Search customers').fill('Labor Link Customer');
+  await page.getByRole('button', { name: /Labor Link Customer/ }).click();
+  const next = page.getByRole('button', { name: 'Continue', exact: true });
+  await next.click();
+  const addPart = async (sku: string) => {
+    await page.getByLabel('Add part from inventory').fill(sku);
+    await page.locator('.inventory-option').filter({ hasText: sku }).click();
+  };
+  const labor = page.locator('.line-item-row').filter({ hasText: 'Labor estimate' });
+  await addPart(firstPart.sku);
+  await expect(labor).toHaveCount(0);
+  await addPart(linkedPart.sku);
+  await expect(labor).toHaveCount(1);
+  await expect(labor.getByLabel('Description')).toHaveValue('Suspension install labor');
+  await expect(labor.getByLabel('Price')).toHaveValue('89.5');
+  await labor.getByLabel('Price').fill('95');
+  await next.click();
+  const quoteDocument = async () => {
+    const { items } = await (await request.get('/api/service-documents', { headers })).json();
+    return items.find((item: any) => item.document?.documentType === 'quote')?.document;
+  };
+  await expect.poll(async () => (await quoteDocument())?.lineItems?.find((item: any) => item.type === 'labor'))
+    .toMatchObject({ unitPrice: 95, linkedPartLineId: expect.any(String) });
+
+  const quote = await quoteDocument();
+  await page.goto('/invoices/' + quote.id);
+  await expect(page.getByPlaceholder('Labor description')).toHaveValue('Suspension install labor');
+  await page.getByRole('button', { name: 'Remove QA Suspension Kit', exact: true }).click();
+  await expect(page.getByPlaceholder('Labor description')).toHaveCount(0);
+
+  const pickLinkedPart = async () => {
+    await page.getByRole('button', { name: '+ Part', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Select Part' });
+    await picker.getByLabel('Search inventory').fill(linkedPart.sku);
+    await picker.getByRole('row').filter({ hasText: linkedPart.sku }).getByRole('button', { name: 'Add', exact: true }).click();
+  };
+  await pickLinkedPart();
+  await expect(page.getByPlaceholder('Labor description')).toHaveValue('Suspension install labor');
+  await page.goto('/invoices/' + invoiceId);
+  await pickLinkedPart();
+  await expect(page.getByRole('button', { name: 'Remove QA Suspension Kit', exact: true })).toBeVisible();
+  await expect(page.getByPlaceholder('Labor description')).toHaveCount(0);
+});
+
 test('the production Jobs link opens the staff portal without simulated purchasing', async ({ page, request }) => {
   const account = await workspace(request);
   const headers = { 'x-tenant-id': account.tenant };
@@ -531,6 +616,97 @@ test('the password reset view validates matching passwords and sends the single-
   await page.getByRole('button', { name: 'Save password', exact: true }).click();
   await expect(page.getByText('Password saved. Sign in with your new password.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test('Admin User Access edits and confirms account changes without leaving the tab', async ({ page, request, playwright, baseURL }) => {
+  const admin = await workspace(request);
+  const headers = { 'x-tenant-id': admin.tenant };
+  const email = 'access-' + randomUUID() + '@example.test';
+  const password = randomUUID();
+  const staff = await playwright.request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  try {
+    const signup = await staff.post('/api/access', { data: {
+      op: 'password-signup', email, password, displayName: 'Access Test Staff', phone: '5125550100'
+    } });
+    expect(signup.ok(), await signup.text()).toBeTruthy();
+    const invite = await request.post('/api/access', { headers, data: {
+      op: 'invite-user', name: 'Access Test Staff', email, role: 'user'
+    } });
+    expect(invite.ok(), await invite.text()).toBeTruthy();
+    expect((await (await staff.get('/api/access?scope=me')).json()).profile.email).toBe(email);
+    await signIn(page, admin.email, admin.password);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto('/admin-settings');
+    await page.getByRole('button', { name: /^User Access/ }).click();
+    await expect(page).toHaveURL(/\/admin-settings\?section=users$/);
+    const row = page.getByRole('article', { name: 'Access Test Staff' });
+    await expect(row.getByText('active', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Edit access' }).click();
+    const editor = row.getByRole('form', { name: 'Edit user access' });
+    await editor.getByRole('combobox', { name: 'Access level' }).selectOption('admin');
+    await expect(editor.getByRole('checkbox', { name: 'Reports' })).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Save access' }).click();
+    await expect(row.getByText('Admin', { exact: true })).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await row.getByRole('button', { name: 'Edit access' }).click();
+    await editor.getByRole('combobox', { name: 'Access level' }).selectOption('user');
+    await editor.getByRole('checkbox', { name: 'Reports' }).uncheck();
+    await editor.getByRole('checkbox', { name: 'Technician (Job Portal)' }).check();
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+    await editor.getByRole('button', { name: 'Save access' }).click();
+    await expect(row.getByText('Technician', { exact: true })).toBeVisible();
+    let pageLoads = 0;
+    page.on('request', request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pageLoads++;
+    });
+    const deactivate = row.getByRole('button', { name: 'Deactivate', exact: true });
+    const deactivateDialog = page.getByRole('dialog', { name: 'Deactivate user' });
+    await deactivate.click();
+    await expect(deactivateDialog).toContainText(email);
+    await expect(deactivateDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await deactivateDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(deactivateDialog).not.toBeVisible();
+    await expect(row.getByText('active', { exact: true })).toBeVisible();
+    await deactivate.click();
+    await deactivateDialog.getByRole('button', { name: 'Deactivate', exact: true }).click();
+    await expect(deactivateDialog).not.toBeVisible();
+    await expect(row.getByText('Deactivated', { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/admin-settings\?section=users$/);
+    expect(pageLoads).toBe(0);
+    await page.reload();
+    await expect(row.getByText('Deactivated', { exact: true })).toBeVisible();
+    const signInAgain = () => staff.post('/api/access', { data: { op: 'password-login', email, password } });
+    expect((await signInAgain()).status()).toBe(403);
+
+    await row.getByRole('button', { name: 'Reactivate', exact: true }).click();
+    await expect(row.getByText('active', { exact: true })).toBeVisible();
+    expect((await signInAgain()).ok()).toBeTruthy();
+    const profile = (await (await staff.get('/api/access?scope=me')).json()).profile;
+    expect(profile.roles).not.toContain('admin');
+    expect(profile.areaAccess.reports).toBe(false);
+    await row.getByRole('button', { name: 'Edit access' }).click();
+    await expect(editor.getByRole('checkbox', { name: 'Reports' })).not.toBeChecked();
+    await expect(editor.getByRole('checkbox', { name: 'Technician (Job Portal)' })).toBeChecked();
+
+    const loadsBeforeDelete = pageLoads;
+    const remove = row.getByRole('button', { name: 'Delete user' });
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete user' });
+    await remove.click();
+    await expect(deleteDialog).toContainText('cannot be undone');
+    await page.keyboard.press('Escape');
+    await expect(deleteDialog).not.toBeVisible();
+    await expect(row).toBeVisible();
+    await remove.click();
+    await deleteDialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(deleteDialog).not.toBeVisible();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'User Access', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/admin-settings\?section=users$/);
+    expect(pageLoads).toBe(loadsBeforeDelete);
+  } finally {
+    await staff.dispose();
+  }
 });
 
 test('a failed invitation remains visible, reports the email error and can be resent without a false success', async ({ page, request }) => {

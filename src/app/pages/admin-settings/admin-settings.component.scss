@@ -234,27 +234,191 @@ card-subtitle {
   margin-top: 10px;
 }
 
-.labor-rates-list {
-  margin-top: 10px;
-  display: grid;
-  gap: 8px;
+.labor-catalog {
+  container: labor-catalog / inline-size;
+  padding: 14px 16px;
+  border-radius: 8px;
+}
+
+.labor-catalog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 4px;
+}
+
+.labor-catalog-title {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0;
 }
 
 .labor-rate-row {
-  border: 1px solid var(--app-border-subtle);
-  border-radius: 10px;
-  padding: 8px;
-  background: var(--app-control-bg);
+  border-top: 1px solid var(--app-border-subtle);
+  padding: 12px 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto auto;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
   align-items: end;
 }
 
-.labor-taxable-item {
-  border: 1px solid var(--app-border-subtle);
-  border-radius: 10px;
-  min-height: 54px;
+.labor-rate-row:last-child {
+  padding-bottom: 0;
+}
+
+.labor-rate-name,
+.labor-rate-actions {
+  grid-column: 1 / -1;
+}
+
+.labor-rate-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 40px;
+  min-width: 0;
+}
+
+.labor-rate-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.labor-rate-check .form-check-input {
+  flex: none;
+  margin: 0;
+}
+
+.labor-rate-remove {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+}
+
+@container labor-catalog (max-width: 13.5rem) {
+  .labor-rate-actions {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .labor-rate-remove {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+
+@container labor-catalog (min-width: 30rem) {
+  .labor-rate-row {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 8rem));
+  }
+
+  .labor-rate-name {
+    grid-column: auto;
+  }
+}
+
+@container labor-catalog (min-width: 48rem) {
+  .labor-rate-row {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(6rem, 7rem)) auto;
+    column-gap: 16px;
+  }
+
+  .labor-rate-actions {
+    grid-column: auto;
+    column-gap: 14px;
+    padding-inline-start: 4px;
+  }
+}
+
+.labor-part-link {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--app-surface-muted);
+  display: grid;
+  gap: 8px;
+}
+
+.labor-part-link-header,
+.labor-part-search {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.labor-part-link-header {
+  flex-wrap: wrap;
+  min-height: 32px;
+  color: var(--app-text-muted);
+}
+
+.labor-part-label {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.labor-part-search ui-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.labor-part-label,
+.labor-part-result {
+  overflow-wrap: anywhere;
+}
+
+.labor-part-label,
+.labor-part-result small {
+  color: var(--app-text-muted);
+}
+
+.labor-part-results {
+  display: grid;
+  max-height: 224px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.labor-part-result {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px;
+  text-align: start;
+  color: var(--app-title);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--app-border-subtle);
+}
+
+.labor-part-result:hover:not(:disabled),
+.labor-part-result:focus-visible {
+  background: var(--app-surface-bg);
+}
+
+.labor-part-result:disabled {
+  opacity: .6;
+}
+
+.user-account-modal {
+  --ui-dialog-width: 28rem;
+}
+
+.user-account-modal-body {
+  overflow-wrap: anywhere;
+}
+
+.user-account-confirm {
+  min-width: 7.5rem;
 }
 
 .template-catalog {
@@ -974,12 +1138,16 @@ card-subtitle {
   flex-wrap: wrap;
 }
 
-.user-row,
+.user-row-summary,
 .integration-row {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   align-items: flex-start;
+}
+
+.user-row,
+.integration-row {
   padding: 10px 0;
   border-bottom: 1px solid var(--app-border-subtle);
 }
@@ -1002,12 +1170,31 @@ card-subtitle {
 .user-main {
   min-width: 0;
   display: grid;
-  gap: 10px;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.user-access-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 8px;
+}
+
+.user-role-field {
+  max-width: 14rem;
+}
+
+.user-area-access {
+  min-width: 0;
+  margin: 0;
 }
 
 .area-access-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 8px 12px;
   max-width: 760px;
 }
@@ -1105,10 +1292,6 @@ card-subtitle {
     grid-template-columns: 1fr;
   }
 
-  .labor-rate-row {
-    grid-template-columns: 1fr;
-  }
-
   .template-catalog-grid {
     grid-template-columns: 1fr;
   }
@@ -1134,7 +1317,7 @@ card-subtitle {
     grid-template-columns: 1fr;
   }
 
-  .user-row,
+  .user-row-summary,
   .integration-row {
     flex-direction: column;
     align-items: flex-start;

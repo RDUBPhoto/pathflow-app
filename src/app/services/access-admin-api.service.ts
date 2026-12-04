@@ -10,6 +10,7 @@ export interface WorkspaceUser {
   areaAccess?: Record<string, boolean>;
   technician?: boolean;
   foreman?: boolean;
+  accountRestriction?: '' | 'self' | 'super-admin' | 'other-locations';
 }
 
 type UsersResponse = {
@@ -44,16 +45,16 @@ export class AccessAdminApiService {
     });
   }
 
-  updateUserAccess(payload: { email: string; areaAccess?: Record<string, boolean>; technician?: boolean; tenantId?: string }) {
+  updateUserAccess(payload: { email: string; role?: WorkspaceUser['role']; areaAccess?: Record<string, boolean>; technician?: boolean; tenantId?: string }) {
     return this.http.post<UsersResponse>('/api/access', {
       op: 'update-user-access',
       ...payload
     });
   }
 
-  removeUserAccess(payload: { email: string; tenantId?: string }) {
+  setUserStatus(payload: { email: string; status: 'active' | 'disabled'; tenantId?: string }) {
     return this.http.post<UsersResponse>('/api/access', {
-      op: 'remove-user-access',
+      op: 'set-user-status',
       ...payload
     });
   }

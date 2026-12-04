@@ -4,7 +4,7 @@ import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule, CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subscription, finalize, firstValueFrom, timeout } from 'rxjs';
+import { Subscription, catchError, finalize, firstValueFrom, of, timeout } from 'rxjs';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -42,25 +42,19 @@ import { CustomerPortalApi } from '../../services/customer-portal-api.service';
 import { CustomersApi } from '../../services/customers-api.service';
 import { QuoteResponseApiService } from '../../services/quote-response-api.service';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
+import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { environment } from '../../../environments/environment';
 
 type StatusTone = 'neutral' | 'success' | 'error';
 type InvoiceCustomerScope = { id: string; customerId: string; tenant: string };
 type InvoiceRecipients = { email: string; phone: string; sms: string };
-const BUSINESS_LABOR_RATES_SETTING_KEY = 'business.labor.rates';
 type RefundAllocation = {
   provider: string;
   originalTransactionId: string;
   accountNumber: string;
   refundableAmount: number;
   alreadyReversed?: number;
-};
-type LaborRateOption = {
-  id: string;
-  name: string;
-  price: number;
-  taxable: boolean;
 };
 type LineItemSearchOption = {
   id: string;
@@ -135,7 +129,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
   readonly partPickerOpen = signal(false);
   readonly partPickerQuery = signal('');
   readonly purchaseOrders = signal<PurchaseOrder[]>([]);
-  readonly laborRates = signal<LaborRateOption[]>([]);
+  readonly laborRates = signal<LaborRate[]>([]);
+  private businessTaxRate = 0;
   readonly lineItemSearchQuery = signal<Record<string, string>>({});
   readonly activeLineItemSearchId = signal('');
   readonly sendingInvoice = signal(false);
@@ -619,12 +614,17 @@ export default class InvoiceDetailComponent implements OnDestroy {
       if (!current) return current;
       return {
         ...current,
-        lineItems: [...current.lineItems, line],
+        lineItems: [...current.lineItems, ...this.withLinkedLabor(current, line)],
         updatedAt: new Date().toISOString()
       };
     });
     this.clearStatus();
     this.lineItemsPage.set(this.lineItemsTotalPages());
+  }
+
+  private withLinkedLabor(invoice: InvoiceDetail, part: InvoiceLineItem): InvoiceLineItem[] {
+    const rate = invoice.documentType === 'quote' ? linkedLaborRate(this.laborRates(), part) : undefined;
+    return rate ? [part, this.recalculateLine(laborRateLine(rate, this.businessTaxRate, part.id))] : [part];
   }
 
   removeLineItem(lineId: string): void {
@@ -634,7 +634,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
       if (!current) return current;
       return {
         ...current,
-        lineItems: current.lineItems.filter(line => line.id !== id),
+        lineItems: current.lineItems.filter(line => line.id !== id && line.linkedPartLineId !== id),
         updatedAt: new Date().toISOString()
       };
     });
@@ -2426,22 +2426,15 @@ export default class InvoiceDetailComponent implements OnDestroy {
     if (this.lineItemSourcesLoaded || this.loadingLineItemSources) return;
     this.loadingLineItemSources = true;
     try {
-      const [inventoryRes, laborRatesRes] = await Promise.all([
+      const [inventoryRes, laborRatesRes, taxRate] = await Promise.all([
         firstValueFrom(this.inventoryApi.listItems()),
-        firstValueFrom(this.settingsApi.getValue<LaborRateOption[]>(BUSINESS_LABOR_RATES_SETTING_KEY))
+        firstValueFrom(this.settingsApi.getValue<LaborRate[]>(BUSINESS_LABOR_RATES_SETTING_KEY)),
+        firstValueFrom(this.settingsApi.getValue<number | string>('business.tax.rate').pipe(catchError(() => of(null))))
       ]);
       const inventoryItems = Array.isArray(inventoryRes?.items) ? inventoryRes.items : [];
       this.inventoryItems.set(inventoryItems.map(item => this.normalizeInventoryItem(item)));
-      this.laborRates.set(
-        (Array.isArray(laborRatesRes) ? laborRatesRes : [])
-          .map((row, index) => ({
-            id: String((row as Partial<LaborRateOption>)?.id || '').trim() || `labor-${index}`,
-            name: String((row as Partial<LaborRateOption>)?.name || '').trim(),
-            price: this.roundCurrency(Math.max(0, Number((row as Partial<LaborRateOption>)?.price || 0))),
-            taxable: !!(row as Partial<LaborRateOption>)?.taxable
-          }))
-          .filter(item => !!item.name)
-      );
+      this.laborRates.set(normalizeLaborRates(laborRatesRes));
+      this.businessTaxRate = Math.min(100, Math.max(0, this.safeNumber(taxRate)));
       this.lineItemSourcesLoaded = true;
     } catch {
       // Keep manual editing available even if lookup sources fail.

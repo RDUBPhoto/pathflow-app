@@ -265,6 +265,13 @@ export default class InvoiceDetailComponent implements OnDestroy {
     }
     return isPartsThenLabor(detail) ? 'Send Parts Invoice' : 'Send Invoice';
   });
+  readonly showSendQuote = computed(() => {
+    const detail = this.invoice();
+    return detail?.documentType === 'quote' && (detail.stage === 'draft' || detail.stage === 'sent');
+  });
+  readonly sendDocumentLabel = computed(() => this.invoice()?.documentType === 'quote'
+    ? (this.invoice()?.stage === 'sent' ? 'Resend Quote' : 'Send Quote')
+    : this.sendInvoiceLabel());
   readonly isFinalInvoiceMode = computed(() => {
     const detail = this.invoice();
     if (!detail) return false;
@@ -406,7 +413,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
     }
   }
 
-  async setStage(value: string): Promise<void> {
+  async setStage(select: HTMLSelectElement): Promise<void> {
+    const value = select.value;
     if (!this.isStage(value)) return;
     const current = this.invoice();
     if (current?.documentType === 'invoice' && (value === 'accepted' || value === 'completed')) {
@@ -425,7 +433,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
       if (current.documentType === 'invoice') {
         await this.sendInvoiceForPayment();
       } else {
-        await this.sendQuoteNow();
+        select.value = current.stage;
+        await this.openSendDocumentModal();
       }
       return;
     }
@@ -971,14 +980,18 @@ export default class InvoiceDetailComponent implements OnDestroy {
     void this.router.navigate(['/invoices', created.id]);
   }
 
-  async openSendInvoiceModal(): Promise<void> {
+  async openSendDocumentModal(): Promise<void> {
     const detail = this.invoice();
-    if (!detail || detail.documentType !== 'invoice' || this.sendingInvoice()) return;
-    if (this.isFinalInvoiceSendLocked(detail)) {
-      this.setStatus('Final invoice sent. Save updates to enable sending again.', 'neutral');
-      return;
+    if (!detail || this.sendingInvoice() || this.saving()) return;
+    if (detail.documentType === 'quote') {
+      if (!this.showSendQuote()) return;
+    } else {
+      if (this.isFinalInvoiceSendLocked(detail)) {
+        this.setStatus('Final invoice sent. Save updates to enable sending again.', 'neutral');
+        return;
+      }
+      if (isPartsThenLabor(detail) && (this.hasChanges() || this.amountDue() <= 0)) return;
     }
-    if (isPartsThenLabor(detail) && (this.hasChanges() || this.amountDue() <= 0)) return;
 
     const request = this.invoiceRecipientScope(detail);
     this.invoiceRecipientRequest = request;
@@ -1022,17 +1035,22 @@ export default class InvoiceDetailComponent implements OnDestroy {
     this.sendInvoiceModalError.set('');
   }
 
-  async confirmSendInvoiceModal(): Promise<void> {
+  async confirmSendDocumentModal(): Promise<void> {
     const recipients = this.invoiceRecipients();
     if (this.sendingInvoice() || !recipients || !this.canConfirmSendInvoice()) return;
     if (!this.invoiceRecipientRequest || !this.matchesInvoiceRecipientScope(this.invoiceRecipientRequest)) {
       this.closeSendInvoiceModal();
       return;
     }
-    await this.sendInvoiceForPayment(recipients, {
+    const options = {
       email: this.sendInvoiceViaEmail(),
       sms: this.sendInvoiceViaSms()
-    });
+    };
+    if (this.invoice()?.documentType === 'quote') {
+      await this.sendQuoteNow(recipients, options);
+    } else {
+      await this.sendInvoiceForPayment(recipients, options);
+    }
   }
 
   private invoiceRecipientScope(detail: InvoiceDetail): InvoiceCustomerScope {
@@ -1310,28 +1328,17 @@ export default class InvoiceDetailComponent implements OnDestroy {
     }
   }
 
-  async sendQuoteNow(options?: { email: boolean; sms: boolean }): Promise<void> {
+  private async sendQuoteNow(recipients: InvoiceRecipients, options: { email: boolean; sms: boolean }): Promise<void> {
     const detail = this.invoice();
-    if (!detail || detail.documentType !== 'quote' || this.sendingInvoice()) return;
+    if (!detail || !this.showSendQuote() || this.sendingInvoice()) return;
 
-    const emailTarget = String(detail.customerEmail || '').trim();
-    const phoneTarget = String(detail.customerPhone || '').trim();
-    const wantsEmail = options ? !!options.email : !!emailTarget;
-    const wantsSms = options ? !!options.sms : !!phoneTarget;
-    if (!wantsEmail && !wantsSms) {
-      this.setStatus('Customer email or phone is required to send this quote.', 'error');
-      return;
-    }
-    if (wantsEmail && !emailTarget) {
-      this.setStatus('Customer email is required to send quote by email.', 'error');
-      return;
-    }
-    if (wantsSms && !phoneTarget) {
-      this.setStatus('Customer phone is required to send quote by SMS.', 'error');
-      return;
-    }
+    const { email: emailTarget, sms: phoneTarget } = recipients;
+    const wantsEmail = options.email && !!emailTarget;
+    const wantsSms = options.sms && !!phoneTarget;
+    if (!wantsEmail && !wantsSms) return;
 
     this.sendingInvoice.set(true);
+    this.sendInvoiceModalError.set('');
     this.clearStatus();
     try {
       const business = String(detail.businessName || '').trim() || 'Our team';
@@ -1375,8 +1382,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
 
       const settled = await Promise.allSettled(sends.map(row => row.promise));
       const results = sends.map((row, index) => ({ channel: row.channel, result: settled[index] }));
-      const emailSuccess = !wantsEmail || results.some(row => row.channel === 'email' && row.result.status === 'fulfilled');
-      const smsSuccess = !wantsSms || results.some(row => row.channel === 'sms' && row.result.status === 'fulfilled');
+      const emailSuccess = results.some(row => row.channel === 'email' && row.result.status === 'fulfilled');
+      const smsSuccess = results.some(row => row.channel === 'sms' && row.result.status === 'fulfilled');
       const emailFailureReason = results
         .filter(row => row.channel === 'email' && row.result.status === 'rejected')
         .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
@@ -1385,10 +1392,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
         .filter(row => row.channel === 'sms' && row.result.status === 'rejected')
         .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
         .find(Boolean) || '';
-      const anySuccess = emailSuccess || smsSuccess;
-
-      if (!anySuccess) {
-        this.setStatus(this.composeDeliveryFailureMessage('Quote', wantsEmail, wantsSms, emailFailureReason, smsFailureReason), 'error');
+      if (!emailSuccess && !smsSuccess) {
+        this.sendInvoiceModalError.set(this.composeDeliveryFailureMessage('Quote', wantsEmail, wantsSms, emailFailureReason, smsFailureReason));
         return;
       }
 
@@ -1421,20 +1426,19 @@ export default class InvoiceDetailComponent implements OnDestroy {
       });
       this.invoice.set(sent);
       this.baselineSnapshot.set(this.snapshot(sent));
+      this.sendInvoiceModalOpen.set(false);
       await this.markStaleWorkflowNotificationsRead(sent);
 
       if (wantsEmail && wantsSms) {
-        if (emailSuccess && smsSuccess) this.setStatus('Quote sent by email and SMS.', 'success');
-        else if (emailSuccess) this.setStatus(`Quote sent by email. SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`, 'neutral');
-        else if (smsSuccess) this.setStatus(`Quote sent by SMS. Email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`, 'neutral');
-      } else if (wantsEmail) {
-        this.setStatus(emailSuccess ? 'Quote sent by email.' : `Quote email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`, emailSuccess ? 'success' : 'error');
-      } else if (wantsSms) {
-        this.setStatus(smsSuccess ? 'Quote sent by SMS.' : `Quote SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`, smsSuccess ? 'success' : 'error');
+        if (emailSuccess && smsSuccess) this.setStatusAfterModalClose('Quote sent by email and SMS.', 'success');
+        else if (emailSuccess) this.setStatusAfterModalClose(`Quote sent by email. SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`, 'neutral');
+        else this.setStatusAfterModalClose(`Quote sent by SMS. Email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`, 'neutral');
+      } else {
+        this.setStatusAfterModalClose(emailSuccess ? 'Quote sent by email.' : 'Quote sent by SMS.', 'success');
       }
     } catch (error) {
       const reason = this.extractSendFailureReason(error);
-      this.setStatus(reason ? `Could not send quote: ${reason}.` : 'Could not send quote.', 'error');
+      this.sendInvoiceModalError.set(reason ? `Could not send quote: ${reason}.` : 'Could not send quote.');
     } finally {
       this.sendingInvoice.set(false);
     }
@@ -2047,7 +2051,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
     const detail = this.invoice();
     if (!detail || detail.documentType !== 'invoice') return;
     this.pendingOpenSendModal = false;
-    void this.openSendInvoiceModal();
+    void this.openSendDocumentModal();
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: { openSendModal: null },
@@ -2073,7 +2077,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
     if (detail.documentType === 'invoice') {
       void this.sendInvoiceForPayment();
     } else {
-      void this.sendQuoteNow();
+      void this.openSendDocumentModal();
     }
     void this.router.navigate([], {
       relativeTo: this.route,

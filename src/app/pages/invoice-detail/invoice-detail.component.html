@@ -49,7 +49,7 @@
               }
               <label class="field stage-field">
                 <span>Stage</span>
-                <select class="form-select" (change)="setStage($any($event.target).value)">
+                <select #stageSelect class="form-select" [disabled]="sendingInvoice()" (change)="setStage(stageSelect)">
                   @for (stage of stageOptions(); track stage) {
                     <option [value]="stage" [selected]="stage === selectedStageValue()">
                       {{ stageDisplayLabel(stage) }}
@@ -78,15 +78,16 @@
                   Create Invoice
                 </button>
               }
-              @if (detail.documentType === 'invoice') {
+              @if (detail.documentType === 'invoice' || showSendQuote()) {
                 <button type="button"
                   class="btn ui-button btn-primary btn-sm primary-header-action"
-                  [disabled]="sendingInvoice() || isFinalInvoiceSendDisabled()"
-                  (click)="openSendInvoiceModal()">
-                  {{ sendingInvoice() ? 'Sending...' : sendInvoiceLabel() }}
+                  [disabled]="saving() || sendingInvoice() || (detail.documentType === 'invoice' && isFinalInvoiceSendDisabled())"
+                  (click)="openSendDocumentModal()">
+                  {{ sendingInvoice() ? 'Sending...' : sendDocumentLabel() }}
                 </button>
               }
-              <button class="btn ui-button btn-primary btn-sm" type="button" (click)="save()" [disabled]="!canSave()">
+              <button class="btn ui-button btn-sm" [class.btn-outline-primary]="showSendQuote()" [class.btn-primary]="!showSendQuote()"
+                type="button" (click)="save()" [disabled]="!canSave()">
                 {{ saving() ? 'Saving...' : ('Save ' + documentTypeLabel()) }}
               </button>
               @if (detail.documentType === 'invoice') {
@@ -823,20 +824,22 @@
     </ng-template>
   </ui-modal>
 
-  <ui-modal [isOpen]="sendInvoiceModalOpen()" (didDismiss)="closeSendInvoiceModal()" [label]="sendInvoiceLabel()">
+  <ui-modal [isOpen]="sendInvoiceModalOpen()" (didDismiss)="closeSendInvoiceModal()" [label]="sendDocumentLabel()">
     <ng-template>
       <header class="ui-header">
         <div class="ui-toolbar">
-          <h1 class="ui-title">{{ sendInvoiceLabel() }}</h1>
+          <h1 class="ui-title">{{ sendDocumentLabel() }}</h1>
           <div class="ui-buttons" slot="end">
-            <button class="btn-close app-close-button" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()" aria-label="Close send invoice" title="Close send invoice"></button>
+            <button class="btn-close app-close-button" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()" aria-label="Close" title="Close"></button>
           </div>
         </div>
       </header>
       <div class="ui-content app-padding send-invoice-modal-content">
         <div class="send-invoice-options">
-          <p>Select how to send this invoice:</p>
-          <p class="send-due">Amount due to request: <strong>{{ amountDue() | currency:'USD':'symbol':'1.2-2' }}</strong></p>
+          <p>Select how to send this {{ documentTypeLabel().toLowerCase() }}:</p>
+          @if (invoice()?.documentType === 'invoice') {
+            <p class="send-due">Amount due to request: <strong>{{ amountDue() | currency:'USD':'symbol':'1.2-2' }}</strong></p>
+          }
 
           @if (loadingInvoiceRecipients()) {
             <p class="trail-loader" role="status">Loading customer contact details...</p>
@@ -879,7 +882,7 @@
           @if (sendInvoiceModalError()) {
             <p class="send-invoice-error" role="alert">{{ sendInvoiceModalError() }}</p>
             @if (!invoiceRecipients() && !loadingInvoiceRecipients()) {
-              <button class="btn btn-outline-secondary" type="button" (click)="openSendInvoiceModal()">Retry</button>
+              <button class="btn btn-outline-secondary" type="button" (click)="openSendDocumentModal()">Retry</button>
             }
           }
         </div>
@@ -888,7 +891,7 @@
           <button class="btn ui-button btn-outline-primary" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()">
             Cancel
           </button>
-          <button class="btn ui-button btn-primary" type="button" [disabled]="sendingInvoice() || !canConfirmSendInvoice()" (click)="confirmSendInvoiceModal()">
+          <button class="btn ui-button btn-primary" type="button" [disabled]="sendingInvoice() || !canConfirmSendInvoice()" (click)="confirmSendDocumentModal()">
             {{ sendingInvoice() ? 'Sending...' : 'Send Now' }}
           </button>
         </div>

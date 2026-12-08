@@ -1288,6 +1288,104 @@ test('the Tabler appointment editor supports selecting a bay and blocking it', a
   await expect(editor).toBeHidden();
 });
 
+test('quote detail sends a saved draft and resends it through selected channels', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'quote-send-qa@example.test', displayName: 'Quote Send QA'
+    }));
+  });
+  const quoteId = 'draft-quote-fixture';
+  const customerId = 'quote-customer-fixture';
+  const visitPath = '/visit/primary-location#quote-fixture';
+  let shared = {
+    id: quoteId, documentType: 'quote', stage: 'draft', invoiceNumber: 'QTE-SEND-QA',
+    customerId, customerName: 'Quote Test Customer', customerEmail: 'old-quote@example.test',
+    lineItems: [{ id: 'fixture-part', type: 'part', description: 'Brake rotor', quantity: 1, unitPrice: 120 }],
+    timeline: [] as Array<{ message: string }>
+  };
+  let revision = 1;
+  let rejectEmail = true;
+  const deliveries: Array<{ channel: string; to: string; message: string }> = [];
+
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/service-documents') {
+      if (request.method() === 'POST') {
+        shared = request.postDataJSON().document;
+        return route.fulfill({ json: { revision: String(++revision) } });
+      }
+      return route.fulfill({ json: { items: [{ id: quoteId, revision: String(revision), document: shared }] } });
+    }
+    if (pathname === '/api/customers') return route.fulfill({ json: [{
+      id: customerId, name: shared.customerName, email: 'current-quote@example.test', phone: '+15125550103'
+    }] });
+    if (pathname === '/api/customer-portal') {
+      expect(request.postDataJSON().documentId).toBe(quoteId);
+      return route.fulfill({ json: { status: 'active', path: visitPath } });
+    }
+    if (pathname === '/api/quote-response' && request.method() === 'POST') {
+      const { quoteId: publishedId, publicToken, quoteData } = request.postDataJSON();
+      expect(publishedId).toBe(quoteId);
+      expect(quoteData.lineItems[0].description).toBe('Brake rotor');
+      return route.fulfill({ json: { ok: true, quoteId: publishedId, publicToken } });
+    }
+    if ((pathname === '/api/email' || pathname === '/api/sms') && request.method() === 'POST') {
+      const { to, message } = request.postDataJSON();
+      deliveries.push({ channel: pathname, to, message });
+      if (pathname === '/api/email' && rejectEmail) {
+        return route.fulfill({ status: 502, json: { error: 'Test email delivery failed' } });
+      }
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: pathname === '/api/schedule' ? [] : { ok: true, items: [] } });
+  });
+
+  await page.goto(`/quotes/${quoteId}`);
+  const stage = page.getByRole('combobox', { name: 'Stage', exact: true });
+  const send = page.getByRole('button', { name: 'Send Quote', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Send Quote', exact: true });
+  await expect(send).toBeEnabled();
+  await stage.selectOption('sent');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(stage).toHaveValue('draft');
+  expect(deliveries).toHaveLength(0);
+
+  await send.click();
+  await expect(dialog.getByText('current-quote@example.test')).toBeVisible();
+  await expect(dialog.getByText('Amount due to request:')).toHaveCount(0);
+  await dialog.getByRole('checkbox', { name: /SMS/ }).uncheck();
+  const sendNow = dialog.getByRole('button', { name: 'Send Now', exact: true });
+  await sendNow.click();
+  await expect(dialog.getByRole('alert')).toContainText('Quote send failed');
+  await expect(stage).toHaveValue('draft');
+  expect(shared.stage).toBe('draft');
+
+  rejectEmail = false;
+  await sendNow.click();
+  await expect(dialog).toBeHidden();
+  await expect(stage).toHaveValue('sent');
+  await expect.poll(() => shared.stage).toBe('sent');
+  expect(shared.timeline.filter(row => row.message.includes('sent to customer by')).map(row => row.message))
+    .toEqual(['Quote sent to customer by email.']);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const resend = page.getByRole('button', { name: 'Resend Quote', exact: true });
+  await resend.click();
+  const resendDialog = page.getByRole('dialog', { name: 'Resend Quote', exact: true });
+  await expect(resendDialog).toBeInViewport();
+  await resendDialog.getByRole('checkbox', { name: /Email/ }).uncheck();
+  await resendDialog.getByRole('button', { name: 'Send Now', exact: true }).click();
+  await expect(resendDialog).toBeHidden();
+  await expect(stage).toHaveValue('sent');
+  expect(deliveries.map(({ channel, to }) => [channel, to])).toEqual([
+    ['/api/email', 'current-quote@example.test'], ['/api/email', 'current-quote@example.test'], ['/api/sms', '+15125550103']
+  ]);
+  expect(deliveries.every(({ message }) => message.includes(visitPath))).toBeTruthy();
+  await stage.selectOption('accepted');
+  await expect(resend).toHaveCount(0);
+});
+
 test('quote decision reaches the shared document and one staff notification', async ({ page, request }) => {
   const tenant = await staffWorkspace(request);
   expect(tenant).toBeTruthy();

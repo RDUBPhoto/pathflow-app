@@ -502,6 +502,54 @@ test('catalog and stock scroll to the last part and pagination', async ({ page }
   }
 });
 
+test('catalog in-stock filter uses on-hand quantities and combines with search and sourcing', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'stock-filter@example.test', displayName: 'Stock Filter QA'
+    }));
+  });
+  const parts = Array.from({ length: 33 }, (_, index) => {
+    const serial = String(index + 1).padStart(2, '0');
+    return {
+      id: `stock-part-${serial}`, name: `Stock Test Part ${serial}`, sku: `STOCK-${serial}`,
+      onHand: index === 0 || index === 32 ? 2 : 0, onOrder: index === 31 ? 5 : 0,
+      brandId: index === 32 ? 'stock-brand' : ''
+    };
+  });
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url());
+    return route.fulfill({ json: { ok: true, items: pathname === '/api/inventory' ? parts : [], needs: [],
+      brands: [{ id: 'stock-brand', name: 'Stock Test Brand', allowedVendorIds: ['stock-vendor'] }],
+      vendors: [{ id: 'stock-vendor', name: 'Stock Test Supplier', isActive: true }] } });
+  });
+
+  await page.goto('/inventory?section=catalog');
+  const catalog = page.locator('.inventory-content');
+  await expect(catalog.getByText('Page 1 of 2', { exact: true })).toBeVisible();
+  await catalog.getByRole('button', { name: 'Next', exact: true }).click();
+  await catalog.getByRole('checkbox', { name: 'Select Stock Test Part 32 (STOCK-32)' }).check();
+  await expect(catalog.getByText('Page 2 of 2', { exact: true })).toBeVisible();
+
+  const stock = catalog.getByRole('combobox', { name: 'Filter by stock status' });
+  await stock.selectOption({ label: 'In stock' });
+  await expect(catalog.getByText('Page 1 of 1', { exact: true })).toBeVisible();
+  await expect(catalog.getByRole('checkbox', { name: 'Select all 2 results' })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Clear selection' })).toHaveCount(0);
+  await expect(catalog.getByRole('button', { name: 'Stock Test Part 01' })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Stock Test Part 33' })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Stock Test Part 32' })).toHaveCount(0);
+
+  await catalog.getByRole('combobox', { name: 'Filter by allowed supplier' }).selectOption('stock-vendor');
+  await expect(catalog.getByRole('checkbox', { name: 'Select all 1 results' })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Stock Test Part 33' })).toBeVisible();
+  const search = catalog.getByRole('searchbox', { name: 'Search Parts' });
+  await search.fill('STOCK-32');
+  await expect(catalog.getByText('No parts match', { exact: true })).toBeVisible();
+  await catalog.getByRole('combobox', { name: 'Filter by allowed supplier' }).selectOption('');
+  await stock.selectOption({ label: 'All stock statuses' });
+  await expect(catalog.getByRole('button', { name: 'Stock Test Part 32' })).toBeVisible();
+});
+
 test('workspace pages keep overflowing settings and quote previews reachable', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({

@@ -136,6 +136,7 @@ export default class InventoryComponent implements OnInit {
   readonly activeVendorById = computed(() => new Map(this.activeVendors().map(vendor => [vendor.id, vendor])));
   readonly brandFilter = signal('');
   readonly supplierFilter = signal('');
+  readonly inStockOnly = signal(false);
   readonly brandDraft = signal<InventoryBrand | null>(null);
   readonly vendorDraft = signal<Vendor | null>(null);
   readonly bulkBrandId = signal('');
@@ -152,11 +153,17 @@ export default class InventoryComponent implements OnInit {
   readonly sortKey = signal<InventorySortKey>('name');
   readonly sortDirection = signal<'asc' | 'desc'>('asc');
 
+  readonly hasItemFilters = computed(() => !!this.search().trim() || (this.activeSection() === 'catalog' &&
+    (!!this.brandFilter() || !!this.supplierFilter() || this.inStockOnly())));
+
   readonly filteredItems = computed(() => {
     const query = this.search().trim().toLowerCase();
-    const brandFilter = this.activeSection() === 'catalog' ? this.brandFilter() : '';
-    const supplierFilter = this.activeSection() === 'catalog' ? this.supplierFilter() : '';
+    const isCatalog = this.activeSection() === 'catalog';
+    const brandFilter = isCatalog ? this.brandFilter() : '';
+    const supplierFilter = isCatalog ? this.supplierFilter() : '';
+    const inStockOnly = isCatalog && this.inStockOnly();
     const filtered = this.items().filter(item => {
+      if (inStockOnly && this.toNumber(item.onHand, 0) <= 0) return false;
       if (brandFilter === '_untagged' ? !!item.brandId : brandFilter && item.brandId !== brandFilter) return false;
       if (!query && !supplierFilter) return true;
       const suppliers = this.allowedSuppliers(item);
@@ -335,6 +342,13 @@ export default class InventoryComponent implements OnInit {
 
   setSourcingFilter(kind: 'brand' | 'supplier', value: string): void {
     (kind === 'brand' ? this.brandFilter : this.supplierFilter).set(value);
+    this.selectedInventoryIds.set(new Set());
+    this.page.set(1);
+  }
+
+  setInStockOnly(value: boolean): void {
+    if (this.deleting() || this.bulkBrandProgress()) return;
+    this.inStockOnly.set(value);
     this.selectedInventoryIds.set(new Set());
     this.page.set(1);
   }

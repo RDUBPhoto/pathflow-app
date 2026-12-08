@@ -213,6 +213,11 @@
                     <option [value]="vendor.id">{{ vendor.name }}</option>
                   }
                 </select>
+                <select class="form-select form-select-sm" aria-label="Filter by stock status" [ngModel]="inStockOnly()"
+                  [disabled]="deleting() || !!bulkBrandProgress()" (ngModelChange)="setInStockOnly($event)">
+                  <option [ngValue]="false">All stock statuses</option>
+                  <option [ngValue]="true">In stock</option>
+                </select>
               </div>
             }
             @if (bulkDeleteProgress(); as progress) {
@@ -326,8 +331,8 @@
                 @if (!loading() && !pagedItems().length) {
                   <tr>
                     <td colspan="13" class="table-state">
-                      <strong>{{ search() || brandFilter() || supplierFilter() ? 'No parts match' : emptyStateTitle() }}</strong>
-                      <span>{{ search() || brandFilter() || supplierFilter() ? 'Try another search or change the filters.' : emptyStateBody() }}</span>
+                      <strong>{{ hasItemFilters() ? 'No parts match' : emptyStateTitle() }}</strong>
+                      <span>{{ hasItemFilters() ? 'Try another search or change the filters.' : emptyStateBody() }}</span>
                     </td>
                   </tr>
                 }

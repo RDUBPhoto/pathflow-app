@@ -1758,7 +1758,7 @@ test('quote detail sends a saved draft and resends it through selected channels'
   await dialog.getByRole('checkbox', { name: /SMS/ }).uncheck();
   const sendNow = dialog.getByRole('button', { name: 'Send Now', exact: true });
   await sendNow.click();
-  await expect(dialog.getByRole('alert')).toContainText('Quote send failed');
+  await expect(dialog.getByRole('alert')).toHaveText('Quote could not be sent. Email failed: Test email delivery failed');
   await expect(stage).toHaveValue('draft');
   expect(shared.stage).toBe('draft');
 

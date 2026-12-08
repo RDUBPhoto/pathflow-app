@@ -10,6 +10,7 @@ async function withSmsWebhook(run) {
   );
   const tables = new Map();
   let failReplySave = false;
+  let beforeConsentReplace;
 
   function rows(name) {
     if (!tables.has(name)) tables.set(name, new Map());
@@ -34,6 +35,14 @@ async function withSmsWebhook(run) {
       }
       const key = `${entity.partitionKey}|${entity.rowKey}`;
       rows(name).set(key, { ...(rows(name).get(key) || {}), ...entity });
+    },
+    async replaceIfRevision(entity, revision, timestamp) {
+      const key = `${entity.partitionKey}|${entity.rowKey}`;
+      if (name === "smsconsents" && beforeConsentReplace) beforeConsentReplace(rows(name), key);
+      const current = rows(name).get(key);
+      if (!current || current.revision !== revision || current.timestamp !== timestamp) return false;
+      rows(name).set(key, { ...entity });
+      return true;
     },
     listEntities(options) {
       const partition = options?.queryOptions?.filter?.match(/PartitionKey eq '([^']+)'/)?.[1];
@@ -87,9 +96,22 @@ async function withSmsWebhook(run) {
     });
     return context.res;
   };
+  const consentRequest = async (body = null, authenticated = true) => {
+    const context = { log: { info() {}, error() {} } };
+    await sms(context, {
+      method: body ? "POST" : "GET",
+      headers: { host: "localhost", "x-tenant-id": "sms-regression",
+        ...(authenticated ? { "x-dev-user-email": "sms-regression@example.test" } : {}) },
+      ...(body ? { body: { op: "record-customer-consent", customerId: "customer-1", ...body } }
+        : { query: { scope: "customer-consent", customerId: "customer-1" } })
+    });
+    return context.res;
+  };
 
   try {
-    await run({ invoke, sendOptedIn, rows, event, setFailReplySave(value) { failReplySave = value; }, setMode(value) { process.env.SMS_MODE = value; } });
+    await run({ invoke, sendOptedIn, consentRequest, rows, event,
+      onConsentReplace(callback) { beforeConsentReplace = callback; },
+      setFailReplySave(value) { failReplySave = value; }, setMode(value) { process.env.SMS_MODE = value; } });
   } finally {
     TableClient.fromConnectionString = originalClient;
     for (const [key, value] of Object.entries(originalEnv)) {
@@ -99,6 +121,58 @@ async function withSmsWebhook(run) {
     delete require.cache[require.resolve("../sms")];
   }
 }
+
+test("staff can record documented consent only for a saved, uniquely owned phone and cannot override STOP", async () => {
+  await withSmsWebhook(async ({ invoke, sendOptedIn, consentRequest, rows, event }) => {
+    const phone = "+15555550101";
+    const input = { phone, attested: true, consentMethod: "signed-form", reference: "Signed service intake form 42" };
+    assert.equal((await consentRequest()).body.status, "not-recorded");
+    assert.equal((await consentRequest(input, false)).status, 401);
+    assert.equal((await consentRequest({ ...input, attested: false })).status, 400);
+    assert.equal((await consentRequest({ ...input, phone: "+15555550103" })).status, 409);
+    rows("customers").set("sms-regression|duplicate", { partitionKey: "sms-regression", rowKey: "duplicate", mobile: phone });
+    assert.equal((await consentRequest(input)).status, 409);
+    rows("customers").delete("sms-regression|duplicate");
+
+    const recorded = await consentRequest(input);
+    assert.equal(recorded.status, 200);
+    assert.equal(recorded.body.status, "opted-in");
+    assert.equal(recorded.body.recordedBy, "sms-regression@example.test");
+    assert.equal(recorded.body.method, "signed-form");
+    assert.ok(recorded.body.confirmedAt);
+    const registry = rows("smsconsents").get("sms-regression|phone-15555550101");
+    assert.equal(registry.consentReference, input.reference);
+    assert.equal(registry.customerId, "customer-1");
+    assert.equal((await consentRequest(input)).body.confirmedAt, recorded.body.confirmedAt);
+    assert.equal(rows("smsmessages").size, 0);
+    assert.equal((await sendOptedIn()).status, 200);
+
+    const customer = rows("customers").get("sms-regression|customer-1");
+    customer.phone = "+15555550102";
+    assert.equal((await consentRequest()).body.status, "not-recorded");
+    assert.equal((await sendOptedIn(customer.phone)).status, 403);
+    customer.phone = phone;
+    event.data.message = "STOP";
+    await invoke();
+    assert.equal((await consentRequest(input)).status, 409);
+    assert.equal((await consentRequest()).body.status, "opted-out");
+    assert.equal((await sendOptedIn()).status, 403);
+  });
+});
+
+test("an inbound STOP wins over a staff consent update already in progress", async () => {
+  await withSmsWebhook(async ({ rows, consentRequest, onConsentReplace }) => {
+    const phone = "+15555550101";
+    const pending = { partitionKey: "sms-regression", rowKey: "phone-15555550101",
+      phoneE164: phone, customerId: "customer-1", status: "pending-confirmation", timestamp: "pending-version" };
+    const key = `${pending.partitionKey}|${pending.rowKey}`;
+    rows("smsconsents").set(key, pending);
+    onConsentReplace(table => table.set(key, { ...pending, status: "opted-out", timestamp: "stop-version" }));
+    const result = await consentRequest({ phone, attested: true, consentMethod: "signed-form", reference: "Intake #42" });
+    assert.equal(result.status, 409);
+    assert.equal((await consentRequest()).body.status, "opted-out");
+  });
+});
 
 test("automatic appointment texts require a matching phone and honor current consent", async () => {
   await withSmsWebhook(async ({ invoke, sendOptedIn, event, rows }) => {

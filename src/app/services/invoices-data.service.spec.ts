@@ -97,6 +97,17 @@ describe('InvoicesDataService', () => {
     expect(refreshedQuote?.lineItems.map(line => line.type)).toEqual(['part', 'labor']);
     expect(service.createInvoiceFromQuote(quote.id)?.id).toBe(createdInvoice?.id);
     expect(service.invoiceDetails().filter(row => row.sourceQuoteId === quote.id).length).toBe(1);
+    expect(service.forCustomer({ email: 'customer@example.com' }).find(doc => doc.id === createdInvoice?.id)?.sourceQuoteId)
+      .toBe(quote.id);
+  });
+
+  it('does not match another customer by name or email when a document has a customer ID', () => {
+    const contact = { customerName: 'Shared Name', customerEmail: 'shared@example.com' };
+    const own = service.createDraftInvoice({ ...contact, customerId: 'customer-a' });
+    service.createDraftInvoice({ ...contact, customerId: 'customer-b' });
+    const legacy = service.createDraftInvoice(contact);
+    expect(service.forCustomer({ id: 'customer-a', name: contact.customerName, email: contact.customerEmail })
+      .map(doc => doc.id)).toEqual(jasmine.arrayWithExactContents([own.id, legacy.id]));
   });
 
   it('lets a labor-only quote be scheduled without creating an upfront balance', () => {

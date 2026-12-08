@@ -7,7 +7,10 @@ import { environment } from '../../environments/environment';
 import type { BusinessSocialLinks } from './business-profile.service';
 
 type PortalLine = { description: string; quantity: number; total: number; subtotal?: number; unitPrice?: number };
-export type PortalPayment = { kind: string; date: string; amount: number; reference?: string };
+export type PortalPayment = {
+  kind: string; date: string; amount: number; reference?: string;
+  method?: string; invoiceCredit?: number; retainedFee?: number;
+};
 export type PortalActivity = { at: string; label: string; stepId?: string; paymentIndex?: number };
 export type PortalVisitStep = {
   id: string; label: string; icon: string; description: string; at: string;

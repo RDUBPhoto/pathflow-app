@@ -1176,3 +1176,22 @@
 }
 .vehicle-tabs { flex: 1; gap: .4rem; }
 .vehicle-tabs .nav-link { white-space: normal; text-align: left; }
+.profile-sms-consent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+
+  > div > span + span {
+    margin-inline-start: 8px;
+  }
+
+  small {
+    display: block;
+    color: var(--app-text-muted);
+  }
+}

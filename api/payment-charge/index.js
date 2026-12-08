@@ -1,4 +1,5 @@
 const https = require("https");
+const { randomUUID } = require("node:crypto");
 const { gatewayConfig, hasNoCardSurcharge, chargeNonce, invoiceCheckoutProvider } = require("../_shared/paylynx");
 const { acquireInvoicePaymentLock } = require("../_shared/invoice-payment-lock");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
@@ -22,6 +23,17 @@ const chargeErrors = {
   rejected: "PayLynx rejected this card payment. Check the card details or try another card.",
   declined: "The card was declined. Try a different card or contact the card issuer."
 };
+
+async function recordPaymentActivity(context, tenantId, invoiceId, rowKey, kind, amount, actor, reason) {
+  try {
+    await (await getTableClient("invoicepaymentactivity")).upsertEntity({
+      partitionKey: tenantId, rowKey, invoiceId, activityKind: kind, amount,
+      createdAt: new Date().toISOString(), recordedBy: asString(actor?.email), reason
+    }, "Merge");
+  } catch {
+    context.log.warn("Invoice payment activity could not be saved.");
+  }
+}
 
 function asString(value) {
   return value == null ? "" : String(value).trim();
@@ -425,6 +437,7 @@ module.exports = async function (context, req) {
 
   let releasePaymentLock;
   let chargeAttempted = false;
+  let pendingActivity;
   try {
     let actor;
     if (staffCharge) {
@@ -601,6 +614,9 @@ module.exports = async function (context, req) {
     }
 
     const details = { source, amount, cardholderName, expiryMonth, expiryYear, billingZip, invoiceNumber, attemptKey, cardNumber, cardCode };
+    const activityKey = `activity-${randomUUID()}`;
+    pendingActivity = () => recordPaymentActivity(context, tenantId, invoiceId, activityKey, "payment-pending", amount, actor,
+      "The processor did not confirm the result. Verify the payment before retrying.");
     chargeAttempted = true;
     const outcome = paylynx
       ? await chargeNonce(paylynx, details)
@@ -608,12 +624,16 @@ module.exports = async function (context, req) {
     if (outcome.state === "declined") {
       await attempts.deleteEntity(tenantId, attemptKey);
       const message = outcome.reason === "permission" && !staffCharge ? "Card checkout is unavailable. Contact the shop." : chargeErrors[outcome.reason];
+      await recordPaymentActivity(context, tenantId, invoiceId, activityKey, "payment-error", amount, actor,
+        chargeErrors[outcome.reason] || chargeErrors.declined);
+      pendingActivity = null;
       context.res = json(outcome.reason === "permission" ? 503 : 400, {
         ok: false, code: outcome.reason || "declined", error: message || outcome.error || chargeErrors.declined, provider
       });
       return;
     }
     if (outcome.state !== "confirmed") {
+      await pendingActivity();
       context.res = json(409, { ok: false, code: "payment_pending", error: "PayLynx has not confirmed the payment. Check the payment status before charging again." });
       return;
     }
@@ -640,9 +660,11 @@ module.exports = async function (context, req) {
     };
     await attempts.upsertEntity({ partitionKey: tenantId, rowKey: attemptKey, state: "confirmed",
       paymentJson: JSON.stringify(payment) }, "Merge");
+    pendingActivity = null;
     const receiptSent = await finishConfirmedPayment(context, attempts, tenantId, attemptKey, payment, paid, publicToken);
     context.res = json(200, paymentResult(payment, receiptSent));
   } catch (err) {
+    if (pendingActivity) await pendingActivity();
     context.log.error("Invoice payment could not be recorded.");
     context.res = json(500, {
       ok: false,

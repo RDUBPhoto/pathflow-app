@@ -40,6 +40,7 @@ import {
 import { normalizePhoneToE164 } from '../../utils/phone-format';
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
+import { cleanDeliveryReason, documentDeliveryEntry, deliveryWarnings, settleDocumentDelivery } from '../../utils/document-timeline';
 import { environment } from '../../../environments/environment';
 import { CustomerVehicle, customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
 
@@ -437,13 +438,18 @@ export default class InvoicesNewComponent {
 
     this.sending.set(true);
     this.clearStatus();
+    const tenant = this.tenantContext.tenantId();
+    const docLabel = draft.documentType === 'quote' ? 'Quote' : 'Invoice';
+    let dispatched = false;
     try {
       if (this.documentType() === 'quote') await this.publishQuoteSnapshot();
       else await this.publishInvoicePaymentSnapshot();
       const portalUrl = this.publicRouteUrl(await this.customerPortal.issueLink(draft.id));
+      if (tenant !== this.tenantContext.tenantId()) return;
       const html = this.buildPreviewHtml({ emailSafeLogo: true, portalUrl });
       const subject = this.resolveMergeTags(this.templateSubject(), portalUrl);
       const sends: Array<{ channel: 'email' | 'sms'; promise: Promise<unknown> }> = [];
+      dispatched = true;
 
       if (this.sendEmail() && this.selectedEmailTargets().length) {
         for (const target of this.selectedEmailTargets()) {
@@ -488,42 +494,23 @@ export default class InvoicesNewComponent {
         return;
       }
 
-      const settled = await Promise.allSettled(sends.map(item => item.promise));
-      const outcomes = sends.map((item, index) => ({ channel: item.channel, result: settled[index] }));
-      const attemptedEmail = outcomes.some(item => item.channel === 'email');
-      const attemptedSms = outcomes.some(item => item.channel === 'sms');
-      const emailSuccess = outcomes.some(row => row.channel === 'email' && row.result.status === 'fulfilled');
-      const smsSuccess = outcomes.some(row => row.channel === 'sms' && row.result.status === 'fulfilled');
-      const emailFailureReason = outcomes
-        .filter(row => row.channel === 'email' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-      const smsFailureReason = outcomes
-        .filter(row => row.channel === 'sms' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-
-      if (!emailSuccess && !smsSuccess) {
-        this.setStatus(this.composeSendFailureMessage(emailFailureReason, smsFailureReason, attemptedEmail, attemptedSms), 'error');
+      const deliveries = await settleDocumentDelivery(sends);
+      if (tenant !== this.tenantContext.tenantId()) return;
+      const entry = documentDeliveryEntry(docLabel, deliveries, this.auth.user()?.displayName || this.auth.user()?.email);
+      const warnings = deliveryWarnings(deliveries);
+      const deliveryMessage = [entry.message, ...warnings].join(' ');
+      const deliveryTone: StatusTone = warnings.length ? 'neutral' : 'success';
+      if (!deliveries.some(item => item.sent)) {
+        this.invoicesData.appendTimelineEntry(draft.id, entry);
+        this.setStatus(deliveryMessage, 'error');
         return;
-      }
-
-      let deliveryMessage = `${this.documentLabel()} sent successfully.`;
-      let deliveryTone: StatusTone = 'success';
-      if (emailSuccess && smsSuccess) {
-        deliveryMessage = `${this.documentLabel()} sent successfully.`;
-      } else if (emailSuccess && attemptedSms && !smsSuccess) {
-        deliveryMessage = `${this.documentLabel()} sent by email. SMS may not have completed${smsFailureReason ? ` (${smsFailureReason})` : ''}.`;
-        deliveryTone = 'neutral';
-      } else if (smsSuccess && attemptedEmail && !emailSuccess) {
-        deliveryMessage = `${this.documentLabel()} sent by SMS. Email may not have completed${emailFailureReason ? ` (${emailFailureReason})` : ''}.`;
-        deliveryTone = 'neutral';
       }
 
       try {
         const sentDraft = this.invoicesData.saveInvoice({
           ...draft,
           stage: 'sent',
+          timeline: [...draft.timeline, entry],
           template: this.templateDisplayName(),
           staffNote: this.staffNote(),
           customerNote: this.customerNote()
@@ -550,7 +537,13 @@ export default class InvoicesNewComponent {
         );
       }
     } catch (error) {
+      if (tenant !== this.tenantContext.tenantId()) return;
       const reason = this.extractSendFailureReason(error);
+      if (!dispatched) {
+        const deliveries = (['email', 'sms'] as const).filter(channel => channel === 'email' ? this.sendEmail() : this.sendSms())
+          .map(channel => ({ channel, sent: false, reason: cleanDeliveryReason(reason) }));
+        if (deliveries.length) this.invoicesData.appendTimelineEntry(draft.id, documentDeliveryEntry(docLabel, deliveries, this.auth.user()?.displayName || this.auth.user()?.email));
+      }
       this.setStatus(
         reason
           ? `Could not send ${this.documentLabelLower()}: ${reason}.`
@@ -1688,18 +1681,6 @@ export default class InvoicesNewComponent {
     return normalized;
   }
 
-  private composeSendFailureMessage(
-    emailReason: string,
-    smsReason: string,
-    attemptedEmail: boolean,
-    attemptedSms: boolean
-  ): string {
-    const reasons: string[] = [];
-    if (attemptedEmail) reasons.push(`Email${emailReason ? `: ${emailReason}` : ' failed'}`);
-    if (attemptedSms) reasons.push(`SMS${smsReason ? `: ${smsReason}` : ' failed'}`);
-    if (!reasons.length) return `Could not send ${this.documentLabelLower()}: no delivery targets were attempted.`;
-    return `Could not send ${this.documentLabelLower()}. ${reasons.join(' · ')}.`;
-  }
 
   private normalizeTaxRate(value: unknown): number {
     const numeric = this.safeNumber(value, 0);

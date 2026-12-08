@@ -1,6 +1,6 @@
 export type PreviewRole = 'tech' | 'foreman' | 'owner';
 export type Urgency = 'Now' | 'Today' | 'This week';
-export type RequestStatus = 'Waiting' | 'Ordered' | 'Denied' | 'Arrived';
+export type RequestStatus = 'Waiting' | 'Approved' | 'Ordered' | 'Denied' | 'Arrived';
 
 export interface PreviewJob {
   id: string;
@@ -33,6 +33,7 @@ export interface PreviewRequest {
   jobId: string;
   job?: RequestJob;
   lines: PreviewLine[];
+  manual?: boolean;
   urgency: Urgency;
   note: string;
   photo?: File;

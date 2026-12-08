@@ -205,6 +205,37 @@
           @if (hasCustomerChanges() && !isPhoneValid()) {
             <div class="field-error">Enter a valid phone number.</div>
           }
+          @if (customerId() && isPhoneValid()) {
+            <div class="profile-sms-consent">
+              @if (smsConsentLoading()) {
+                <span class="text-secondary" role="status">Checking SMS consent...</span>
+              } @else if (smsConsentLoadError()) {
+                <span class="text-secondary">{{ smsConsentLoadError() }}</span>
+                <button type="button" class="btn ui-button btn-outline-secondary btn-sm" (click)="refreshSmsConsent()">Retry</button>
+              } @else if (smsConsent(); as consent) {
+                @if (matchesSavedConsentPhone()) {
+                  <div>
+                    <span class="fw-semibold">SMS consent</span>
+                    <span [class.text-success]="consent.status === 'opted-in'" [class.text-danger]="consent.status === 'opted-out'">
+                      {{ smsConsentStatusLabel(consent.status) }}
+                    </span>
+                    @if (consent.status === 'opted-out') {
+                      <small>Customer must text START to subscribe again.</small>
+                    } @else if (consent.confirmedAt) {
+                      <small>{{ consent.confirmedAt | date:'short' }}{{ consent.recordedBy ? ' · ' + consent.recordedBy : '' }}</small>
+                    }
+                  </div>
+                  @if (canRecordSmsConsent()) {
+                    <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="openSmsConsent()">
+                      <ui-icon name="check"></ui-icon> Record SMS Consent
+                    </button>
+                  }
+                } @else {
+                  <span class="text-secondary">Save the new primary phone to check SMS consent.</span>
+                }
+              }
+            </div>
+          }
 
           @if (showSecondaryPhone) {
             <div class="contact-row contact-row-single">
@@ -1154,6 +1185,45 @@
       } @else {
         <p class="text-secondary mb-0">{{ portalDocumentsUnavailable() ? 'Quotes and invoices could not be loaded.' : 'No quotes or invoices linked to this customer yet.' }}</p>
       }
+    </div>
+  </ng-template>
+</ui-modal>
+
+<ui-modal [isOpen]="smsConsentOpen()" [backdropDismiss]="!smsConsentSaving()" (didDismiss)="closeSmsConsent()" label="Record SMS Consent">
+  <ng-template>
+    <header class="ui-header">
+      <div class="ui-toolbar">
+        <h2 class="ui-title">Record SMS Consent</h2>
+        <button class="btn-close app-close-button" type="button" (click)="closeSmsConsent()" [disabled]="smsConsentSaving()" aria-label="Close SMS consent"></button>
+      </div>
+    </header>
+    <div class="ui-content app-padding">
+      <p><strong>{{ displayName() }}</strong> <span class="text-secondary">{{ smsConsent()?.phone }}</span></p>
+      <label class="form-label" for="sms-consent-method">How did the customer agree? <span class="app-field-required">Required</span></label>
+      <select id="sms-consent-method" class="form-select" [ngModel]="smsConsentMethod()" (ngModelChange)="smsConsentMethod.set($event)" required>
+        <option value="">Choose a method</option>
+        <option value="signed-form">Signed form</option>
+        <option value="online-form">Online form</option>
+        <option value="in-person-or-phone">In person or by phone</option>
+        <option value="other">Other approved method</option>
+      </select>
+      <label class="form-label mt-3" for="sms-consent-reference">Consent note or reference <span class="app-field-required">Required</span></label>
+      <textarea id="sms-consent-reference" class="form-control" rows="2" maxlength="300" required
+        [ngModel]="smsConsentReference()" (ngModelChange)="smsConsentReference.set($event)"></textarea>
+      <label class="form-check mt-3">
+        <input class="form-check-input" type="checkbox" [ngModel]="smsConsentAttested()" (ngModelChange)="smsConsentAttested.set($event)" required>
+        <span class="form-check-label">The customer explicitly agreed to receive service texts at this number through our approved opt-in process.</span>
+      </label>
+      @if (smsConsentSaveError()) {
+        <p class="alert alert-danger mb-0" role="alert">{{ smsConsentSaveError() }}</p>
+      }
+      <div class="d-flex justify-content-end flex-wrap gap-2 mt-3">
+        <button class="btn ui-button btn-outline-secondary" type="button" (click)="closeSmsConsent()" [disabled]="smsConsentSaving()">Cancel</button>
+        <button class="btn ui-button btn-primary" type="button" (click)="recordSmsConsent()"
+          [disabled]="!canRecordSmsConsent() || !smsConsentMethod() || !smsConsentReference().trim() || !smsConsentAttested()">
+          {{ smsConsentSaving() ? 'Recording...' : 'Record consent' }}
+        </button>
+      </div>
     </div>
   </ng-template>
 </ui-modal>

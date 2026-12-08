@@ -38,7 +38,7 @@ async function documents(tenant) {
 }
 
 function eligible(doc) {
-  return doc.documentType === "invoice" && !!doc.customerId && !["canceled", "cancelled", "expired"].includes(doc.stage);
+  return doc?.documentType === "invoice" && !!doc.customerId && !["canceled", "cancelled", "expired"].includes(doc.stage);
 }
 
 function photoType(photo) {
@@ -137,6 +137,21 @@ async function photoOptions(tenant, customerId, documentId) {
   });
 }
 
+async function staffJobPhotos(tenant, work, invoice, photoId) {
+  if (!eligible(invoice) || !equal(work.customerId, invoice.customerId)) return photoId ? null : [];
+  const scope = { jobId: "document:" + invoice.id, workItemIds: [work.rowKey],
+    scheduleIds: work.scheduleId ? [work.scheduleId] : [] };
+  const matches = photo => isPhoto(tenant, photo) && matchesJob(photo, scope);
+  if (photoId) {
+    if (!validId(photoId)) return null;
+    const photo = await get(await table("attachments"), tenant, photoId);
+    return matches(photo) ? readImage(photo) : null;
+  }
+  return (await list("attachments", tenant, " and category eq 'photo'")).filter(matches)
+    .sort((a, b) => String(b.uploadedAt || "").localeCompare(String(a.uploadedAt || "")))
+    .map(photo => ({ id: photo.rowKey, name: photo.originalFileName || "Job photo", uploadedAt: photo.uploadedAt || "" }));
+}
+
 async function sharePhotos(tenant, customerId, documentId, photoIds) {
   if (!validId(customerId) || !validId(documentId) || !Array.isArray(photoIds) ||
       !photoIds.length || photoIds.length > MAX_BATCH || !photoIds.every(validId)) {
@@ -224,4 +239,4 @@ async function saveJobPhoto(client, tenant, job, invoice, actor, dataUrl) {
   return ok({ id });
 }
 
-module.exports = { photoOptions, sharePhotos, sharedPhotos, sharedImage, saveJobPhoto };
+module.exports = { photoOptions, sharePhotos, sharedPhotos, sharedImage, saveJobPhoto, staffJobPhotos };

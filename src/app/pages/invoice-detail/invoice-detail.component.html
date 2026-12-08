@@ -390,116 +390,152 @@
           </section>
         }
         @if (invoice(); as detail) {
-          <section class="app-surface line-items-card" id="invoice-line-items">
+          <section class="app-surface line-items-card" id="invoice-line-items" aria-labelledby="invoice-parts-title">
             <header class="line-items-head">
-              <h3>{{ partsFirstBilling() && !isFinalInvoiceMode() ? 'Parts to bill' : 'Parts + Labor' }}</h3>
-              <div class="line-item-actions">
-                <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLineItem('part')">+ Part</button>
-                @if (canAddInvoiceLabor()) {
-                  <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addLineItem('labor')">+ Labor</button>
-                }
-              </div>
+              <h3 id="invoice-parts-title">{{ partsFirstBilling() && !isFinalInvoiceMode() ? 'Parts to bill' : 'Parts' }}</h3>
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="openPartPicker()">+ Part</button>
             </header>
-            @if (partsFirstBilling()) {
-              <p class="text-secondary mb-2">{{ partsBillingNote() }}</p>
-            } @else if (hasQuoteLabor()) {
-              <p class="text-secondary mb-2">{{ quoteLaborNotice }}</p>
+            @if (partsFirstBilling() && !canAddInvoiceLabor() && !lineSections().labor.rows.length) {
+              <p class="section-note">{{ partsBillingNote() }}</p>
             }
+            <ng-container *ngTemplateOutlet="lineTable; context: { $implicit: lineSections().part }"></ng-container>
+          </section>
+          @if (!partsFirstBilling() || canAddInvoiceLabor() || lineSections().labor.rows.length) {
+            <section #laborSection class="app-surface line-items-card labor-card" id="invoice-labor" tabindex="-1" aria-labelledby="invoice-labor-title">
+              <header class="line-items-head">
+                <h3 id="invoice-labor-title">{{ detail.documentType === 'quote' ? 'Labor estimate' : (isFinalInvoiceMode() ? 'Final labor' : 'Labor') }}</h3>
+                @if (canAddInvoiceLabor()) {
+                  <div class="line-item-actions">
+                    <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="addCustomLabor()">
+                      <ui-icon name="plus"></ui-icon> Custom labor
+                    </button>
+                    <button class="btn ui-button btn-primary btn-sm" type="button" (click)="openLaborPicker()">
+                      <ui-icon name="search"></ui-icon> Add saved labor
+                    </button>
+                  </div>
+                }
+              </header>
+              @if (partsFirstBilling()) {
+                <p class="section-note">{{ partsBillingNote() }}</p>
+              } @else if (detail.documentType === 'quote' && lineSections().labor.rows.length) {
+                <p class="section-note">{{ quoteLaborNotice }}</p>
+              }
+              <ng-container *ngTemplateOutlet="lineTable; context: { $implicit: lineSections().labor }"></ng-container>
+            </section>
+          }
+        }
+        <ng-template #lineTable let-section>
+          @if (section.rows.length) {
             <div class="line-table-wrap">
-              <table class="line-table">
+              <table class="line-table" [class.labor-table]="section.type === 'labor'">
                 <thead>
                   <tr>
-                    <th>Type</th>
-                    <th>Part Status</th>
-                    <th>Description</th>
-                    <th>Qty</th>
-                    <th>Price</th>
-                    <th>Tax %</th>
-                    <th>Line Total</th>
-                    <th class="remove-cell"></th>
+                    <th scope="col">Description</th>
+                    @if (section.type === 'part') {
+                      <th scope="col">Part Status</th>
+                    }
+                    <th scope="col">Qty</th>
+                    <th scope="col">Price</th>
+                    <th scope="col">Tax %</th>
+                    <th scope="col">Line Total</th>
+                    <th scope="col" class="remove-cell"><span class="visually-hidden">Remove</span></th>
                   </tr>
                 </thead>
-                @if (lineItems().length) {
-                  <tbody>
-                    @for (line of pagedLineItems(); track trackLineItem($index, line)) {
-                      <tr>
+                <tbody>
+                  @for (line of section.rows; track line.id) {
+                    <tr>
+                      <td>
+                        <input class="form-control" type="text" [value]="line.description"
+                          [placeholder]="section.type === 'part' ? 'Part description' : 'Labor description'"
+                          [attr.aria-label]="section.type === 'part' ? 'Part description' : 'Labor description'"
+                          (input)="updateLineItemField(line.id, 'description', $any($event.target).value)" />
+                      </td>
+                      @if (section.type === 'part') {
                         <td>
-                          <span class="line-muted">{{ line.type === 'labor' ? (detail.documentType === 'quote' ? 'Labor estimate' : 'Labor') : 'Part' }}</span>
+                          <select class="form-select" aria-label="Part status"
+                            [value]="line.partStatus || 'out-of-stock'"
+                            (change)="updateLineItemField(line.id, 'partStatus', $any($event.target).value)">
+                            @for (option of partStatusOptions; track option) {
+                              <option [value]="option.value">{{ option.label }}</option>
+                            }
+                          </select>
                         </td>
-                        <td>
-                          @if (line.type === 'part') {
-                            <select class="form-select"
-                              [value]="line.partStatus || 'out-of-stock'"
-                              (change)="updateLineItemField(line.id, 'partStatus', $any($event.target).value)">
-                              @for (option of partStatusOptions; track option) {
-                                <option [value]="option.value">
-                                  {{ option.label }}
-                                </option>
-                              }
-                            </select>
-                          } @else {
-                            <span class="line-muted">N/A</span>
-                          }
-                        </td>
-                        <td>
-                          <input class="form-control"
-                            type="text"
-                            [placeholder]="line.type === 'part' ? 'Part description' : 'Labor description'"
-                            [value]="line.description"
-                            (input)="updateLineItemField(line.id, 'description', $any($event.target).value)" />
-                        </td>
-                        <td>
-                          <input class="form-control"
-                            type="number"
-                            min="0"
-                            step="1"
-                            [value]="line.quantity"
-                            (input)="updateLineItemField(line.id, 'quantity', $any($event.target).value)" />
-                        </td>
-                        <td>
-                          <input class="form-control"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            [value]="line.unitPrice"
-                            (input)="updateLineItemField(line.id, 'unitPrice', $any($event.target).value)" />
-                        </td>
-                        <td>
-                          <input class="form-control"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            [value]="line.taxRate"
-                            (input)="updateLineItemField(line.id, 'taxRate', $any($event.target).value)" />
-                        </td>
-                        <td class="amount">{{ line.lineTotal | currency:'USD':'symbol':'1.2-2' }}</td>
-                        <td class="remove-cell">
-                          <button type="button" class="btn btn-outline-danger btn-icon btn-sm" [attr.aria-label]="'Remove ' + (line.description || line.type)"
-                            [attr.title]="'Remove ' + (line.description || line.type)" (click)="removeLineItem(line.id)"><ui-icon name="trash"></ui-icon></button>
-                        </td>
-                      </tr>
-                    }
-                  </tbody>
-                } @else {
-                  <div class="line-empty">{{ partsFirstBilling() && !isFinalInvoiceMode() ? 'No parts to bill upfront.' : 'No line items yet.' }}</div>
-                }
+                      }
+                      <td data-label="Qty">
+                        <input class="form-control" aria-label="Quantity" type="number" min="0"
+                          [step]="section.type === 'labor' ? '0.01' : '1'" [value]="line.quantity"
+                          (input)="updateLineItemField(line.id, 'quantity', $any($event.target).value)" />
+                      </td>
+                      <td data-label="Price">
+                        <input class="form-control" aria-label="Price" type="number" min="0" step="0.01" [value]="line.unitPrice"
+                          (input)="updateLineItemField(line.id, 'unitPrice', $any($event.target).value)" />
+                      </td>
+                      <td data-label="Tax %">
+                        <input class="form-control" aria-label="Tax rate" type="number" min="0" step="0.01" [value]="line.taxRate"
+                          (input)="updateLineItemField(line.id, 'taxRate', $any($event.target).value)" />
+                      </td>
+                      <td class="amount">{{ line.lineTotal | currency:'USD':'symbol':'1.2-2' }}</td>
+                      <td class="remove-cell">
+                        <button type="button" class="btn btn-outline-danger btn-icon btn-sm" [attr.aria-label]="'Remove ' + (line.description || line.type)"
+                          [attr.title]="'Remove ' + (line.description || line.type)" (click)="removeLineItem(line.id)"><ui-icon name="trash"></ui-icon></button>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
               </table>
             </div>
-            @if (lineItems().length > 0) {
+            @if (section.pages > 1) {
               <div class="table-pager">
-                <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="prevLineItemsPage()" [disabled]="lineItemsPage() <= 1">
-                  Previous
-                </button>
-                <span>Page {{ lineItemsPage() }} of {{ lineItemsTotalPages() }}</span>
-                <button class="btn ui-button btn-outline-primary btn-sm" type="button"
-                  (click)="nextLineItemsPage()"
-                  [disabled]="lineItemsPage() >= lineItemsTotalPages()">
-                  Next
-                </button>
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="section.page <= 1"
+                  (click)="changeLineItemsPage(section.type, -1)">Previous</button>
+                <span>Page {{ section.page }} of {{ section.pages }}</span>
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="section.page >= section.pages"
+                  (click)="changeLineItemsPage(section.type, 1)">Next</button>
               </div>
             }
-          </section>
-        }
+          } @else {
+            <div class="line-empty">{{ section.type === 'labor' ? 'No labor added.' : 'No parts added.' }}</div>
+          }
+        </ng-template>
+        <ui-modal [isOpen]="laborPickerOpen()" (didDismiss)="closeLaborPicker()" label="Select Labor">
+          <ng-template>
+            <header class="ui-header app-header">
+              <div class="ui-toolbar">
+                <h1 class="ui-title">Select Labor</h1>
+                <div class="ui-buttons" slot="end">
+                  <button class="btn-close app-close-button" type="button" (click)="closeLaborPicker()" aria-label="Close labor picker" title="Close labor picker"></button>
+                </div>
+              </div>
+            </header>
+            <div class="ui-content app-padding ui-no-scroll labor-picker-content">
+              <label class="field">
+                <span>Search saved labor rates</span>
+                <input type="search" class="form-control" autofocus [value]="laborPickerQuery()" (input)="laborPickerQuery.set($any($event.target).value)" />
+              </label>
+              @if (laborCatalogState() === 'loading') {
+                <p class="section-note" role="status">Loading saved rates...</p>
+              } @else if (laborCatalogState() === 'error') {
+                <p class="section-note" role="alert">Could not load saved rates and shop tax settings.</p>
+                <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="loadLaborCatalog()">Retry</button>
+              } @else if (laborPickerResults().length) {
+                <ul class="labor-picker-results">
+                  @for (rate of laborPickerResults(); track rate.id) {
+                    <li>
+                      <div>
+                        <strong>{{ rate.name }}</strong>
+                        <span>{{ rate.price | currency:'USD' }} &middot; {{ rate.taxable ? 'Taxable (' + businessTaxRate() + '%)' : 'Non-taxable' }}</span>
+                      </div>
+                      <button class="btn ui-button btn-outline-primary btn-sm" type="button" [attr.aria-label]="'Add ' + rate.name"
+                        (click)="addSavedLaborRate(rate)">Add</button>
+                    </li>
+                  }
+                </ul>
+              } @else {
+                <div class="line-empty" role="status">{{ laborRates().length ? 'No matching labor rates.' : 'No saved labor rates.' }}</div>
+              }
+            </div>
+          </ng-template>
+        </ui-modal>
         <ui-modal [isOpen]="partPickerOpen()" (didDismiss)="closePartPicker()" label="Select Part">
           <ng-template>
             <header class="ui-header app-header">
@@ -637,27 +673,29 @@
           <section class="summary-grid">
             <article class="app-surface timeline-card">
               <h3>Timeline</h3>
-              @if (!detail.timeline.length) {
+              @if (!activityTimeline().length) {
                 <div class="timeline-empty">No timeline entries yet.</div>
               }
-              @if (detail.timeline.length) {
+              @if (activityTimeline().length) {
                 <ul class="timeline-list">
-                  @for (entry of detail.timeline; track entry) {
+                  @for (entry of activityTimeline(); track entry.id) {
+                    @let kind = timelineMarkerKind(entry);
                     <li
                       class="timeline-item"
                       [class.timeline-right]="isCustomerTimelineEntry(entry)"
                       [class.timeline-left]="!isCustomerTimelineEntry(entry)">
                       <div
                         class="timeline-marker"
-                        [class.is-draft]="timelineMarkerKind(entry.message) === 'draft'"
-                        [class.is-sent]="timelineMarkerKind(entry.message) === 'sent'"
-                        [class.is-accepted]="timelineMarkerKind(entry.message) === 'accepted'"
-                        [class.is-declined]="timelineMarkerKind(entry.message) === 'declined'"
-                        [class.is-paused]="timelineMarkerKind(entry.message) === 'paused'">
-                        <ui-icon [name]="timelineMarkerGlyph(entry.message)"></ui-icon>
+                        [class.is-draft]="kind === 'draft'"
+                        [class.is-sent]="kind === 'sent'"
+                        [class.is-accepted]="kind === 'accepted'"
+                        [class.is-declined]="kind === 'declined'"
+                        [class.is-paused]="kind === 'paused'">
+                        <ui-icon [name]="timelineMarkerGlyph(entry)"></ui-icon>
                       </div>
                       <article
                         class="timeline-content"
+                        [class.is-error-entry]="kind === 'declined'"
                         [class.is-system-entry]="!isCustomerTimelineEntry(entry)"
                         [class.is-customer-entry]="isCustomerTimelineEntry(entry)">
                         <div class="timeline-actor-row">
@@ -665,6 +703,9 @@
                         </div>
                         <div class="timeline-time">{{ entry.createdAt | date:'short' }}</div>
                         <div class="timeline-message">{{ entry.message }}</div>
+                        @for (problem of deliveryErrors(entry); track problem) {
+                          <div class="timeline-error">{{ problem }}</div>
+                        }
                       </article>
                     </li>
                   }

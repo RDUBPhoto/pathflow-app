@@ -3,10 +3,9 @@ import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, injec
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import { AuthService } from '../../auth/auth.service';
 import { UiIcon } from '../../ui/icons';
-import { JobAppointment, PartsRequestsApiService, PortalWorkOrder, ShopRequestsState } from './parts-requests-api.service';
+import { JobAppointment, JobWorkfile, PartsRequestsApiService, PortalWorkOrder, RequestedJobPart, ShopRequestsState } from './parts-requests-api.service';
 import { AttachmentsApiService } from '../../services/attachments-api.service';
 import { TenantContextService } from '../../services/tenant-context.service';
 import { canResizeJobPhoto, compactJobPhoto } from '../../utils/job-photo';
@@ -16,6 +15,7 @@ import {
 } from './parts-requests-preview.model';
 
 type PreviewView = 'jobs' | 'request' | 'history' | 'approvals' | 'orders' | 'photos';
+const blankPart = (): RequestedJobPart => ({ description: '', sku: '', quantity: 1 });
 
 @Component({
   selector: 'app-parts-requests-preview',
@@ -34,7 +34,7 @@ export default class PartsRequestsPreviewComponent implements OnInit {
   readonly connected = this.route.snapshot.data['connected'] === true;
   readonly lookup = this.route.snapshot.data['lookup'] === true;
   readonly staffOnly = this.route.snapshot.data['staffOnly'] === true;
-  readonly jobsOnly = this.staffOnly && !environment.features.demoTools;
+  readonly jobsOnly = this.route.snapshot.data['jobsOnly'] === true;
   readonly staffShop = this.staffOnly ? this.route.snapshot.queryParamMap.get('shop')?.trim() || this.tenant.tenantId() : undefined;
   readonly staffName = computed(() => this.shop()?.staffName || '');
   readonly portalReady = computed(() => !this.connected || !!this.shop());
@@ -60,6 +60,17 @@ export default class PartsRequestsPreviewComponent implements OnInit {
   readonly liftEdit = signal<JobAppointment | null>(null);
   readonly nextLift = signal('');
   readonly openJob = computed(() => this.shop()?.workOrders?.find(job => job.id === this.openJobId()));
+  readonly workfile = signal<JobWorkfile | null>(null);
+  private readonly devPhotoUrls = signal<Record<string, string>>({});
+  readonly workfileError = signal('');
+  readonly myPartRequests = signal<PreviewRequest[]>([]);
+  readonly requestingParts = signal(false);
+  readonly requestedParts = signal<RequestedJobPart[]>([blankPart()]);
+  readonly requestUrgency = signal<Urgency>('Today');
+  readonly requestNote = signal('');
+  readonly requestError = signal('');
+  readonly validPartRequest = computed(() => this.requestedParts().every(line =>
+    !!line.description.trim() && line.quantity !== null && Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= 999));
   readonly visibleJobs = computed(() => {
     const query = this.jobSearch().trim().toLowerCase();
     const jobs = this.shop()?.workOrders || [];
@@ -82,6 +93,8 @@ export default class PartsRequestsPreviewComponent implements OnInit {
   private nextRequestId = 1001;
   private draftRequestId = '';
   private loadingShop = false;
+  private workfileVersion = 0;
+  private manualRequestId = '';
 
   readonly selectedJob = computed(() => this.jobs().find(job => job.id === this.jobId()));
   readonly catalog = computed(() => {
@@ -105,13 +118,16 @@ export default class PartsRequestsPreviewComponent implements OnInit {
     .filter(({ invoice }) => invoice.lines.length));
 
   ngOnInit(): void {
-    this.destroy.onDestroy(() => this.resetJobPhoto());
+    this.destroy.onDestroy(() => {
+      this.resetJobPhoto();
+      this.clearDevPhotoUrls();
+    });
     if (this.connected) {
       const query = this.route.snapshot.queryParamMap;
       this.jobId.set(query.get('job') || '');
       const view = query.get('view');
-      if (view === 'photos' || view === 'jobs' ||
-          (!this.jobsOnly && (view === 'history' || view === 'orders' || view === 'request'))) this.view.set(view);
+      if (view === 'photos' || view === 'jobs' || view === 'history' ||
+          (!this.jobsOnly && (view === 'orders' || view === 'request'))) this.view.set(view);
       if (this.view() === 'jobs') this.openJobId.set(this.jobId());
       void this.reloadShop();
       if (this.staffOnly) {
@@ -153,10 +169,14 @@ export default class PartsRequestsPreviewComponent implements OnInit {
       if (state.role === 'foreman' && ['jobs', 'request', 'history', 'photos'].includes(this.view())) this.view.set(this.staffOnly ? 'approvals' : 'orders');
       this.requests.set(state.requests);
       if (!state.jobs.some(job => job.id === this.jobId())) this.jobId.set(state.jobs[0]?.id || '');
+      if (this.jobsOnly && this.openJobId() && !this.openJob()) this.selectWorkOrder('');
+      if (this.jobsOnly && this.view() === 'jobs' && this.openJob()) void this.loadWorkfile(background);
+      if (this.jobsOnly && this.view() === 'history') void this.loadMyPartRequests(background);
     } catch (error) {
       if (this.destroy.destroyed) return;
       if ([401, 403].includes((error as { status: number }).status)) {
         this.shop.set(null);
+        this.selectWorkOrder('');
         this.requests.set([]);
         this.resetJobPhoto();
         this.liftEdit.set(null);
@@ -184,13 +204,129 @@ export default class PartsRequestsPreviewComponent implements OnInit {
     this.feedback.set('');
     this.closeReview();
     this.closeLift();
+    if (this.jobsOnly && view === 'history') void this.loadMyPartRequests();
+    if (this.jobsOnly && view === 'jobs' && this.openJob()) void this.loadWorkfile();
   }
 
   selectWorkOrder(id: string): void {
+    this.workfileVersion++;
     this.openJobId.set(id);
+    this.clearDevPhotoUrls();
+    this.workfile.set(null);
+    this.workfileError.set('');
+    this.closePartRequest();
     this.closeLift();
     this.error.set('');
     this.feedback.set('');
+    if (this.jobsOnly && id) void this.loadWorkfile();
+  }
+
+  async loadWorkfile(background = false): Promise<void> {
+    const id = this.openJobId();
+    const version = ++this.workfileVersion;
+    if (!id) return;
+    if (!background) this.workfileError.set('');
+    try {
+      const detail = await firstValueFrom(this.api.getWorkfile(id, this.staffShop));
+      if (!this.destroy.destroyed && version === this.workfileVersion) {
+        this.workfile.set(detail);
+        if (this.auth.state().source === 'dev') {
+          for (const { id: photoId } of detail.photos) {
+            if (!this.devPhotoUrls()[photoId]) void this.loadDevPhoto(id, photoId);
+          }
+        }
+      }
+    } catch (error) {
+      if (this.destroy.destroyed || version !== this.workfileVersion) return;
+      const response = error as { status?: number; error?: { error?: string } };
+      if ([401, 403, 404].includes(response.status ?? 0)) this.workfile.set(null);
+      if (!background || !this.workfile()) this.workfileError.set(response.error?.error || 'Could not load job details.');
+    }
+  }
+
+  private async loadMyPartRequests(background = false): Promise<void> {
+    try {
+      const history = await firstValueFrom(this.api.myJobPartRequests(this.staffShop));
+      if (!this.destroy.destroyed) this.myPartRequests.set(history);
+    } catch (error) {
+      if (!this.destroy.destroyed && !background) this.reportError(error, 'Could not load your parts requests.');
+    }
+  }
+
+  photoUrl(jobId: string, photoId: string): string | null {
+    return this.auth.state().source === 'dev'
+      ? this.devPhotoUrls()[photoId] || null
+      : this.api.jobPhotoUrl(jobId, photoId, this.staffShop || this.tenant.tenantId());
+  }
+
+  private async loadDevPhoto(jobId: string, photoId: string): Promise<void> {
+    try {
+      const blob = await firstValueFrom(this.api.getJobPhoto(jobId, photoId, this.staffShop || this.tenant.tenantId()));
+      if (!this.destroy.destroyed && this.openJobId() === jobId &&
+          this.workfile()?.photos.some(photo => photo.id === photoId) && !this.devPhotoUrls()[photoId]) {
+        this.devPhotoUrls.update(urls => ({ ...urls, [photoId]: URL.createObjectURL(blob) }));
+      }
+    } catch {
+      // A missing image should not prevent opening the workfile.
+    }
+  }
+
+  private clearDevPhotoUrls(): void {
+    for (const url of Object.values(this.devPhotoUrls())) URL.revokeObjectURL(url);
+    this.devPhotoUrls.set({});
+  }
+
+  formatJobDateTime(timestamp: string, timeZone: string): string {
+    return new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(timestamp));
+  }
+
+  closePartRequest(): void {
+    this.requestingParts.set(false);
+    this.requestedParts.set([blankPart()]);
+    this.requestUrgency.set('Today');
+    this.requestNote.set('');
+    this.requestError.set('');
+    this.manualRequestId = '';
+  }
+
+  setRequestedPart(index: number, patch: Partial<RequestedJobPart>): void {
+    this.requestedParts.update(lines => lines.map((line, i) => i === index ? { ...line, ...patch } : line));
+  }
+
+  addRequestedPart(): void {
+    if (this.requestedParts().length < 10) this.requestedParts.update(lines => [...lines, blankPart()]);
+  }
+
+  removeRequestedPart(index: number): void {
+    if (this.requestedParts().length > 1) this.requestedParts.update(lines => lines.filter((_, i) => i !== index));
+  }
+
+  async sendPartRequest(): Promise<void> {
+    const jobId = this.openJobId();
+    if (!jobId || !this.workfile()?.canRequest || !this.validPartRequest() || this.saving()) return;
+    this.saving.set(true);
+    this.error.set('');
+    this.feedback.set('');
+    this.requestError.set('');
+    this.manualRequestId ||= crypto.randomUUID();
+    try {
+      const request = await firstValueFrom(this.api.requestJobParts({
+        id: this.manualRequestId, jobId, lines: this.requestedParts(), urgency: this.requestUrgency(), note: this.requestNote()
+      }, this.staffShop));
+      if (this.destroy.destroyed) return;
+      this.closePartRequest();
+      this.workfile.update(detail => detail ? {
+        ...detail, requests: [request, ...detail.requests.filter(row => row.id !== request.id)]
+      } : detail);
+      this.feedback.set('Parts request sent to an approver.');
+      void this.loadWorkfile(true);
+    } catch (error) {
+      const response = error as { error?: { error?: string } };
+      if (!this.destroy.destroyed) this.requestError.set(response.error?.error || 'Could not send the parts request. Try again.');
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   openJobTool(job: PortalWorkOrder, view: 'request' | 'photos'): void {

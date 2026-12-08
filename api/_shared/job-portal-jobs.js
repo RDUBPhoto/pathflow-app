@@ -31,7 +31,24 @@ function jobStage(work, invoice, upcoming, appointments) {
   return appointments.length ? "Appointment ended" : "Not scheduled";
 }
 
-async function listWorkOrders(table, tenant, workRows, documents, jobInfo) {
+function workshopStatus(work, invoice, calendar, now = Date.now()) {
+  if (!work || ["canceled", "cancelled", "expired", "declined"].includes(invoice?.stage)) return null;
+  const checkedIn = Date.parse(work.checkedInAt || "");
+  const completed = Date.parse(work.completedAt || "");
+  const pickedUp = Date.parse(work.pickedUpAt || "");
+  const today = calendar.dayKey(now);
+  if (pickedUp <= now && calendar.dayKey(pickedUp) !== today) return null;
+  if (completed <= now || pickedUp <= now) {
+    if (!(checkedIn <= now) && calendar.dayKey(pickedUp <= now ? pickedUp : completed) !== today) return null;
+    return { stage: "Completed", closed: true,
+      completedAt: completed <= now ? new Date(completed).toISOString() : "",
+      pickedUpAt: pickedUp <= now ? new Date(pickedUp).toISOString() : "" };
+  }
+  return checkedIn <= now && invoice?.stage !== "completed"
+    ? { stage: "In the shop", closed: false, completedAt: "", pickedUpAt: "" } : null;
+}
+
+async function listWorkOrders(table, tenant, workRows, documents, jobInfo, { inShopOnly = false, now = Date.now() } = {}) {
   const { bays, calendar, timeZone } = await liftSettings(table, tenant);
   const partition = schedulePartition(tenant);
   const client = await table("schedule");
@@ -50,12 +67,13 @@ async function listWorkOrders(table, tenant, workRows, documents, jobInfo) {
     if (row.workItemId) append(byJob, row.workItemId, { row, interval });
     else append(byInvoice, row.invoiceId, { row, interval });
   }
-  const now = Date.now();
   const jobs = [];
   for (const work of workRows) {
     const invoice = documents.get(work.invoiceId);
     if (!work.jobId && invoice?.documentType !== "invoice") continue;
     if (invoice?.customerId && work.customerId && invoice.customerId !== work.customerId) continue;
+    const status = inShopOnly && workshopStatus(work, invoice, calendar, now);
+    if (inShopOnly && !status) continue;
     const closed = jobClosed(work, invoice);
     const appointments = [...(byJob.get(work.rowKey) || []), ...(byInvoice.get(invoice?.id) || [])]
       .filter(({ row }) => matchesJobAppointment(row, work, invoice))
@@ -65,7 +83,7 @@ async function listWorkOrders(table, tenant, workRows, documents, jobInfo) {
     const next = upcoming || appointments.at(-1);
     jobs.push({
       ...jobInfo(work, invoice), stage: jobStage(work, invoice, upcoming, appointments),
-      closed, next, appointments, timeZone, updatedAt: work.updatedAt || work.createdAt || ""
+      closed, ...status, next, appointments, timeZone, updatedAt: work.updatedAt || work.createdAt || ""
     });
   }
   return jobs.sort((a, b) => Number(a.closed) - Number(b.closed) || Number(!!b.next?.editable) - Number(!!a.next?.editable) ||
@@ -105,4 +123,4 @@ async function moveLift({ table, tenant, work, invoice, input }) {
   return { ...row, ...patch, id: row.rowKey };
 }
 
-module.exports = { listWorkOrders, moveLift };
+module.exports = { listWorkOrders, liftSettings, moveLift, workshopStatus };

@@ -32,10 +32,32 @@
 
 .visit-documents {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
   margin-top: 1rem;
 }
+
+.visit-document { overflow: hidden; }
+.visit-document-title { margin: 0; }
+.visit-document-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: .75rem 1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.visit-document-toggle:hover { background: var(--tblr-bg-surface-secondary); }
+.visit-document-toggle:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -3px; }
+.visit-document-toggle ui-icon { flex: none; color: var(--tblr-secondary); }
+.visit-document-details { border-top: 1px solid var(--tblr-border-color); }
 
 .visit-lines {
   list-style: none;

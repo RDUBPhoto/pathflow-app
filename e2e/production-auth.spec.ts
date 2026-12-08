@@ -300,6 +300,8 @@ test('the production Jobs link opens the staff portal without simulated purchasi
   const { id: slotId } = await post('schedule', { start, end, resource: 'lift-a', customerId, workItemId: job.id });
   await post('schedule', { start, end, resource: 'lift-b', isBlocked: true, title: 'Inspection block' });
   expect((await request.get('/api/parts-requests?scope=catalog', { headers })).status()).toBe(404);
+  expect((await (await request.get('/api/job-portal', { headers })).json()).workOrders).toEqual([]);
+  await post('workitems', { id: job.id, checkedInAt: new Date().toISOString(), workClockAction: 'check-in' });
   const visit = await post('customer-portal', { action: 'issue', documentId: invoiceId });
   const visitHeaders = { ...headers, 'x-visit-token': visit.path.split('#')[1] };
   const photo = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
@@ -314,8 +316,34 @@ test('the production Jobs link opens the staff portal without simulated purchasi
   await page.getByRole('link', { name: /Open Job Portal/ }).click();
   const portal = await popup;
   await expect(portal.getByRole('heading', { name: 'Job Portal', exact: true })).toBeVisible();
-  await expect(portal.getByRole('button', { name: /Parts Requests|Approvals|Order status/ })).toHaveCount(0);
+  await expect(portal.getByRole('button', { name: /Sample|Approvals|Order status/ })).toHaveCount(0);
+  const jobTable = portal.getByRole('table', { name: 'Jobs' });
+  for (const width of [1280, 375]) {
+    await portal.setViewportSize({ width, height: 844 });
+    const [header, cell] = await Promise.all([
+      jobTable.getByRole('columnheader', { name: 'Lift / Appointment' }).boundingBox(),
+      jobTable.getByRole('cell', { name: /Lift A/ }).boundingBox()
+    ]);
+    expect(header!.x).toBe(cell!.x);
+    expect(await portal.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
   await portal.getByRole('button', { name: /2023 Ford Bronco/ }).click();
+  await expect(portal.getByRole('region', { name: 'Labor', exact: true })).toContainText('Inspection');
+  await expect(portal.getByRole('heading', { name: 'Parts', exact: true })).toBeVisible();
+  const jobPhoto = portal.getByRole('img', { name: /Job photo/ });
+  await expect(jobPhoto).toBeVisible();
+  await expect.poll(() => jobPhoto.evaluate((photo: HTMLImageElement) => photo.naturalWidth)).toBeGreaterThan(0);
+  await portal.getByRole('button', { name: 'Request Parts', exact: true }).click();
+  await portal.getByRole('textbox', { name: /Part description/ }).fill('Front brake clips');
+  await portal.getByRole('button', { name: 'Send Request', exact: true }).click();
+  await expect(portal.getByText('Parts request sent to an approver.')).toBeVisible();
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: /Parts requests awaiting approval/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Review parts request' })).toContainText('Front brake clips');
+  await page.getByRole('button', { name: 'Approve for Ordering', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Parts requests awaiting approval/ })).toHaveCount(0);
+  await portal.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(portal.getByText('Approved for ordering', { exact: true })).toBeVisible();
   await portal.getByRole('button', { name: 'Change Lift', exact: true }).click();
   const lift = portal.getByRole('combobox', { name: 'New lift' });
   await expect(lift.getByRole('option', { name: 'Lift B (Booked)' })).toBeDisabled();
@@ -325,7 +353,7 @@ test('the production Jobs link opens the staff portal without simulated purchasi
   const calendar = await (await request.get('/api/schedule', { headers })).json();
   expect(calendar.find((row: { id: string }) => row.id === slotId)).toMatchObject({ resource: 'lift-c', start, end });
 
-  await portal.getByRole('button', { name: 'Job Photos', exact: true }).last().click();
+  await portal.getByRole('button', { name: 'Add Photos', exact: true }).click();
   await portal.getByLabel('Choose from library').setInputFiles('public/exodus-logo.png');
   await portal.getByRole('button', { name: 'Share & Text Link', exact: true }).click();
   await expect(portal.getByRole('alert')).toContainText('has not opted in');
@@ -343,6 +371,20 @@ test('the production Jobs link opens the staff portal without simulated purchasi
   const [text] = await photoMessages();
   expect(text).toMatchObject({ customerId, to: '+15125550189', simulated: true });
   expect(text.message).toContain('https://www.pathflow-app.com' + visit.path);
+
+  const completedAt = new Date().toISOString();
+  await post('workitems', { id: job.id, completedAt });
+  await portal.getByRole('button', { name: 'Jobs', exact: true }).click();
+  await portal.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(portal.getByText('Awaiting pickup', { exact: true })).toBeVisible();
+  await post('workitems', { id: job.id, markPickedUp: true });
+  await portal.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(portal.getByText('Picked up', { exact: true })).toBeVisible();
+  await portal.getByRole('button', { name: 'All Jobs', exact: true }).click();
+  const completed = jobTable.getByRole('row').filter({ hasText: '2023 Ford Bronco' });
+  await expect(completed.getByText('Completed', { exact: true })).toBeVisible();
+  await expect(completed.locator('ui-icon[name="circle-check"]')).toBeVisible();
+  await expect(completed.locator('time')).toHaveAttribute('datetime', completedAt);
 });
 
 test('inventory bulk delete selects all search results across pages and requires confirmation', async ({ page, request }) => {
@@ -1120,6 +1162,7 @@ for (const paid of [true, false]) test(`dragging a${paid ? ' paid' : 'n unpaid'}
     await expect(warning).toContainText('$200.00 due');
     await expect(editor).toBeHidden();
     await warning.getByRole('button', { name: 'Collect payment', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Collect payment', exact: true })).toContainText('$200.00');
     await expect(page).toHaveURL(new RegExp(`/invoices/${invoiceId}$`));
     await page.goto('/dashboard');
     await expect(card).toBeVisible();
@@ -1285,6 +1328,60 @@ test('invoice delivery uses the linked profile instead of the invoice contact sn
   expect(deliveries).toHaveLength(2);
 });
 
+test('customer profile shows the linked invoice instead of an accepted quote after conversion', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  async function post(path: string, data: object) {
+    const result = await request.post('/api/' + path, { headers, data });
+    expect(result.ok(), await result.text()).toBeTruthy();
+    return result.json();
+  }
+  const name = 'Profile Quote Customer';
+  const { id: customerId } = await post('customers', { name });
+  const { id: otherCustomerId } = await post('customers', { name: 'Other Profile Customer' });
+  const quoteId = randomUUID(), legacyQuoteId = randomUUID(), unconvertedQuoteId = randomUUID(), invoiceId = randomUUID();
+  const docs = [
+    { id: quoteId, documentType: 'quote', invoiceNumber: 'QTE-PROFILE-ACCEPTED', stage: 'accepted', vehicle: 'Ford Bronco' },
+    { id: invoiceId, documentType: 'invoice', invoiceNumber: 'INV-PROFILE-PARTS', stage: 'sent', vehicle: 'Ford Bronco', sourceQuoteId: quoteId },
+    { id: legacyQuoteId, documentType: 'quote', invoiceNumber: 'QTE-PROFILE-LEGACY', stage: 'accepted', vehicle: 'Jeep Wrangler' },
+    { id: 'invoice-' + legacyQuoteId, documentType: 'invoice', invoiceNumber: 'INV-PROFILE-COMPLETE', stage: 'completed',
+      paidAmount: 100, vehicle: 'Jeep Wrangler' },
+    { id: unconvertedQuoteId, documentType: 'quote', invoiceNumber: 'QTE-PROFILE-UNCONVERTED', stage: 'accepted', vehicle: 'Toyota Tacoma' },
+    { id: randomUUID(), documentType: 'invoice', invoiceNumber: 'INV-PROFILE-OTHER', stage: 'sent', vehicle: 'Other',
+      sourceQuoteId: unconvertedQuoteId, customerId: otherCustomerId }
+  ];
+  for (const doc of docs) {
+    await post('service-documents', { id: doc.id, document: {
+      customerId, customerName: name, subtotal: 100, total: 100, taxTotal: 0, paidAmount: 0,
+      lineItems: [{ id: 'part', type: 'part', description: 'Mounting kit', quantity: 1, unitPrice: 100,
+        taxRate: 0, lineSubtotal: 100, taxAmount: 0, lineTotal: 100 }], timeline: [], ...doc
+    } });
+  }
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const profile = `/customers/${customerId}?tab=invoices`;
+  await page.goto(profile);
+  const invoice = page.getByRole('button', { name: /INV-PROFILE-PARTS/ });
+  const unconverted = page.getByRole('button', { name: /QTE-PROFILE-UNCONVERTED/ });
+  await expect(invoice).toContainText('Type: Invoice');
+  await expect(unconverted).toBeVisible();
+  await expect(page.getByRole('button', { name: /QTE-PROFILE-ACCEPTED|QTE-PROFILE-LEGACY|INV-PROFILE-OTHER/ })).toHaveCount(0);
+  await invoice.click();
+  await expect(page).toHaveURL(new RegExp(`/invoices/${invoiceId}$`));
+  await expect(page.getByRole('heading', { name: 'INV-PROFILE-PARTS', exact: true })).toBeVisible();
+
+  await post('invoice-response', { op: 'record-manual-payment', invoiceId, action: 'pay', paymentMethod: 'cash', paymentAmount: 100 });
+  await page.goto(profile);
+  await expect(unconverted).toBeVisible();
+  await expect(invoice).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /QTE-PROFILE-ACCEPTED/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Paid/Complete', exact: true }).click();
+  await expect(invoice).toContainText('Paid');
+  await expect(page.getByRole('button', { name: /INV-PROFILE-COMPLETE/ })).toContainText('Completed');
+  const { items } = await (await request.get('/api/service-documents', { headers })).json();
+  expect(items.find((row: { id: string }) => row.id === quoteId)?.document.stage).toBe('accepted');
+});
+
 test('invoice collection is offered on saved drafts and issued invoices with a balance', async ({ page, request }) => {
   const account = await workspace(request);
   const headers = { 'x-tenant-id': account.tenant };
@@ -1323,6 +1420,88 @@ test('invoice collection is offered on saved drafts and issued invoices with a b
     await page.getByRole('button', { name: 'More invoice actions', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Print Invoice', exact: true })).toBeVisible();
   }
+});
+
+test('pickup opens payment for a saved balance and never charges an unbilled estimate', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  async function post(path: string, data: object) {
+    const result = await request.post('/api/' + path, { headers, data });
+    expect(result.ok(), await result.text()).toBeTruthy();
+    return result.json();
+  }
+  const lanes = await (await request.get('/api/lanes', { headers })).json();
+  const completed = lanes.find((lane: { stageKey: string }) => lane.stageKey === 'completed');
+  const parts = { id: 'part', type: 'part', description: 'Mounting kit', quantity: 1,
+    unitPrice: 80, lineSubtotal: 80, taxAmount: 0, lineTotal: 80 };
+  async function seed(label: string, staged: boolean) {
+    const { id: customerId } = await post('customers', { name: label, vehicleYear: '2023', vehicleMake: 'Ford', vehicleModel: 'Bronco' });
+    const id = randomUUID();
+    const document = { id, documentType: 'invoice', customerId, customerName: label, stage: 'sent', invoiceNumber: 'INV-' + label.split(' ')[0],
+      billingPlan: staged ? 'parts-then-labor' : undefined, subtotal: 80, taxTotal: 0, total: 80, lineItems: [parts], timeline: [] };
+    await post('service-documents', { id, document });
+    await post('invoice-response', { op: 'record-manual-payment', action: 'pay', invoiceId: id, paymentAmount: 80, paymentMethod: 'cash' });
+    const work = await (await request.get('/api/workitems', { headers })).json();
+    const job = work.find((item: { invoiceId: string }) => item.invoiceId === id);
+    expect(job?.id).toBeTruthy();
+    await post('workitems', { id: job.id, checkedInAt: new Date().toISOString(), workClockAction: 'check-in' });
+    await post('workitems', { id: job.id, laneId: completed.id, completedAt: new Date().toISOString() });
+    return { id, workItemId: job.id, number: document.invoiceNumber };
+  }
+  const due = await seed('Billable Pickup', true);
+  const unbilled = await seed('Unbilled Pickup', true);
+  const paid = await seed('Paid Pickup', false);
+  const { items } = await (await request.get('/api/service-documents', { headers })).json();
+  const saved = items.find((row: { id: string }) => row.id === due.id);
+  await post('service-documents', { id: due.id, revision: saved.revision, document: {
+    ...saved.document, total: 125, subtotal: 125, lineItems: [parts, {
+      id: 'labor', type: 'labor', description: 'Install kit', quantity: 1, unitPrice: 45, taxAmount: 0, lineSubtotal: 45, lineTotal: 45
+    }]
+  } });
+  await post('workitems', { id: unbilled.workItemId, markPickedUp: true });
+  let paymentWrites = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/invoice-response' &&
+        request.postDataJSON().op === 'record-manual-payment') paymentWrites++;
+  });
+  await signIn(page, account.email, account.password);
+  const card = (id: string) => page.locator(`[data-work-item-id="${id}"]`);
+  const payment = page.getByRole('dialog', { name: 'Collect payment', exact: true });
+  await card(paid.workItemId).getByRole('button', { name: 'Mark picked up', exact: true }).click();
+  await expect(card(paid.workItemId).getByText('Picked up', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(payment).toHaveCount(0);
+
+  await card(due.workItemId).getByRole('button', { name: 'Mark picked up', exact: true }).click();
+  await expect(payment).toContainText(due.number);
+  await expect(payment).toContainText('$45.00');
+  await expect(page).toHaveURL(new RegExp(`/invoices/${due.id}$`));
+  expect(paymentWrites).toBe(0);
+  await payment.getByRole('button', { name: 'Close payment' }).click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Collect payment', exact: true })).toBeVisible();
+  await expect(payment).toHaveCount(0);
+
+  await page.goto('/dashboard');
+  await expect(card(due.workItemId).getByText('Picked up', { exact: true })).toBeVisible();
+  await card(due.workItemId).getByRole('button', { name: 'Collect payment', exact: true }).click();
+  await expect(payment).toContainText('$45.00');
+  await page.goto('/dashboard');
+  await card(unbilled.workItemId).getByRole('button', { name: 'Add final labor', exact: true }).click();
+  const labor = page.getByRole('region', { name: 'Final labor', exact: true });
+  await expect(labor).toBeFocused();
+  await expect(payment).toHaveCount(0);
+  await labor.getByRole('button', { name: 'Custom labor' }).click();
+  await labor.getByRole('textbox', { name: 'Labor description' }).fill('Actual labor');
+  await labor.getByRole('spinbutton', { name: 'Price' }).fill('62.00');
+  await labor.getByRole('spinbutton', { name: 'Tax rate' }).fill('0');
+  await page.getByRole('button', { name: 'Save Invoice', exact: true }).click();
+  await expect(payment).toContainText(unbilled.number);
+  await expect(payment).toContainText('$62.00');
+  expect(paymentWrites).toBe(0);
+  await payment.getByRole('button', { name: 'Record payment', exact: true }).click();
+  await expect(payment).toBeHidden();
+  expect(paymentWrites).toBe(1);
 });
 
 test('dragging an accepted quote into Invoices opens its new invoice and send dialog without sending', async ({ page, request }) => {

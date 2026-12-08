@@ -17,20 +17,28 @@ describe('appointment notifications', () => {
   let service: AppointmentInfoService;
   let email: jasmine.Spy;
   let sms: jasmine.Spy;
+  let consent: jasmine.Spy;
   let save: jasmine.Spy;
 
   beforeEach(() => {
     email = jasmine.createSpy('email').and.returnValue(of({ ok: true }));
     sms = jasmine.createSpy('sms').and.returnValue(of({ ok: true, deliveryStatus: 'queued' }));
+    consent = jasmine.createSpy('consent').and.returnValue(of({ status: 'not-recorded' }));
     save = jasmine.createSpy('save').and.returnValue(of({ ok: true, id: slot.id }));
     TestBed.configureTestingModule({ providers: [
       { provide: BusinessProfileService, useValue: { companyName: () => 'Test Shop', companyAddress: () => '' } },
       { provide: EmailApiService, useValue: { sendToCustomer: email } },
-      { provide: SmsApiService, useValue: { sendToCustomer: sms } },
+      { provide: SmsApiService, useValue: { sendToCustomer: sms, getCustomerConsent: consent } },
       { provide: ScheduleApi, useValue: { update: save } },
       { provide: CustomerPortalApi, useValue: { appointmentUrl: async () => '' } }
     ] });
     service = TestBed.inject(AppointmentInfoService);
+  });
+
+  it('uses consent recorded for the exact saved phone', async () => {
+    consent.and.returnValue(of({ status: 'opted-in', phone: customer.phone }));
+    await service.sendAfterSave(slot, null, customer, zone);
+    expect(sms).toHaveBeenCalledOnceWith(jasmine.objectContaining({ to: customer.phone, requireOptIn: true }));
   });
 
   it('emails the appointment without sending an unconfirmed text or sharing shop notes', async () => {

@@ -42,8 +42,8 @@ async function completedInvoiceWork(tenantId, document) {
 }
 
 async function listDocuments(tenantId) {
-  const [client, quotes, invoices, ledger] = await Promise.all([
-    table(TABLE), table("quoteresponses"), table("invoiceresponses"), table("paymentledger")
+  const [client, quotes, invoices, ledger, events] = await Promise.all([
+    table(TABLE), table("quoteresponses"), table("invoiceresponses"), table("paymentledger"), table("invoicepaymentactivity")
   ]);
   const documents = [];
   const filter = `PartitionKey eq '${tenantId}'`;
@@ -52,9 +52,17 @@ async function listDocuments(tenantId) {
     for await (const row of source.listEntities({ queryOptions: { filter } })) result.set(row.rowKey, row);
     return result;
   }
-  const [rows, quoteResponses, invoiceResponses, payments] = await Promise.all([
-    byId(client), byId(quotes), byId(invoices), byId(ledger)
+  const [rows, quoteResponses, invoiceResponses, payments, activity] = await Promise.all([
+    byId(client), byId(quotes), byId(invoices), byId(ledger), byId(events)
   ]);
+  const parsedDocuments = new Map([...rows].map(([id, row]) => [id, row.deleted ? null : JSON.parse(row.documentJson)]));
+  const paymentActivity = new Map();
+  for (const event of activity.values()) {
+    if (!["payment-error", "payment-pending"].includes(event.activityKind)) continue;
+    const items = paymentActivity.get(event.invoiceId) || [];
+    items.push(event);
+    paymentActivity.set(event.invoiceId, items);
+  }
   const paymentsByInvoice = new Map();
   for (const payment of payments.values()) {
     const items = paymentsByInvoice.get(payment.invoiceId) || [];
@@ -62,10 +70,24 @@ async function listDocuments(tenantId) {
     paymentsByInvoice.set(payment.invoiceId, items);
   }
   for (const row of rows.values()) {
-    const document = row.deleted ? null : JSON.parse(row.documentJson);
-    if (document?.documentType === "quote" && ["sent", "accepted", "declined"].includes(document.stage)) {
-      const decision = quoteResponses.get(row.rowKey);
-      if (["accepted", "declined"].includes(decision?.stage)) document.stage = decision.stage;
+    const document = parsedDocuments.get(row.rowKey);
+    const sourceQuoteId = document?.documentType === "quote" ? document.id
+      : document?.sourceQuoteId || (document?.id?.startsWith("invoice-") ? document.id.slice(8) : "");
+    const quote = parsedDocuments.get(sourceQuoteId);
+    if (quote?.documentType === "quote" && document && (document.id === quote.id ||
+        (quote.customerId && quote.customerId === document.customerId))) {
+      const decision = quoteResponses.get(sourceQuoteId);
+      const decidedAt = decision?.decidedAt || decision?.updatedAt;
+      if (["accepted", "declined"].includes(decision?.stage)) {
+        if (document.documentType === "quote" && ["sent", "accepted", "declined"].includes(document.stage)) document.stage = decision.stage;
+        if (decidedAt) {
+          const id = `quote-decision-${sourceQuoteId}`;
+          document.timeline = (document.timeline || []).filter(entry => entry?.id !== id &&
+            !(entry?.actorType === "customer" && /^Customer (accepted|declined) quote from public link\.$/i.test(entry.message)));
+          document.timeline.push({ id, createdAt: decidedAt, actorType: "customer", kind: `quote-${decision.stage}`,
+            message: `Customer ${decision.stage} quote ${quote.invoiceNumber || ""}.`.replace(/ \.$/, ".") });
+        }
+      }
     }
     if (document?.documentType === "invoice" && !["canceled", "expired"].includes(document.stage)) {
       const payment = invoiceResponses.get(row.rowKey);
@@ -116,9 +138,9 @@ async function listDocuments(tenantId) {
           if (!entry.paidAt || !amount || ids.has(id)) continue;
           const method = entry.paymentMethod === "other" ? "offline"
             : ["cash", "check"].includes(entry.paymentMethod) ? entry.paymentMethod : "";
-          document.timeline.push({ id, createdAt: entry.paidAt,
+          document.timeline.push({ id, createdAt: entry.paidAt, kind: "payment-received",
             message: `${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount)} ${method ? method + " " : ""}payment received.`,
-            actorType: entry.provider === "manual" ? "system" : "customer", createdBy: entry.recordedBy || "" });
+            actorType: entry.provider === "manual" || entry.recordedBy ? "system" : "customer", createdBy: entry.recordedBy || "" });
         }
       }
       const transactions = history.filter(entry => entry.provider === "paylynx").map(entry => ({
@@ -146,6 +168,17 @@ async function listDocuments(tenantId) {
         }
       }
     }
+    if (document?.documentType === "invoice") {
+      for (const event of paymentActivity.get(row.rowKey) || []) {
+        document.timeline ||= [];
+        if (document.timeline.some(entry => entry.id === event.rowKey)) continue;
+        const amount = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(sanitizeAmount(event.amount));
+        const label = event.activityKind === "payment-error" ? "Payment failed" : "Payment not confirmed";
+        document.timeline.push({ id: event.rowKey, createdAt: event.createdAt, kind: event.activityKind,
+          actorType: event.recordedBy ? "system" : "customer", createdBy: event.recordedBy || "",
+          message: `${label} (${amount}). ${event.reason}` });
+      }
+    }
     documents.push({
       id: row.rowKey,
       revision: row.revision,
@@ -153,6 +186,26 @@ async function listDocuments(tenantId) {
     });
   }
   return documents;
+}
+
+async function failedDocumentTexts(tenantId, id) {
+  let row;
+  try { row = await (await table(TABLE)).getEntity(tenantId, id); }
+  catch (error) { if (error.statusCode !== 404) throw error; }
+  if (!row || row.deleted) return [];
+  const document = JSON.parse(row.documentJson);
+  const ids = [...new Set((document.timeline || []).flatMap(entry =>
+    Array.isArray(entry?.deliveries) ? entry.deliveries.filter(item => item?.channel === "sms").map(item => item.smsId) : []
+  ))].filter(id => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 20);
+  if (!ids.length) return [];
+  const sms = await table("smsmessages");
+  const rows = await Promise.all(ids.map(async messageId => {
+    try { return await sms.getEntity(tenantId, messageId); }
+    catch (error) { if (error.statusCode !== 404) throw error; }
+  }));
+  return rows.filter(row => row?.direction === "outbound" && row.deliveryStatus === "failed" &&
+    row.customerId === (document.customerId || document.id))
+    .map(row => ({ id: row.rowKey, reason: String(row.providerErrorMessage || row.providerErrorCode || "").slice(0, 240) }));
 }
 
 module.exports = async function (context, req) {
@@ -164,6 +217,15 @@ module.exports = async function (context, req) {
       return;
     }
     if (req.method === "GET") {
+      const id = req.query?.timelineDocumentId;
+      if (id !== undefined) {
+        if (typeof id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(id)) {
+          context.res = response(400, { error: "A valid document ID is required." });
+          return;
+        }
+        context.res = response(200, { failedTexts: await failedDocumentTexts(tenantId, id) });
+        return;
+      }
       context.res = response(200, { items: await listDocuments(tenantId), resetVersion: await dataResetVersion(tenantId) });
       return;
     }

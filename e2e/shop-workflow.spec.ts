@@ -78,6 +78,160 @@ test('the customer portal shows the uploaded logo instead of the business name',
   await expect(logo).toHaveCount(0);
 });
 
+test('the customer portal shows the original payment and full return after refreshing', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let returned = false;
+  await page.route('**/api/customer-portal', route => route.fulfill({ json: {
+    businessName: 'Test Shop', customerName: 'Portal Test Customer', vehicle: 'Ford Bronco',
+    progress: 'Invoice available', status: 'active', timeline: [], activity: [], appointment: null, quote: null,
+    invoice: { id: 'return-invoice', number: 'INV-RETURN', total: returned ? 0 : 159.07, balance: 0, lines: [],
+      canPay: false, returnCredit: returned ? 159.07 : 0 },
+    payments: [
+      { kind: 'Payment', amount: 159.07, method: 'Card', date: '2026-12-07T19:00:00Z' },
+      ...(returned ? [{ kind: 'Refund', amount: 159.07, invoiceCredit: 159.07, date: '2026-12-08T19:00:00Z' }] : [])
+    ]
+  } }));
+  await page.goto('/visit/primary-location#return-fixture');
+  const history = page.getByRole('region', { name: 'Transaction history' });
+  await expect(history.getByRole('row').filter({ hasText: 'Payment' })).toBeVisible();
+  returned = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  const refund = history.getByRole('row').filter({ hasText: 'Refund' });
+  await expect(refund).toContainText('-$159.07');
+  await expect(refund).toContainText('Invoice credit: $159.07');
+  await expect(history.getByRole('row').nth(1)).toContainText('Refund');
+  await expect(history.getByRole('row').nth(2)).toContainText('Payment');
+  await downloadPdf(page, refund.getByRole('button', { name: 'Download confirmation' }), /^receipt-INV-RETURN-2\.pdf$/);
+});
+
+test('staff record SMS consent from the profile only for the saved primary phone', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+    role: 'admin', email: 'consent-qa@example.test', displayName: 'Consent QA'
+  })));
+  const customer = { id: 'sms-consent-customer', name: 'Consent Test', firstName: 'Consent', lastName: 'Test', phone: '+15125550123' };
+  let consentStatus = 'not-recorded';
+  let outgoingTexts = 0;
+  let written: Record<string, unknown> | undefined;
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/customers') return route.fulfill({ json: [customer] });
+    if (url.pathname === '/api/sms') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        if (body.op !== 'record-customer-consent') outgoingTexts++;
+        written = body;
+        consentStatus = 'opted-in';
+      }
+      if (request.method() === 'POST' || url.searchParams.get('scope') === 'customer-consent') {
+        return route.fulfill({ json: { ok: true, customerId: customer.id, phone: customer.phone,
+          status: consentStatus, recordedBy: 'consent-qa@example.test', confirmedAt: new Date().toISOString() } });
+      }
+    }
+    const list = ['/api/schedule', '/api/lanes', '/api/workitems'].includes(url.pathname);
+    return route.fulfill({ json: list ? [] : { ok: true, items: [], tasks: [] } });
+  });
+  await page.goto(`/customers/${customer.id}`);
+  const action = page.getByRole('button', { name: 'Record SMS Consent', exact: true });
+  const phone = page.getByRole('textbox', { name: 'Phone', exact: true });
+  await expect(action).toBeVisible();
+  await phone.fill('5125550100');
+  await expect(action).toHaveCount(0);
+  await expect(page.getByText('Save the new primary phone to check SMS consent.')).toBeVisible();
+  await phone.fill('5125550123');
+  await action.click();
+  const dialog = page.getByRole('dialog', { name: 'Record SMS Consent' });
+  const confirm = dialog.getByRole('button', { name: 'Record consent', exact: true });
+  await expect(dialog).toContainText(customer.phone);
+  await dialog.getByRole('combobox', { name: /How did the customer agree/ }).selectOption('signed-form');
+  await dialog.getByRole('textbox', { name: /Consent note or reference/ }).fill('Signed service intake #42');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('checkbox').check();
+  await confirm.click();
+  expect(written).toMatchObject({ customerId: customer.id, phone: customer.phone, consentMethod: 'signed-form',
+    reference: 'Signed service intake #42', attested: true });
+  expect(outgoingTexts).toBe(0);
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Consent recorded', { exact: true })).toBeVisible();
+  await expect(page.getByText(/consent-qa@example.test/).first()).toBeVisible();
+  consentStatus = 'opted-out';
+  await page.reload();
+  await expect(page.getByText('Opted out', { exact: true })).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
+test('quote timeline keeps one row per send, including failed channels and late SMS failures', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'delivery-qa@example.test', displayName: 'Delivery QA'
+    }));
+  });
+  const id = 'quote-delivery-qa';
+  const customer = { id: 'delivery-customer', name: 'Demo Customer', email: 'delivery@example.test', phone: '+15125550123' };
+  const sendId = randomUUID();
+  const legacy = ['email', 'SMS'].map((channel, index) => ({
+    id: `legacy-${index}`, createdAt: '2026-12-07T19:00:00.000Z', message: `Quote sent to customer by ${channel}.`, createdBy: 'Previous sender'
+  }));
+  let document = { id, customerId: customer.id, customerName: customer.name, documentType: 'quote',
+    invoiceNumber: 'QTE-SEND-QA', stage: 'draft', timeline: legacy };
+  let allowSend = false;
+  let failedLater = false;
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/service-documents') {
+      if (url.searchParams.has('timelineDocumentId')) return route.fulfill({
+        json: { failedTexts: failedLater ? [{ id: sendId, reason: 'Carrier could not reach the recipient' }] : [] }
+      });
+      if (request.method() === 'POST') {
+        document = request.postDataJSON().document;
+        return route.fulfill({ json: { id, revision: randomUUID() } });
+      }
+      return route.fulfill({ json: { items: [{ id, revision: 'fixture', document }] } });
+    }
+    if (url.pathname === '/api/customers') return route.fulfill({ json: [customer] });
+    if (url.pathname === '/api/customer-portal') return route.fulfill({ json: { status: 'active', path: '/visit/primary-location#fixture' } });
+    if (url.pathname === '/api/quote-response' && request.method() === 'POST') {
+      const { quoteId, publicToken } = request.postDataJSON();
+      return route.fulfill({ json: { ok: true, quoteId, publicToken } });
+    }
+    if (url.pathname === '/api/email' && request.method() === 'POST') return allowSend
+      ? route.fulfill({ json: { ok: true } })
+      : route.fulfill({ status: 503, json: { error: 'Email sender is not configured' } });
+    if (url.pathname === '/api/sms' && request.method() === 'POST') return route.fulfill({
+      json: allowSend ? { ok: true, id: sendId, deliveryStatus: 'queued' }
+        : { ok: true, deliveryStatus: 'failed', error: 'Recipient number is unavailable' }
+    });
+    const list = ['/api/schedule', '/api/lanes', '/api/workitems'].includes(url.pathname);
+    return route.fulfill({ json: list ? [] : { ok: true, items: [], tasks: [] } });
+  });
+
+  await page.goto(`/quotes/${id}`);
+  const timeline = page.locator('.timeline-card');
+  await expect(timeline.getByText('Quote sent to customer by email and SMS.', { exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Send Quote', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Send Quote' });
+  await dialog.getByRole('button', { name: 'Send Now', exact: true }).click();
+  await expect(dialog).toContainText('Email sender is not configured');
+  await expect.poll(() => document.timeline.length).toBe(3);
+  expect(document.stage).toBe('draft');
+  await page.reload();
+  const failure = timeline.locator('.timeline-content.is-error-entry');
+  await expect(failure).toContainText('Quote could not be sent.');
+  await expect(failure).toContainText('SMS failed: Recipient number is unavailable');
+
+  allowSend = true;
+  await page.getByRole('button', { name: 'Send Quote', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Send Now', exact: true }).click();
+  await expect(timeline.getByText('Quote sent to customer by email and SMS.', { exact: true })).toHaveCount(2);
+  await expect.poll(() => document.stage).toBe('sent');
+  expect(document.timeline).toHaveLength(4);
+  failedLater = true;
+  await page.reload();
+  await expect(timeline.getByText('Quote sent to customer by email.', { exact: true })).toBeVisible();
+  await expect(timeline.getByText('SMS failed: Carrier could not reach the recipient', { exact: true })).toBeVisible();
+});
+
 test('customer profile, quote, and invoice open the selected customer portal in a new tab', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
@@ -178,7 +332,10 @@ test('an open mobile visit refreshes from an accepted quote to the issued invoic
   await page.goto(visitPath);
   const timeline = page.getByRole('region', { name: 'Visit timeline' });
   const current = timeline.locator('[aria-current="step"]');
+  const quoteHeader = page.getByRole('button', { name: 'Quote QTE-RESUME', exact: true });
+  const invoiceHeader = page.getByRole('button', { name: 'Invoice INV-RESUME', exact: true });
   await expect(current).toContainText('Quote & approval');
+  await expect(quoteHeader).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Accept Quote' }).click();
   await expect(current).toContainText('Invoice');
   await expect(page.getByText('Your invoice will appear once the shop shares it.')).toBeVisible();
@@ -193,8 +350,33 @@ test('an open mobile visit refreshes from an accepted quote to the issued invoic
   await expect(current).toHaveAttribute('aria-expanded', 'true');
   await expect(quoteStep).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.visit-documents h2')).toHaveText(['Invoice INV-RESUME', 'Quote QTE-RESUME']);
+  await expect(invoiceHeader).toHaveAttribute('aria-expanded', 'true');
+  await expect(quoteHeader).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#visit-quote-details')).toBeHidden();
   await expect(page.locator('.status-card').getByRole('link', { name: 'Pay $150.00' })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`${visitPath}$`));
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [quoteBounds, invoiceBounds, gridBounds] = await Promise.all([
+      quoteHeader.boundingBox(), invoiceHeader.boundingBox(), page.locator('.visit-documents').boundingBox()
+    ]);
+    expect(quoteBounds!.x).toBeCloseTo(invoiceBounds!.x, 0);
+    expect(quoteBounds!.width).toBeCloseTo(invoiceBounds!.width, 0);
+    expect(gridBounds!.width - invoiceBounds!.width).toBeLessThanOrEqual(2);
+    expect(quoteBounds!.y).toBeGreaterThan(invoiceBounds!.y + invoiceBounds!.height);
+  }
+  await quoteHeader.press('Enter');
+  await expect(quoteHeader).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#visit-quote-details').getByRole('button', { name: 'Download quote' })).toBeVisible();
+  await expect(invoiceHeader).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#visit-invoice-details').getByRole('link', { name: 'Pay $150.00' })).toBeHidden();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/customer-portal') && response.ok()),
+    page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  ]);
+  await expect(quoteHeader).toHaveAttribute('aria-expanded', 'true');
+  await invoiceHeader.click();
+  await expect(page.locator('#visit-invoice-details').getByRole('link', { name: 'Pay $150.00' })).toBeVisible();
 
   const nextPoll = (status: number) => Promise.all([
     page.waitForResponse(response => response.url().endsWith('/api/customer-portal') && response.status() === status),
@@ -304,7 +486,7 @@ test('the Jobs page opens the Job Portal for the current location', async ({ pag
     role: 'admin', email: 'job-portal-link@example.test', displayName: 'Portal QA'
   })));
   await context.route('**/api/**', route => {
-    if (new URL(route.request().url()).pathname === '/api/parts-requests') {
+    if (new URL(route.request().url()).pathname === '/api/job-portal') {
       return route.fulfill({ json: {
         role: 'owner', jobs: [], workOrders: [], catalog: [], requests: [], mine: [], invoices: []
       } });
@@ -1932,6 +2114,11 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
   await post('settings', { key: 'schedule.settings', value: {
     openHour: 0, closeHour: 24, timeZone: 'America/Chicago', showWeekends: true
   } });
+  await post('settings', { key: 'business.tax.rate', value: 8.25 });
+  await post('settings', { key: 'business.labor.rates', value: [
+    { id: 'installation', name: 'Installation labor', price: 40, taxable: true },
+    { id: 'inspection', name: 'Final inspection', price: 10, taxable: false }
+  ] });
   await post('inventory', { op: 'upsertItem', name: 'Alignment Hardware Kit', sku: 'ALIGN-KIT', unitCost: 100, price: 100 });
 
   await page.context().clearCookies();
@@ -1999,7 +2186,9 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     await page.waitForURL(/\/invoices\/[^/]+$/);
     const invoicePath = new URL(page.url()).pathname;
     const invoiceId = decodeURIComponent(invoicePath.split('/').at(-1)!);
-    await expect(page.getByRole('button', { name: '+ Labor', exact: true })).toHaveCount(0);
+    const staffTimeline = page.locator('.timeline-card');
+    await expect(staffTimeline.locator('.is-customer-entry')).toContainText(/Customer accepted quote QTE-/);
+    await expect(page.locator('#invoice-labor')).toHaveCount(0);
     await expect(page.getByText(/Quoted labor estimate/)).toHaveCount(0);
     await expect(page.getByText(QUOTE_LABOR_NOTICE, { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Send Parts Invoice', exact: true }).click();
@@ -2097,7 +2286,7 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     const ics = await readFile((await calendarFile.path())!, 'utf8');
     expect(ics).toContain(`DTSTART:${icalTime(appointmentStart)}\r\nDTEND:${icalTime(appointmentEnd)}\r\n`);
     expect(ics).not.toContain(link.hash.slice(1));
-    await expect(customer.getByRole('heading', { name: 'Payment history', exact: true })).toBeVisible();
+    await expect(customer.getByRole('heading', { name: 'Transaction history', exact: true })).toBeVisible();
     await expect(timeline.locator('[aria-current="step"]')).toContainText('Scheduled');
     await downloadPdf(customer, customer.getByRole('button', { name: 'Download receipt' }), /^receipt-.*\.pdf$/);
     const dashboardLanes = await (await page.request.get('/api/lanes', { headers })).json();
@@ -2108,7 +2297,8 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     await expect(customer.locator('.status-card').getByText('In the shop', { exact: true })).toBeVisible();
     await expect(timeline.locator('[aria-current="step"]')).toContainText('In the shop');
     await page.goto(invoicePath);
-    await expect(page.getByRole('button', { name: '+ Labor', exact: true })).toHaveCount(0);
+    await expect(staffTimeline.getByText('$100.00 payment received.', { exact: true })).toHaveCount(1);
+    await expect(page.locator('#invoice-labor')).toHaveCount(0);
     const { items } = await (await page.request.get('/api/service-documents', { headers })).json();
     const savedInvoice = items.find((row: { id: string }) => row.id === invoiceId);
     const premature = await page.request.post('/api/service-documents', { headers, data: {
@@ -2136,14 +2326,47 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
     await expect(billingPrompt.getByText('Invoice balance due')).toHaveCount(0);
     expect(prematureOutbound).toEqual([]);
     await billingPrompt.getByRole('button', { name: 'Open invoice', exact: true }).click();
-    await page.waitForURL(url => url.pathname === invoicePath && url.hash === '#invoice-line-items');
+    await page.waitForURL(url => url.pathname === invoicePath && url.hash === '#invoice-labor');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await page.getByRole('button', { name: '+ Labor', exact: true }).click();
-    const actualLaborDescription = page.getByPlaceholder('Labor description');
+    const partsSection = page.getByRole('region', { name: 'Parts', exact: true });
+    const laborSection = page.getByRole('region', { name: 'Final labor', exact: true });
+    await expect(laborSection).toBeFocused();
+    await expect(partsSection.getByRole('textbox', { name: 'Part description' })).toHaveValue('Alignment Hardware Kit');
+    await expect(laborSection.getByRole('columnheader', { name: 'Part Status' })).toHaveCount(0);
+    await expect(laborSection.getByRole('textbox', { name: 'Labor description' })).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await laborSection.getByRole('button', { name: 'Add saved labor' }).click();
+    const picker = page.getByRole('dialog', { name: 'Select Labor' });
+    const search = picker.getByRole('searchbox', { name: 'Search saved labor rates' });
+    await search.fill('not in catalog');
+    await expect(picker.getByRole('status')).toHaveText('No matching labor rates.');
+    await search.fill('labor INSTALL');
+    await expect(picker.getByRole('button', { name: 'Add Final inspection' })).toHaveCount(0);
+    await expect(picker.getByText('Taxable (8.25%)', { exact: false })).toBeVisible();
+    await expect(picker.getByRole('button', { name: 'Add Installation labor' })).toBeInViewport();
+    await picker.getByRole('button', { name: 'Add Installation labor' }).click();
+    const installation = laborSection.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove Installation labor' }) });
+    await expect(installation.getByRole('spinbutton', { name: 'Price' })).toHaveValue('40');
+    await expect(installation.getByRole('spinbutton', { name: 'Tax rate' })).toHaveValue('8.25');
+    await installation.getByRole('spinbutton', { name: 'Quantity' }).fill('1.5');
+    await expect(installation).toContainText('$64.95');
+
+    await laborSection.getByRole('button', { name: 'Add saved labor' }).click();
+    await picker.getByRole('button', { name: 'Add Final inspection' }).click();
+    const inspection = laborSection.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove Final inspection' }) });
+    await expect(inspection.getByRole('spinbutton', { name: 'Tax rate' })).toHaveValue('0');
+    await expect(inspection).toContainText('$10.00');
+    await laborSection.getByRole('button', { name: 'Custom labor' }).click();
+    const actualLaborDescription = laborSection.getByRole('textbox', { name: 'Labor description' }).last();
     await expect(actualLaborDescription).toHaveValue('');
-    await actualLaborDescription.fill('Actual installation labor');
-    const billedLabor = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove Actual installation labor' }) });
-    await billedLabor.getByRole('spinbutton').nth(1).fill('125');
+    await actualLaborDescription.fill('Custom fabrication');
+    const manual = laborSection.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove Custom fabrication' }) });
+    await expect(manual.getByRole('spinbutton', { name: 'Tax rate' })).toHaveValue('8.25');
+    await manual.getByRole('spinbutton', { name: 'Tax rate' }).fill('0');
+    await manual.getByRole('spinbutton', { name: 'Price' }).fill('50.05');
+    await expect(partsSection.getByRole('textbox', { name: 'Labor description' })).toHaveCount(0);
+    await page.setViewportSize(quoteViewport);
     const finalInvoice = page.getByRole('button', { name: 'Send Final Invoice', exact: true });
     await expect(finalInvoice).toBeDisabled();
     await page.getByRole('button', { name: 'Save Invoice', exact: true }).click();

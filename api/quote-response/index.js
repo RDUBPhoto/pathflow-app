@@ -407,6 +407,7 @@ module.exports = async function (context, req) {
         customerName: asString(snapshot.customerName),
         vehicle: asString(snapshot.vehicle),
         businessName: asString(snapshot.businessName),
+        decidedAt: now,
         updatedAt: now,
         revision: randomUUID()
     };

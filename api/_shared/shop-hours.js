@@ -82,6 +82,9 @@ function makeShopCalendar(raw) {
     appointmentMonth(appointment) {
       return new Date(localClock(appointment.getTime())).toISOString().slice(0, 7);
     },
+    dayKey(timestamp) {
+      return new Date(localClock(timestamp)).toISOString().slice(0, 10);
+    },
     isOpen(now) {
       const window = windowForDay(Math.floor(localClock(now) / DAY_MS) * DAY_MS);
       return !!window && now >= window[0] && now < window[1];

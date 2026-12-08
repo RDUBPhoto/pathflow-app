@@ -296,6 +296,77 @@ async function visitAppointments(tenant, invoiceDoc, workItem) {
   ).map(row => [row.rowKey, row])).values()];
 }
 
+function transactionHistory(document, invoice, ledger) {
+  if (!document) return [];
+  const history = [];
+  const keys = new Set();
+  const add = (entry, identifiers) => {
+    if (!entry.amount || identifiers.some(key => keys.has(key))) return;
+    for (const key of identifiers) keys.add(key);
+    history.push(entry);
+  };
+  const reversalRows = json(invoice?.reversalHistoryJson, []);
+  const savedReturns = Array.isArray(document.refundTransactions) ? document.refundTransactions : [];
+  const refunds = [...(Array.isArray(reversalRows) ? reversalRows : []), ...savedReturns];
+  const savedPayments = Array.isArray(document.paymentTransactions) ? document.paymentTransactions : [];
+  const paymentMethod = row => {
+    if (row.paymentMethod === "cash") return "Cash";
+    if (row.paymentMethod === "check") return "Check";
+    if (row.paymentMethod === "other" || row.provider === "manual") return "Offline";
+    return ["paylynx", "authorize-net"].includes(row.provider) ? "Card" : "";
+  };
+  const paymentRow = (row, fallback = false) => {
+    if (!row || (row.invoiceId && row.invoiceId !== document.id) ||
+        (row.customerId && row.customerId !== document.customerId)) return;
+    const reference = text(row.transactionId);
+    const date = text(row.paidAt || row.createdAt);
+    const amount = sanitizeAmount(row.amount);
+    if (!date && !reference) return;
+    // Cash and check snapshots can lack a processor reference even though the ledger already has the receipt.
+    if (fallback && !reference && history.some(entry => entry.amount === amount && date && entry.date === date)) return;
+    const entry = { kind: row.paymentKind === "final" ? "Final payment" : "Payment", amount, date, reference };
+    const method = paymentMethod(row);
+    if (method) entry.method = method;
+    const key = reference ? text(row.provider) + ":" + reference : text(row.rowKey || row.id) || date + ":" + amount;
+    add(entry, ["payment:" + key]);
+  };
+  // The ledger wins over invoice copies. Older snapshots kept just the last individual payment.
+  for (const row of ledger) paymentRow(row);
+  for (const row of savedPayments) paymentRow(row, true);
+  if (invoice?.paidAt) paymentRow({
+    paidAt: invoice.paidAt, transactionId: invoice.paymentTransactionId,
+    amount: sanitizeAmount(invoice.paymentAmount) || (!history.length && !refunds.length ? invoice.paidAmount : 0),
+    paymentKind: invoice.paymentKind, paymentMethod: invoice.paymentMethod, provider: invoice.paymentProvider
+  }, true);
+  if (!history.length && !refunds.length && document.paymentDate) {
+    paymentRow({ paidAt: document.paymentDate, amount: document.paidAmount });
+  }
+
+  for (const row of refunds) {
+    if (!row || (row.operation && !["refund", "void"].includes(row.operation))) continue;
+    const kind = row.operation === "void" ? "Void" : "Refund";
+    const date = text(row.createdAt);
+    const amount = sanitizeAmount(row.amount);
+    const transactionId = text(row.refundTransactionId || row.transactionId);
+    const original = text(row.originalTransactionId);
+    const id = text(row.id);
+    const identifiers = [
+      ...(id ? [`return-id:${id}`] : []),
+      ...(transactionId ? [`return-reference:${transactionId}`] : [])
+    ];
+    if (!identifiers.length) {
+      if (!date) continue;
+      identifiers.push(`legacy-return:${kind}:${date}:${amount}:${original}`);
+    }
+    const entry = { kind, amount, date, reference: transactionId || original };
+    if (row.creditInvoice === true) entry.invoiceCredit = amount;
+    const fee = sanitizeAmount(row.retainedFee);
+    if (fee) entry.retainedFee = fee;
+    add(entry, identifiers);
+  }
+  return history.sort((a, b) => time(a.date) - time(b.date));
+}
+
 async function publicSummary(tenant, visit) {
   const { invoiceDoc, invoice, quoteDoc, quote, workItem } = visit;
   const quoteData = json(quote?.quoteDataJson);
@@ -337,20 +408,7 @@ async function publicSummary(tenant, visit) {
     start: slot.start.toISOString(), end: slot.end.toISOString(), timeZone: hours.timeZone,
     calendarFile: appointmentCalendarFile(tenant, slot, { name: businessName, address })
   } : null;
-  const history = payments.map(row => ({
-    kind: row.paymentKind === "final" ? "Final payment" : "Payment",
-    amount: sanitizeAmount(row.amount), date: text(row.paidAt), reference: text(row.transactionId)
-  }));
-  if (!history.length && invoice?.paidAt && sanitizeAmount(invoice.paidAmount)) {
-    history.push({ kind: "Payment", amount: sanitizeAmount(invoice.paidAmount), date: invoice.paidAt,
-      reference: text(invoice.paymentTransactionId) });
-  }
-  const reversals = json(invoice?.reversalHistoryJson, []);
-  for (const row of Array.isArray(reversals) ? reversals : []) {
-    history.push({ kind: row.operation === "void" ? "Void" : "Refund", amount: sanitizeAmount(row.amount),
-      date: text(row.createdAt), reference: text(row.refundTransactionId || row.transactionId || row.originalTransactionId) });
-  }
-  history.sort((a, b) => time(a.date) - time(b.date));
+  const history = transactionHistory(invoiceDoc, invoice, payments);
   const total = invoiceVisible ? invoicePublishedTotal(billing) : sanitizeAmount(invoiceDoc?.total);
   const balance = invoiceVisible ? invoiceBalance(billing) : Math.max(0, total - sanitizeAmount(invoiceDoc?.paidAmount));
   const { timeline, activity } = visitTimeline({ ...visit, invoice: issued && !billing.snapshotUpdatedAt

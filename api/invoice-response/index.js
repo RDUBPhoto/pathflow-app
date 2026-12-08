@@ -362,7 +362,8 @@ async function recordInvoicePayment(tenantId, payload) {
     await ledger.createEntity({ partitionKey: tenantId, rowKey: ledgerKey, invoiceId,
       amount: sanitizeAmount(payload.paymentAmount), paidAt, provider: payload.paymentProvider,
       transactionId: asString(payload.paymentTransactionId), paymentKind: payload.paymentKind,
-      ...(payload.paymentMethod ? { paymentMethod: payload.paymentMethod, recordedBy: asString(payload.actor?.email) } : {}),
+      ...(payload.paymentMethod ? { paymentMethod: payload.paymentMethod } : {}),
+      ...(payload.actor?.email ? { recordedBy: asString(payload.actor.email) } : {}),
       mode: ["live", "test"].includes(payload.mode) ? payload.mode : "",
       accountNumber: maskCardLast4(payload.paymentAccountNumber) });
   } catch (error) {

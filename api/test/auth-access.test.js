@@ -136,9 +136,9 @@ test("in production, the Job Portal requires a current session and a location-sp
   const update = (cookie, technician) => request("POST", {
     op: "update-user-access", email: tech, technician
   }, { cookie, "x-tenant-id": "shop-a" });
-  const call = async (headers, body, handler = jobPortal) => {
+  const call = async (headers, body, handler = jobPortal, query = {}) => {
     const context = { log };
-    await handler(context, { method: body ? "POST" : "GET", body, headers: { host: "app.example.test", "x-tenant-id": "shop-a", ...headers } });
+    await handler(context, { method: body ? "POST" : "GET", body, query, headers: { host: "app.example.test", "x-tenant-id": "shop-a", ...headers } });
     return context.res;
   };
   const techHeaders = { cookie: techCookie };
@@ -153,7 +153,50 @@ test("in production, the Job Portal requires a current session and a location-sp
   assert.equal((await call(techHeaders, { op: "create" })).status, 400);
   assert.equal((await call(techHeaders, { op: "move-lift", jobId: "other-job" })).status, 404);
   assert.equal((await call({ cookie: adminCookie }, { op: "create" }, simulator)).status, 404);
+
+  const invoice = { id: "invoice-a", documentType: "invoice", customerId: "customer-a", stage: "paid",
+    lineItems: [{ type: "part", description: "Brake rotor", quantity: 2, sku: "BR2", unitPrice: 150 },
+      { type: "labor", description: "Install brakes", quantity: 1, unitPrice: 80 }] };
+  const now = new Date().toISOString();
+  put("servicedocuments", { partitionKey: "shop-a", rowKey: invoice.id, documentJson: JSON.stringify(invoice) });
+  put("workitems", { partitionKey: "shop-a", rowKey: "job-a", jobId: "JOB-001", invoiceId: invoice.id, customerId: "customer-a", checkedInAt: now });
+  put("workitems", { partitionKey: "shop-a", rowKey: "job-b", jobId: "JOB-002" });
+  put("attachments", { partitionKey: "shop-a", rowKey: "photo-a", jobId: "document:invoice-a", category: "photo",
+    size: 100, contentType: "image/webp", blobPath: "shop-a/photos/photo-a", uploadedAt: now });
+  put("attachments", { partitionKey: "shop-a", rowKey: "photo-b", jobId: "document:other-invoice", relatedWorkItemId: "job-a",
+    category: "photo", size: 100, contentType: "image/webp", blobPath: "shop-a/photos/photo-b" });
+  assert.deepEqual((await call(techHeaders)).body.workOrders.map(row => row.id), ["job-a"]);
+  const detail = await call(techHeaders, null, jobPortal, { jobId: "job-a" });
+  assert.equal(detail.status, 200);
+  assert.deepEqual(detail.body.parts, [{ description: "Brake rotor", sku: "BR2", quantity: 2 }]);
+  assert.deepEqual(detail.body.labor, [{ description: "Install brakes", sku: "", quantity: 1 }]);
+  assert.deepEqual(detail.body.photos.map(photo => photo.id), ["photo-a"]);
+  assert.equal((await call(techHeaders, null, jobPortal, { jobId: "job-a", photoId: "photo-b" })).status, 404);
+  assert.equal((await call(techHeaders, null, jobPortal, { jobId: "job-b" })).status, 404);
+  const payload = { op: "request-parts", id: "8de255c9-2910-4ade-9b47-158d838dc220", jobId: "job-a", urgency: "Now",
+    lines: [{ description: "Brake clips", sku: "", quantity: 2 }] };
+  assert.equal((await call(techHeaders, { ...payload, jobId: "job-b" })).status, 404);
+  assert.equal((await call(techHeaders, payload)).body.status, "Waiting");
+  assert.equal((await call(techHeaders, payload)).status, 201);
+  assert.equal(rows("jobportalpartrequests").size, 1);
+  const office = { cookie: adminCookie };
+  const alertsQuery = { scope: "part-request-alerts" };
+  assert.equal((await call(office, null, jobPortal, alertsQuery)).body.approvals.length, 1);
+  assert.equal((await call({ ...office, "x-tenant-id": "shop-b" }, null, jobPortal, alertsQuery)).body.approvals.length, 0);
+  const deny = { op: "review-part-request", id: payload.id, decision: "deny", note: "Already in stock" };
+  assert.equal((await call(techHeaders, deny)).status, 403);
+  assert.equal((await call(office, { ...deny, note: "" })).status, 400);
+  assert.equal((await call(office, deny)).body.status, "Denied");
+  assert.equal((await call(office, deny)).status, 409);
+  assert.equal((await call(techHeaders, null, jobPortal, alertsQuery)).body.denials[0].decisionNote, deny.note);
+  assert.equal((await call(techHeaders, null, jobPortal, { scope: "my-part-requests" })).body[0].decisionNote, deny.note);
+  const approveId = "c255f036-f38e-4cf0-8dc9-e54ecbe817af";
+  await call(techHeaders, { ...payload, id: approveId });
+  assert.equal((await call(office, { ...deny, id: approveId, decision: "approve", note: "" })).body.status, "Approved");
+  assert.equal((await call(office, null, jobPortal, alertsQuery)).body.approvals.length, 0);
   assert.equal(rows("partsrequests").size, 0);
+  assert.equal(rows("purchaseorders").size, 0);
+  assert.equal(rows("servicedocuments").get("shop-a|invoice-a").documentJson, JSON.stringify(invoice));
   assert.equal((await update(adminCookie, false)).status, 200);
   assert.equal((await call(techHeaders)).status, 403);
 }));

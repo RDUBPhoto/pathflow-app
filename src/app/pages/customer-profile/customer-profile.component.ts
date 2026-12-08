@@ -9,7 +9,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Subscription, finalize, firstValueFrom } from 'rxjs';
 import { CustomersApi, Customer, DuplicateCandidate, DuplicateReason } from '../../services/customers-api.service';
-import { SmsApiService, SmsDeliveryStatus, SmsMessage } from '../../services/sms-api.service';
+import { CustomerSmsConsent, SmsApiService, SmsConsentMethod, SmsDeliveryStatus, SmsMessage } from '../../services/sms-api.service';
 import { EmailApiService, EmailMessage, EmailTemplate } from '../../services/email-api.service';
 import { AppSettingsApiService } from '../../services/app-settings-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
@@ -89,6 +89,12 @@ type CustomerNoteHistoryEntry = {
   createdById?: string;
 };
 
+function withoutLinkedQuotes<T extends Pick<InvoiceDetail, 'id' | 'documentType' | 'sourceQuoteId'>>(documents: T[]): T[] {
+  const linkedQuoteIds = new Set(documents.filter(doc => doc.documentType === 'invoice')
+    .map(doc => doc.sourceQuoteId?.trim() || (doc.id.startsWith('invoice-') ? doc.id.slice('invoice-'.length) : '')));
+  return documents.filter(doc => doc.documentType === 'invoice' || !linkedQuoteIds.has(doc.id));
+}
+
 @Component({
   selector: 'app-customer-profile',
   standalone: true,
@@ -141,6 +147,16 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   private ignoredDuplicatePairs = new Set<string>();
 
   readonly customerId = signal<string | null>(null);
+  readonly smsConsent = signal<CustomerSmsConsent | null>(null);
+  readonly smsConsentLoading = signal(false);
+  readonly smsConsentLoadError = signal('');
+  readonly smsConsentSaveError = signal('');
+  readonly smsConsentSaving = signal(false);
+  readonly smsConsentOpen = signal(false);
+  readonly smsConsentMethod = signal<SmsConsentMethod | ''>('');
+  readonly smsConsentReference = signal('');
+  readonly smsConsentAttested = signal(false);
+  private consentRequest = 0;
   readonly loading = signal(false);
   readonly saving = signal(false);
   readonly status = signal('');
@@ -171,10 +187,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   readonly portalDocuments = computed(() => {
     const customerId = this.customerId();
     if (!customerId) return [];
-    const documents = this.invoicesData.invoiceDetails().filter(doc => doc.customerId === customerId);
-    const linkedQuotes = new Set(documents.filter(doc => doc.documentType === 'invoice')
-      .map(doc => doc.sourceQuoteId || (doc.id.startsWith('invoice-') ? doc.id.slice(8) : '')));
-    return documents.filter(doc => doc.documentType === 'invoice' || !linkedQuotes.has(doc.id));
+    return withoutLinkedQuotes(this.invoicesData.invoiceDetails().filter(doc => doc.customerId === customerId));
   });
   readonly vehicleDrafts = signal<CustomerVehicle[]>([]);
   readonly selectedVehicleId = signal('');
@@ -420,29 +433,21 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
 
   filteredCustomerInvoices(): InvoiceCard[] {
     const filter = this.docsFilter();
-    const docs = this.customerInvoices();
+    const docs = withoutLinkedQuotes(this.customerInvoices());
     if (filter === 'all') return docs;
-    if (filter === 'open') {
-      return docs.filter(doc =>
-        doc.stage === 'draft'
-        || doc.stage === 'sent'
-        || (doc.documentType === 'quote' && doc.stage === 'accepted')
-      );
-    }
+    if (filter === 'open') return docs.filter(doc => this.isOpenCustomerDocument(doc));
     if (filter === 'paid') {
-      return docs.filter(doc => doc.documentType === 'invoice' && doc.stage === 'accepted');
+      return docs.filter(doc => doc.documentType === 'invoice' && (doc.stage === 'accepted' || doc.stage === 'completed'));
     }
     return docs.filter(doc => doc.stage === 'canceled' || doc.stage === 'declined' || doc.stage === 'expired');
   }
 
   invoiceAttentionCount(): number {
-    return this.customerInvoices()
-      .filter(invoice =>
-        invoice.stage === 'draft'
-        || invoice.stage === 'sent'
-        || (invoice.documentType === 'quote' && invoice.stage === 'accepted')
-      )
-      .length;
+    return withoutLinkedQuotes(this.customerInvoices()).filter(doc => this.isOpenCustomerDocument(doc)).length;
+  }
+
+  private isOpenCustomerDocument(doc: InvoiceCard): boolean {
+    return doc.stage === 'draft' || doc.stage === 'sent' || (doc.documentType === 'quote' && doc.stage === 'accepted');
   }
 
   refundableInvoices(): InvoiceCard[] {
@@ -580,7 +585,15 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
 
     this.routeSub = this.route.paramMap.subscribe(params => {
       const id = params.get('id');
-      if (id !== this.customerId()) this.closeCustomerPortal();
+      if (id !== this.customerId()) {
+        this.closeCustomerPortal();
+        this.closeSmsConsent();
+        this.smsConsent.set(null);
+        this.smsConsentSaving.set(false);
+        this.smsConsentLoading.set(false);
+        this.smsConsentLoadError.set('');
+        this.consentRequest++;
+      }
       const snapshotTab = (this.route.snapshot.queryParamMap.get('tab') || '').toLowerCase();
       const requestedTab = this.normalizeTab(snapshotTab);
       this.resetTabActivityDismissals(requestedTab || this.activeTab());
@@ -2140,6 +2153,88 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     this.showSecondaryPhone = true;
   }
 
+  smsConsentStatusLabel(status: CustomerSmsConsent['status']): string {
+    switch (status) {
+      case 'opted-in': return 'Consent recorded';
+      case 'opted-out': return 'Opted out';
+      case 'pending-confirmation': return 'Confirmation pending';
+      case 'unavailable': return 'Consent linked to another customer';
+      default: return 'Not recorded';
+    }
+  }
+
+  matchesSavedConsentPhone(): boolean {
+    const consent = this.smsConsent();
+    return !!consent && !!consent.phone && consent.customerId === this.customerId()
+      && consent.phone === normalizePhoneToE164(this.phone);
+  }
+
+  canRecordSmsConsent(): boolean {
+    const status = this.smsConsent()?.status;
+    return this.matchesSavedConsentPhone() && (status === 'not-recorded' || status === 'pending-confirmation')
+      && !this.saving() && !this.smsConsentSaving() && !this.smsConsentLoading();
+  }
+
+  async refreshSmsConsent(): Promise<void> {
+    const id = this.customerId();
+    if (!id || !normalizePhoneToE164(this.phone)) return;
+    const tenant = this.tenantContext.tenantId();
+    const request = ++this.consentRequest;
+    const active = () => request === this.consentRequest && id === this.customerId() && tenant === this.tenantContext.tenantId();
+    this.smsConsentLoading.set(true);
+    this.smsConsentLoadError.set('');
+    try {
+      const consent = await firstValueFrom(this.smsApi.getCustomerConsent(id));
+      if (active()) this.smsConsent.set(consent?.ok ? consent : null);
+    } catch (error) {
+      if (active()) {
+        this.smsConsent.set(null);
+        this.smsConsentLoadError.set(this.extractError(error, 'Could not load SMS consent.'));
+      }
+    } finally {
+      if (active()) this.smsConsentLoading.set(false);
+    }
+  }
+
+  openSmsConsent(): void {
+    if (!this.canRecordSmsConsent()) return;
+    this.smsConsentMethod.set('');
+    this.smsConsentReference.set('');
+    this.smsConsentAttested.set(false);
+    this.smsConsentSaveError.set('');
+    this.smsConsentOpen.set(true);
+  }
+
+  closeSmsConsent(): void {
+    this.smsConsentOpen.set(false);
+  }
+
+  async recordSmsConsent(): Promise<void> {
+    const consent = this.smsConsent();
+    const method = this.smsConsentMethod();
+    const reference = this.smsConsentReference().trim();
+    if (!consent || !method || !reference || !this.smsConsentAttested() || !this.canRecordSmsConsent()) return;
+    const tenant = this.tenantContext.tenantId();
+    const active = () => consent.customerId === this.customerId() && tenant === this.tenantContext.tenantId();
+    this.smsConsentSaving.set(true);
+    this.smsConsentSaveError.set('');
+    try {
+      const recorded = await firstValueFrom(this.smsApi.recordCustomerConsent({
+        customerId: consent.customerId, phone: consent.phone, consentMethod: method, reference, attested: true
+      }));
+      if (!active()) return;
+      this.smsConsent.set(recorded);
+      this.closeSmsConsent();
+    } catch (error) {
+      if (active()) {
+        this.smsConsentSaveError.set(this.extractError(error, 'Could not record SMS consent.'));
+        void this.refreshSmsConsent();
+      }
+    } finally {
+      if (active()) this.smsConsentSaving.set(false);
+    }
+  }
+
   addSecondaryEmail(): void {
     this.showSecondaryEmail = true;
   }
@@ -2170,6 +2265,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
             return;
           }
           this.fillForm(customer);
+          if (this.customerId() === id) void this.refreshSmsConsent();
           this.loadVehicleMileage();
           this.notificationsApi.acknowledgeView([{ type: 'customer', id: customer.id }]);
           this.loadDuplicateMatchesForCurrent();
@@ -2810,6 +2906,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     this.vehicleDrafts.set(payload.vehicles || this.currentVehicles());
     this.primaryVehicleId.set(payload.primaryVehicleId || payload.vehicles?.[0]?.id || '');
     this.captureInitialSnapshot();
+    void this.refreshSmsConsent();
     return savedId;
   }
 

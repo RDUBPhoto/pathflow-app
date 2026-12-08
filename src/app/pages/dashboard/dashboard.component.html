@@ -40,9 +40,7 @@
   @if (documentSyncError()) {
     <div class="board-load-error" role="alert">{{ documentSyncError() }}</div>
   }
-  @if (showPartsRequestAlerts) {
-    <app-parts-request-alerts></app-parts-request-alerts>
-  }
+  <app-parts-request-alerts></app-parts-request-alerts>
   <div class="board">
     <div class="lanes">
 
@@ -304,8 +302,13 @@
                       @if (jobBalanceLabel(it)) {
                         <span>{{ jobBalanceLabel(it) }}</span>
                       }
+                      @if (pickupBillingForCard(it); as billing) {
+                        <button class="btn ui-button btn-primary btn-sm" type="button" [disabled]="!!pickingUpJob()" (click)="collectPickupPayment(it, $event)">
+                          {{ billing.due > 0 ? 'Collect payment' : 'Add final labor' }}
+                        </button>
+                      }
                       @if (!it.pickedUpAt) {
-                        <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="markJobPickedUp(it, $event)">
+                        <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="!!pickingUpJob()" (click)="markJobPickedUp(it, $event)">
                           Mark picked up
                         </button>
                       }
@@ -628,7 +631,11 @@
         </div>
         <footer class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" (click)="completionBillingPrompt.set(null)">Not now</button>
-          <button type="button" class="btn btn-primary" (click)="reviewCompletionInvoice()">Open invoice</button>
+          <button type="button" class="btn" [class.btn-outline-secondary]="prompt.due > 0" [class.btn-primary]="!prompt.due"
+            (click)="reviewCompletionInvoice()">Open invoice</button>
+          @if (prompt.due > 0) {
+            <button type="button" class="btn btn-primary" (click)="collectCompletionPayment()">Collect payment</button>
+          }
         </footer>
       }
     </ng-template>

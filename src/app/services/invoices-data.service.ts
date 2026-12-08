@@ -1,8 +1,9 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { firstValueFrom, timeout } from 'rxjs';
+import { firstValueFrom, of, timeout } from 'rxjs';
 import { TenantContextService } from './tenant-context.service';
 import { AuthService } from '../auth/auth.service';
+import type { TimelineDelivery } from '../utils/document-timeline';
 
 export type InvoiceStage = 'draft' | 'sent' | 'accepted' | 'completed' | 'declined' | 'canceled' | 'expired';
 export type InvoiceBoardStage = Exclude<InvoiceStage, 'expired' | 'canceled'> | 'completed';
@@ -12,6 +13,7 @@ export type InvoicePartStatus = 'out-of-stock' | 'in-stock' | 'ordered' | 'backo
 
 export type InvoiceCard = {
   id: string;
+  sourceQuoteId?: string;
   documentType: InvoiceDocumentType;
   jobNumber?: string;
   customerId?: string;
@@ -61,6 +63,9 @@ export type InvoiceTimelineEntry = {
   createdBy?: string;
   createdById?: string;
   actorType?: InvoiceTimelineActorType;
+  kind?: 'payment-error' | 'payment-pending' | 'payment-received' | 'quote-accepted' | 'quote-declined';
+  deliveryLabel?: string;
+  deliveries?: TimelineDelivery[];
 };
 
 export type InvoicePaymentTransaction = {
@@ -777,7 +782,8 @@ export class InvoicesDataService {
       const previousStage = existing.stage;
       const nextStage = incoming.stage;
       const timeline = this.mergeTimeline(existing.timeline, incoming.timeline);
-      if (previousStage !== nextStage) {
+      if (previousStage !== nextStage && !(nextStage === 'sent' && incoming.timeline.some(entry =>
+        entry.deliveries?.some(item => item.sent) && !existing.timeline.some(prior => prior.id === entry.id)))) {
         timeline.push(this.createTimelineEntry(
           `timeline-${incoming.id}-${Date.now()}`,
           nowIso,
@@ -802,6 +808,12 @@ export class InvoicesDataService {
     });
 
     return this.getInvoiceById(incoming.id || incoming.invoiceNumber) || this.cloneInvoice(this.normalizeInvoice(incoming));
+  }
+
+  appendTimelineEntry(id: string, entry: InvoiceTimelineEntry): void {
+    this.updateState(current => current.map(doc => doc.id === id ? {
+      ...doc, timeline: this.mergeTimeline(doc.timeline, [entry])
+    } : doc));
   }
 
   setStage(id: string, stage: InvoiceStage, note?: string, actorType?: InvoiceTimelineActorType): InvoiceDetail | null {
@@ -1132,7 +1144,7 @@ export class InvoicesDataService {
       const invoiceEmail = this.normalize(invoice.customerEmail);
       const invoiceName = this.normalize(invoice.customerName);
 
-      if (id && invoiceId && id === invoiceId) return true;
+      if (id && invoiceId) return id === invoiceId;
       if (email && invoiceEmail && email === invoiceEmail) return true;
       if (name && invoiceName && name === invoiceName) return true;
       return false;
@@ -1293,6 +1305,7 @@ export class InvoicesDataService {
   private toCard(invoice: InvoiceDetail): InvoiceCard {
     return {
       id: invoice.id,
+      sourceQuoteId: this.safeText(invoice.sourceQuoteId) || undefined,
       documentType: invoice.documentType,
       jobNumber: this.safeText(invoice.jobNumber) || undefined,
       customerId: this.safeText(invoice.customerId) || undefined,
@@ -1453,6 +1466,15 @@ export class InvoicesDataService {
         message: this.safeText(entry.message),
         createdBy: this.safeText(entry.createdBy),
         createdById: this.safeText(entry.createdById),
+        kind: entry.kind,
+        deliveryLabel: this.safeText(entry.deliveryLabel) || undefined,
+        deliveries: Array.isArray(entry.deliveries) ? entry.deliveries.filter(item =>
+          item && (item.channel === 'email' || item.channel === 'sms') && typeof item.sent === 'boolean'
+        ).map(item => ({
+          channel: item.channel, sent: item.sent,
+          reason: this.safeText(item.reason).slice(0, 240) || undefined,
+          smsId: this.safeText(item.smsId).slice(0, 128) || undefined
+        })) : undefined,
         actorType: this.normalizeTimelineActorType(entry.actorType, this.safeText(entry.message))
       }))
       .filter(entry => !!entry.message);
@@ -1595,7 +1617,7 @@ export class InvoicesDataService {
     return {
       ...invoice,
       lineItems: invoice.lineItems.map(line => ({ ...line })),
-      timeline: invoice.timeline.map(entry => ({ ...entry })),
+      timeline: invoice.timeline.map(entry => ({ ...entry, deliveries: entry.deliveries?.map(item => ({ ...item })) })),
       paymentTransactions: (invoice.paymentTransactions || []).map(item => ({ ...item })),
       refundTransactions: (invoice.refundTransactions || []).map(item => ({ ...item }))
     };
@@ -1657,6 +1679,13 @@ export class InvoicesDataService {
 
   refreshSharedDocuments(): Promise<void> {
     return this.syncDocuments(this.storageTenantId());
+  }
+
+  getFailedDocumentTexts(id: string) {
+    return this.http?.get<{ failedTexts: Array<{ id: string; reason: string }> }>('/api/service-documents', {
+      headers: { 'x-skip-action-toast': '1' },
+      params: { timelineDocumentId: id }
+    }) ?? of({ failedTexts: [] });
   }
 
   private async syncDocuments(tenant: string): Promise<void> {

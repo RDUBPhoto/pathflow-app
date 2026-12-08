@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { map } from 'rxjs';
+import { catchError, forkJoin, map, of } from 'rxjs';
+import { environment } from '../../../environments/environment';
 import { PreviewPart, PreviewRequest, PreviewRole, RequestJob, Urgency, previewInvoice } from './parts-requests-preview.model';
 
 export type InvoiceSummary = { job: RequestJob; invoice: ReturnType<typeof previewInvoice> };
@@ -14,7 +15,15 @@ export type JobAppointment = {
 };
 export type PortalWorkOrder = RequestJob & {
   stage: string; closed: boolean; next?: JobAppointment; appointments: JobAppointment[]; timeZone: string;
+  completedAt?: string; pickedUpAt?: string;
 };
+type JobLine = { description: string; sku: string; quantity: number };
+export type JobWorkfile = {
+  parts: JobLine[]; labor: JobLine[]; estimates: JobLine[];
+  photos: { id: string; name: string; uploadedAt: string }[];
+  requests: PreviewRequest[]; canRequest: boolean;
+};
+export type RequestedJobPart = { description: string; sku: string; quantity: number | null };
 export type ShopRequestsState = {
   role: PreviewRole;
   foremanLimit: number;
@@ -61,11 +70,17 @@ export class PartsRequestsApiService {
   }
 
   getAlerts() {
-    return this.http.get<PartsRequestAlerts>(this.endpoint, { params: { scope: 'alerts' } });
+    const manual = this.http.get<PartsRequestAlerts>(this.jobPortalEndpoint, { params: { scope: 'part-request-alerts' }, headers: this.headers() });
+    if (!environment.features.demoTools) return manual;
+    return forkJoin([manual, this.http.get<PartsRequestAlerts>(this.endpoint, { params: { scope: 'alerts' } })]
+      .map(source => source.pipe(catchError(() => of({ approvals: [], denials: [] })))))
+      .pipe(map(([real, demo]) => ({ approvals: [...real.approvals, ...demo.approvals], denials: [...real.denials, ...demo.denials] })));
   }
 
-  acknowledgeDenial(id: string) {
-    return this.http.post<{ ok: boolean }>(this.endpoint, { op: 'acknowledge-denial', id }, {
+  acknowledgeDenial(id: string, manual = false) {
+    return this.http.post<{ ok: boolean }>(manual ? this.jobPortalEndpoint : this.endpoint, {
+      op: manual ? 'ack-part-request-denial' : 'acknowledge-denial', id
+    }, {
       headers: { 'x-skip-action-toast': '1' }
     });
   }
@@ -74,8 +89,31 @@ export class PartsRequestsApiService {
     return this.post({ ...data, op: 'create' }, shop);
   }
 
-  review(id: string, approve: boolean, note: string, shop?: string) {
-    return this.post({ op: 'review', id, decision: approve ? 'approve' : 'deny', note }, shop);
+  review(id: string, approve: boolean, note: string, shop?: string, manual = false) {
+    const decision = approve ? 'approve' : 'deny';
+    return manual
+      ? this.http.post<PreviewRequest>(this.jobPortalEndpoint, { op: 'review-part-request', id, decision, note }, { headers: this.headers(shop) })
+      : this.post({ op: 'review', id, decision, note }, shop);
+  }
+
+  getWorkfile(jobId: string, shop?: string) {
+    return this.http.get<JobWorkfile>(this.jobPortalEndpoint, { params: { jobId }, headers: this.headers(shop) });
+  }
+
+  myJobPartRequests(shop?: string) {
+    return this.http.get<PreviewRequest[]>(this.jobPortalEndpoint, { params: { scope: 'my-part-requests' }, headers: this.headers(shop) });
+  }
+
+  requestJobParts(data: { id: string; jobId: string; lines: RequestedJobPart[]; urgency: Urgency; note: string }, shop?: string) {
+    return this.http.post<PreviewRequest>(this.jobPortalEndpoint, { ...data, op: 'request-parts' }, { headers: this.headers(shop) });
+  }
+
+  jobPhotoUrl(jobId: string, photoId: string, shop: string): string {
+    return this.jobPortalEndpoint + '?' + new URLSearchParams({ jobId, photoId, tenantId: shop });
+  }
+
+  getJobPhoto(jobId: string, photoId: string, shop: string) {
+    return this.http.get(this.jobPhotoUrl(jobId, photoId, shop), { responseType: 'blob', headers: this.headers(shop) });
   }
 
   syncInvoice(id: string) {

@@ -1,5 +1,5 @@
 const { SmsClient } = require("@azure/communication-sms");
-const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
+const { TableClient, entityWriteTimestamp, isSqlBackendEnabled } = require("../_shared/table-client");
 const { createHash, randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
@@ -12,6 +12,7 @@ const SETTINGS_TABLE = "appsettings";
 const BUSINESS_PROFILE_KEY = "business.profile";
 const LOOKUP_PARTITION = "lookup";
 const SENDER_DEFAULT_ROW_KEY = "default";
+const STAFF_CONSENT_SOURCE = "staff-recorded";
 
 function asString(value) {
   return value == null ? "" : String(value).trim();
@@ -133,7 +134,7 @@ function inboundKeywordCategory(message) {
   if (["START", "UNSTOP", "YES", "Y"].includes(keyword)) {
     return { category: "opt-in", keyword };
   }
-  if (["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"].includes(keyword)) {
+  if (["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPT OUT"].includes(keyword)) {
     return { category: "opt-out", keyword };
   }
   if (keyword === "HELP") {
@@ -864,24 +865,122 @@ async function getPhoneConsent(consentsClient, tenantId, phone) {
   if (!rowKey) return null;
   try {
     return await consentsClient.getEntity(tenantId, rowKey);
-  } catch (_) {
+  } catch (error) {
+    if (error.statusCode !== 404) throw error;
     return null;
   }
 }
 
+function customerOptedIn(customer, consent) {
+  if (!customer || isOptedOutStatus(customer.smsConsentStatus) || isOptedOutStatus(consent?.status)) return false;
+  if (consent?.source === STAFF_CONSENT_SOURCE) {
+    return consent.customerId === customer.id && normalizeE164(consent.phoneE164) === normalizeE164(customer.phone)
+      && isOptedInStatus(consent.status);
+  }
+  return customer.smsConsentSource !== STAFF_CONSENT_SOURCE && isOptedInStatus(customer.smsConsentStatus);
+}
+
+function consentDetails(customer, phone, consent) {
+  const optedOut = isOptedOutStatus(consent?.status) || isOptedOutStatus(customer.smsConsentStatus);
+  const owned = !consent?.customerId || consent.customerId === customer.id;
+  const optedIn = owned && customerOptedIn(customer, consent);
+  return {
+    ok: true, customerId: customer.id, phone,
+    status: optedOut ? "opted-out" : !owned ? "unavailable" : optedIn ? "opted-in"
+      : [consent?.status, customer.smsConsentStatus].includes("pending-confirmation") ? "pending-confirmation" : "not-recorded",
+    confirmedAt: optedIn ? asString(consent?.confirmedAt || customer.smsConsentConfirmedAt) : "",
+    recordedBy: optedIn && consent?.source === STAFF_CONSENT_SOURCE ? asString(consent.recordedBy) : "",
+    method: optedIn && consent?.source === STAFF_CONSENT_SOURCE ? asString(consent.consentMethod) : ""
+  };
+}
+
+async function phoneBelongsOnlyToCustomer(customers, tenantId, customer) {
+  const filter = `PartitionKey eq '${escapedFilterValue(tenantId)}'`;
+  for await (const other of customers.listEntities({ queryOptions: { filter } })) {
+    if (other.rowKey !== customer.id && [other.phone, other.mobile].some(value => phoneLookupKey(value) === customer.phoneKey)) return false;
+  }
+  return true;
+}
+
+async function manageCustomerConsent(context, { tenantId, customers, consents, principal, customerId, phone, body, record }) {
+  const customer = await findCustomerById(customers, tenantId, customerId);
+  if (!customer) {
+    context.res = json(404, { error: "Customer not found." });
+    return;
+  }
+  const savedPhone = normalizeE164(customer.phone);
+  if (!savedPhone || !customer.phoneKey || (record && normalizeE164(phone) !== savedPhone)) {
+    context.res = json(409, { error: "Save the customer's current primary phone before recording consent." });
+    return;
+  }
+  const consent = await getPhoneConsent(consents, tenantId, savedPhone);
+  const details = consentDetails(customer, savedPhone, consent);
+  if (!record) {
+    context.res = json(200, details);
+    return;
+  }
+  const method = asString(body.consentMethod);
+  const reference = asString(body.reference);
+  if (body.attested !== true || !["signed-form", "online-form", "in-person-or-phone", "other"].includes(method)
+      || !reference || reference.length > 300) {
+    context.res = json(400, { error: "Confirm the customer agreed and record how consent was obtained." });
+    return;
+  }
+  if (details.status === "opted-out") {
+    context.res = json(409, { error: "This number has opted out. The customer must text START to subscribe again." });
+    return;
+  }
+  if (!await phoneBelongsOnlyToCustomer(customers, tenantId, customer)) {
+    context.res = json(409, { error: "This phone is shared by multiple customer records. Resolve the duplicate before recording consent." });
+    return;
+  }
+  if (details.status === "unavailable") {
+    context.res = json(409, { error: "This phone's consent record belongs to a different customer." });
+    return;
+  }
+  if (details.status === "opted-in") {
+    context.res = json(200, details);
+    return;
+  }
+  const now = new Date().toISOString();
+  const rowKey = phoneConsentRowKey(savedPhone);
+  const row = {
+    ...consent, partitionKey: tenantId, rowKey, phoneE164: savedPhone, phoneKey: customer.phoneKey,
+    status: "opted-in", source: STAFF_CONSENT_SOURCE, customerId: customer.id, consentMethod: method,
+    consentReference: reference, recordedBy: asString(principal.email || principal.userId),
+    confirmedAt: now, updatedAt: now, revision: randomUUID()
+  };
+  delete row.etag;
+  delete row.timestamp;
+  try {
+    if (!consent) await consents.createEntity(row);
+    else if (typeof consents.replaceIfRevision === "function") {
+      if (!await consents.replaceIfRevision(row, consent.revision, entityWriteTimestamp(consent))) {
+        throw Object.assign(new Error("Consent changed"), { statusCode: 412 });
+      }
+    } else {
+      await consents.updateEntity(row, "Replace", { etag: consent.etag });
+    }
+  } catch (error) {
+    if (![409, 412].includes(error.statusCode)) throw error;
+    context.res = json(409, { error: "SMS consent changed while you were recording it. Refresh and check the latest status." });
+    return;
+  }
+  context.res = json(200, consentDetails(customer, savedPhone, row));
+}
+
 async function reconcileCustomerPhoneConsent(consentsClient, tenantId, phone, customer) {
-  if (!customer || !customer.id || !isOptedInStatus(customer.smsConsentStatus)) return;
+  if (!customer || !customer.id || customer.smsConsentSource === STAFF_CONSENT_SOURCE || !isOptedInStatus(customer.smsConsentStatus)) return;
   const rowKey = phoneConsentRowKey(phone || customer.phone);
   const phoneE164 = normalizeE164(phone || customer.phone);
   if (!rowKey || !phoneE164) return;
 
   const existing = await getPhoneConsent(consentsClient, tenantId, phoneE164);
-  if (existing && isOptedOutStatus(existing.status)) return;
-  if (existing && isOptedInStatus(existing.status)) return;
+  if (existing) return;
 
   const when = asString(customer.smsConsentConfirmedAt || customer.smsConsentUpdatedAt) || new Date().toISOString();
-  await consentsClient.upsertEntity(
-    {
+  try {
+    await consentsClient.createEntity({
       partitionKey: tenantId,
       rowKey,
       phoneE164,
@@ -893,9 +992,10 @@ async function reconcileCustomerPhoneConsent(consentsClient, tenantId, phone, cu
       customerName: asString(customer.name),
       source: asString(customer.smsConsentSource) || "customer-record",
       updatedAt: new Date().toISOString()
-    },
-    "Merge"
-  );
+    });
+  } catch (error) {
+    if (error.statusCode !== 409) throw error;
+  }
 }
 
 async function hydrateMessagesWithCustomerData(customersClient, tenantId, messages) {
@@ -1732,6 +1832,12 @@ module.exports = async function (context, req) {
   const tenantId = resolveTenantId(req, body);
 
   try {
+    if ((method === "GET" && scope === "customer-consent") || (method === "POST" && op === "record-customer-consent")) {
+      const [customers, consents] = await Promise.all([getCustomersTableClient(), getSmsConsentsTableClient()]);
+      await manageCustomerConsent(context, { tenantId, customers, consents, principal, record: method === "POST",
+        customerId: method === "POST" ? body.customerId : queryParam(req, "customerId"), phone: body.phone, body });
+      return;
+    }
     const smsTable = await getSmsTableClient();
     const senderTable = await getSenderTableClient();
     const customersTable = await getCustomersTableClient();
@@ -2001,10 +2107,18 @@ async function sendOutboundSms(context, {
     }
 
     const requestedCustomerRecord = customerId ? await findCustomerById(customersTable, tenantId, customerId) : null;
-    const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to, requireUniquePhone);
+    const consent = await getPhoneConsent(consentsTable, tenantId, to);
+    const mustBeUnique = requireUniquePhone || (requireOptIn && consent?.source === STAFF_CONSENT_SOURCE);
+    const phoneCustomerRecord = await findCustomerByPhone(customersTable, tenantId, to, mustBeUnique);
+    if (isOptedOutStatus(consent?.status) || isOptedOutStatus(phoneCustomerRecord?.smsConsentStatus) ||
+        (requestedCustomerRecord?.phoneKey === phoneLookupKey(to) && isOptedOutStatus(requestedCustomerRecord.smsConsentStatus))) {
+      context.res = json(403, { error: "This number has opted out of SMS updates." });
+      return;
+    }
     if (requireOptIn) {
-      if (requireUniquePhone && !phoneCustomerRecord) {
-        context.res = json(409, { error: "The phone must belong to just this customer before a portal link can be sent." });
+      if (mustBeUnique && (!phoneCustomerRecord || (consent?.source === STAFF_CONSENT_SOURCE &&
+          !await phoneBelongsOnlyToCustomer(customersTable, tenantId, phoneCustomerRecord)))) {
+        context.res = json(409, { error: "The phone must belong to just this customer before SMS can be sent." });
         return;
       }
       if (!requestedCustomerRecord || phoneLookupKey(requestedCustomerRecord.phone) !== phoneLookupKey(to) ||
@@ -2012,10 +2126,7 @@ async function sendOutboundSms(context, {
         context.res = json(409, { error: "The phone no longer matches this customer." });
         return;
       }
-      let consent;
-      try { consent = await consentsTable.getEntity(tenantId, phoneConsentRowKey(to)); }
-      catch (error) { if (error.statusCode !== 404) throw error; }
-      if (!isOptedInStatus(requestedCustomerRecord.smsConsentStatus) || isOptedOutStatus(consent?.status) ||
+      if (!customerOptedIn(requestedCustomerRecord, consent) ||
           (requireUniquePhone && consent?.customerId && consent.customerId !== customerId)) {
         context.res = json(403, { error: "The customer has not opted in to SMS updates." });
         return;
@@ -2113,7 +2224,8 @@ async function sendOutboundSms(context, {
       messageId: providerMessageId || null,
       id: saved.id,
       createdAt: saved.createdAt,
-      deliveryStatus: saved.deliveryStatus
+      deliveryStatus: saved.deliveryStatus,
+      ...(saved.deliveryStatus === "failed" ? { error: (providerErrorMessage || providerErrorCode).slice(0, 240) } : {})
     });
 }
 

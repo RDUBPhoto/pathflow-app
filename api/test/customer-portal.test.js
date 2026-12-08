@@ -149,6 +149,59 @@ test('public portal paperwork uses published snapshots and excludes unrelated re
   assert.doesNotMatch(JSON.stringify(summary), /PRIVATE|999/);
 });
 
+test("a full return preserves the original payment and counts matching return records only once", async t => {
+  const tenant = "portal-return-test";
+  const refundDate = "2026-11-20T18:00:00Z";
+  const postedReturn = { id: "returned-payment", provider: "paylynx", operation: "refund", amount: 159.07,
+    transactionId: "refund-reference", originalTransactionId: "original-charge", createdAt: refundDate,
+    creditInvoice: true, reason: "PRIVATE STAFF REASON", recordedBy: "private-staff@example.test" };
+  t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
+    async createTable() {},
+    async getEntity() { throw Object.assign(new Error("Not found"), { statusCode: 404 }); },
+    async *listEntities({ queryOptions }) {
+      assert.match(queryOptions.filter, /PartitionKey eq 'portal-return-test'/);
+      if (name === "paymentledger") assert.match(queryOptions.filter, /invoiceId eq 'invoice-1'/);
+    }
+  }));
+  const visit = { status: "read-only", expiresAt: "2026-12-10T18:00:00Z",
+    invoiceDoc: { id: "invoice-1", documentType: "invoice", stage: "completed", customerId: "customer-1",
+      invoiceNumber: "INV-1", total: 0, paidAmount: 0, returnCreditAmount: 159.07, refundTransactions: [postedReturn] },
+    invoice: { snapshotUpdatedAt: paid, amount: 0, paidAmount: 0, returnCreditAmount: 159.07, paymentRevision: "return-revision",
+      paidAt: paid, paymentAmount: 159.07, paymentProvider: "paylynx", paymentTransactionId: "original-charge",
+      reversalHistoryJson: JSON.stringify([postedReturn]) }
+  };
+  const expected = [
+    { kind: "Payment", amount: 159.07, reference: "original-charge", date: paid, method: "Card" },
+    { kind: "Refund", amount: 159.07, reference: "refund-reference", date: refundDate, invoiceCredit: 159.07 }
+  ];
+  const summary = await publicSummary(tenant, visit);
+  assert.deepEqual(summary.payments, expected);
+  assert.equal(summary.invoice.balance, 0);
+  assert.equal(summary.invoice.returnCredit, 159.07);
+  assert.doesNotMatch(JSON.stringify(summary), /PRIVATE|private-staff/);
+  const savedOnly = await publicSummary(tenant, { ...visit, invoice: { ...visit.invoice, reversalHistoryJson: "" } });
+  assert.deepEqual(savedOnly.payments, expected);
+});
+
+test("a cash snapshot without a reference does not duplicate the ledger receipt", async t => {
+  t.mock.method(TableClient, "fromConnectionString", (_, name) => ({
+    async createTable() {},
+    async getEntity() { throw Object.assign(new Error("Not found"), { statusCode: 404 }); },
+    async *listEntities() {
+      if (name !== "paymentledger") return;
+      yield { rowKey: "first", invoiceId: "invoice-1", amount: 25, paidAt: pickup, provider: "manual", paymentMethod: "cash" };
+      yield { rowKey: "second", invoiceId: "invoice-1", amount: 25, paidAt: paid, provider: "manual", paymentMethod: "cash" };
+    }
+  }));
+  const summary = await publicSummary("portal-cash-test", {
+    status: "active", expiresAt: "",
+    invoiceDoc: { id: "invoice-1", documentType: "invoice", stage: "accepted", total: 50, paidAmount: 50 },
+    invoice: { paidAt: paid, paymentAmount: 25, paidAmount: 50, paymentProvider: "manual", paymentMethod: "cash" }
+  });
+  assert.deepEqual(summary.payments.map(({ date, amount, method }) => [date, amount, method]),
+    [[pickup, 25, "Cash"], [paid, 25, "Cash"]]);
+});
+
 test("the customer portal only returns a managed logo from its own location", async t => {
   const tenant = "portal-logo-test";
   const proxy = "/api/brandingUpload?blob=portal-logo-test%2Fshop.png";

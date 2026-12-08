@@ -98,15 +98,15 @@ export class PartsRequestAlertsComponent {
     this.saving.set(true);
     this.error.set('');
     const response: Observable<{ ok: boolean } | PreviewRequest> = action === 'acknowledge'
-      ? this.api.acknowledgeDenial(String(entry.id))
-      : this.api.review(String(entry.id), action === 'approve', note);
+      ? this.api.acknowledgeDenial(String(entry.id), entry.manual)
+      : this.api.review(String(entry.id), action === 'approve', note, undefined, entry.manual);
     response.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         if (scope !== this.scope()) return;
         this.alerts.update(alerts => ({
           ...alerts, [review.kind]: alerts[review.kind].filter(request => request.id !== entry.id)
         }));
-        this.announcement.set(action === 'approve' ? 'Parts request approved.'
+        this.announcement.set(action === 'approve' ? (entry.manual ? 'Parts request approved for ordering.' : 'Parts request approved.')
           : action === 'deny' ? 'Parts request denied. The reason was sent to the requester.' : 'Denial marked read.');
         if (action === 'approve' && 'invoiceSynced' in result && (!result.invoiceSynced || !result.purchaseOrderId)) {
           this.followUp.set('Request approved. The order needs follow-up.');

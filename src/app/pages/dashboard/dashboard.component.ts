@@ -33,11 +33,11 @@ import { AuthService } from '../../auth/auth.service';
 import { isExpiredCompletedCard } from './completed-card-visibility';
 import { customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
 import { DEFAULT_SHOP_TIME_ZONE, formatShopAppointment, shopTimeMillis } from '../../utils/shop-time';
-import { environment } from '../../../environments/environment';
 
 type ColorOpt = { label: string; hex: string };
 type OnboardingStep = { selector: string; title: string; body: string };
 type CompletionBillingPrompt = { invoiceId: string; invoiceNumber: string; customerName: string; due: number; laborEstimate: number; partsDue: number };
+type PickupBilling = { invoiceId: string; due: number; needsLabor: boolean };
 const LANE_COLORS_SETTING_KEY = 'dashboard.laneColors';
 const DASHBOARD_ONBOARDING_KEY = 'dashboard.onboarding.v1.completed';
 const DASHBOARD_SEEN_LEADS_KEY = 'dashboard.leads.seen.v1';
@@ -67,7 +67,6 @@ const DASHBOARD_LOAD_TIMEOUT_MS = 25000;
   styleUrls: ['./dashboard.component.scss']
 })
 export default class DashboardComponent implements OnDestroy {
-  readonly showPartsRequestAlerts = environment.features.demoTools;
   lanes = signal<Lane[]>([]);
   laneIds = computed(() => this.lanes().map(l => l.id));
   items = signal<Record<string, WorkItem[]>>({});
@@ -116,6 +115,7 @@ export default class DashboardComponent implements OnDestroy {
   scheduleModalWorkItemId = signal<string | null>(null);
   readonly scheduleBalancePrompt = signal<{ invoiceId: string; invoiceNumber: string; due: number; proceed: () => void } | null>(null);
   readonly completionBillingPrompt = signal<CompletionBillingPrompt | null>(null);
+  readonly pickingUpJob = signal('');
   private destroyed = false;
   phoneInquiry = signal('');
   private pendingPhoneInquiry = '';
@@ -2418,7 +2418,14 @@ export default class DashboardComponent implements OnDestroy {
     const prompt = this.completionBillingPrompt();
     if (!prompt || !this.auth.hasAreaAccess('invoices')) return;
     this.completionBillingPrompt.set(null);
-    void this.router.navigate(['/invoices', prompt.invoiceId], { fragment: 'invoice-line-items' });
+    void this.router.navigate(['/invoices', prompt.invoiceId], { fragment: prompt.partsDue > 0 ? 'invoice-line-items' : 'invoice-labor' });
+  }
+
+  collectCompletionPayment(): void {
+    const prompt = this.completionBillingPrompt();
+    if (!prompt || !prompt.due || !this.auth.hasAreaAccess('invoices')) return;
+    this.completionBillingPrompt.set(null);
+    this.openInvoiceForCollection(prompt.invoiceId);
   }
 
   private matchedInvoicesForCard(it: WorkItem): InvoiceDetail[] {
@@ -2745,6 +2752,10 @@ export default class DashboardComponent implements OnDestroy {
     this.markLeadSeen(it, lane);
     const doc = this.finalInvoiceForCard(it);
     if (doc) {
+      if (isPartsThenLabor(doc) && !partsBalanceDue(doc) && !doc.lineItems.some(line => line.type === 'labor')) {
+        void this.router.navigate(['/invoices', doc.id], { fragment: 'invoice-labor' });
+        return;
+      }
       this.router.navigate(['/invoices', doc.id], invoiceBalanceDue(doc) > 0 ? {
         queryParams: { openSendModal: '1' }
       } : {});
@@ -2755,9 +2766,47 @@ export default class DashboardComponent implements OnDestroy {
 
   markJobPickedUp(item: WorkItem, event: Event): void {
     event.stopPropagation();
+    if (this.pickingUpJob() || item.pickedUpAt) return;
+    this.pickingUpJob.set(item.id);
+    const scope = this.authLoadSignature;
     this.itemsApi.update({ id: item.id, markPickedUp: true }).subscribe({
-      next: () => { this.status.set('Vehicle marked picked up.'); this.loadAll(); },
-      error: error => this.status.set(this.extractApiError(error, 'Could not mark vehicle picked up'))
+      next: () => {
+        this.pickingUpJob.set('');
+        if (this.destroyed || scope !== this.authLoadSignature) return;
+        this.status.set('Vehicle marked picked up.');
+        this.loadAll();
+        const billing = this.pickupBillingForCard(item);
+        if (billing) this.openInvoiceForCollection(billing.invoiceId, !billing.due && billing.needsLabor);
+      },
+      error: error => {
+        this.pickingUpJob.set('');
+        this.status.set(this.extractApiError(error, 'Could not mark vehicle picked up'));
+      }
+    });
+  }
+
+  pickupBillingForCard(item: WorkItem): PickupBilling | null {
+    if (!item.jobId || !item.completedAt || !this.auth.hasAreaAccess('invoices')) return null;
+    const reference = workItemDocumentRef(item);
+    const invoice = reference ? this.invoicesData.getInvoiceById(reference) : null;
+    if (!invoice || !invoice.customerId || item.customerId !== invoice.customerId ||
+        !(isIssuedInvoice(invoice) || (invoice.documentType === 'invoice' && invoice.stage === 'draft'))) return null;
+    const due = invoiceBalanceDue(invoice);
+    const needsLabor = isPartsThenLabor(invoice) && invoice.stage !== 'completed' && invoiceWorkCompletedTime(item, invoice) > 0 &&
+      !invoice.lineItems.some(line => line.type === 'labor');
+    return due || needsLabor ? { invoiceId: invoice.id, due, needsLabor } : null;
+  }
+
+  collectPickupPayment(item: WorkItem, event: Event): void {
+    event.stopPropagation();
+    const billing = this.pickupBillingForCard(item);
+    if (billing) this.openInvoiceForCollection(billing.invoiceId, !billing.due && billing.needsLabor);
+  }
+
+  private openInvoiceForCollection(invoiceId: string, afterLabor = false): void {
+    void this.router.navigate(['/invoices', invoiceId], {
+      queryParams: { openCollectPayment: afterLabor ? 'after-labor' : '1' },
+      fragment: afterLabor ? 'invoice-labor' : undefined
     });
   }
 
@@ -2766,7 +2815,7 @@ export default class DashboardComponent implements OnDestroy {
     if (!invoice) return '';
     if (isPartsThenLabor(invoice) && invoice.stage !== 'completed' && !partsBalanceDue(invoice) &&
         !invoice.lineItems.some(line => line.type === 'labor')) return 'Labor not yet billed';
-    const due = this.roundCurrency(Number(invoice.total || 0) - Number(invoice.paidAmount || 0));
+    const due = invoiceBalanceDue(invoice);
     return due > 0
       ? `Balance due ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(due)}`
       : 'Paid in full';
@@ -3849,7 +3898,7 @@ export default class DashboardComponent implements OnDestroy {
     const prompt = this.scheduleBalancePrompt();
     if (!prompt || !this.canCollectSchedulePayment()) return;
     this.scheduleBalancePrompt.set(null);
-    void this.router.navigate(['/invoices', prompt.invoiceId]);
+    this.openInvoiceForCollection(prompt.invoiceId);
   }
 
   openScheduleModal(customerId: string, workItemId: string | null = null, afterSave: (() => void) | null = null) {

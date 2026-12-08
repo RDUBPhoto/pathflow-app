@@ -411,9 +411,23 @@
   flex-wrap: wrap;
 }
 
+.line-items-card {
+  border-radius: 8px;
+}
+
+.section-note {
+  margin: 8px 0 0;
+  color: var(--app-text-muted);
+  font-size: 13px;
+}
+
+.labor-card {
+  scroll-margin-top: 12px;
+}
+
 .line-table-wrap {
   margin-top: 12px;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--app-border-subtle);
   overflow: auto;
 }
@@ -422,6 +436,14 @@
   width: 100%;
   border-collapse: collapse;
   min-width: 760px;
+}
+
+.labor-table {
+  min-width: 540px;
+}
+
+.line-table th:first-child {
+  width: 42%;
 }
 
 .line-table th,
@@ -436,7 +458,7 @@
   color: var(--app-text-muted);
   font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
   font-weight: 700;
 }
 
@@ -448,67 +470,6 @@
 .line-table .amount {
   white-space: nowrap;
   font-weight: 700;
-}
-
-.line-muted {
-  color: var(--app-text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.line-search {
-  position: relative;
-}
-
-.line-search-results {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  border: 1px solid var(--app-border-subtle);
-  border-radius: 10px;
-  background: var(--app-surface-bg);
-  max-height: 220px;
-  overflow-y: auto;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
-}
-
-.line-search-option {
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--app-border-subtle);
-  background: transparent;
-  color: var(--app-text);
-  text-align: left;
-  padding: 8px 10px;
-  display: grid;
-  gap: 2px;
-  cursor: pointer;
-}
-
-.line-search-option:last-child {
-  border-bottom: 0;
-}
-
-.line-search-option:hover {
-  background: var(--app-control-bg-hover);
-}
-
-.line-search-label {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.line-search-meta {
-  font-size: 11px;
-  color: var(--app-text-muted);
-}
-
-.line-search-empty {
-  padding: 10px;
-  font-size: 12px;
-  color: var(--app-text-muted);
 }
 
 .line-table .remove-cell {
@@ -527,6 +488,96 @@
   font-size: 13px;
   padding: 16px;
   text-align: center;
+}
+
+.labor-picker-content {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 0;
+}
+
+.labor-picker-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 8px;
+}
+
+.labor-picker-results li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.labor-picker-results li + li {
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.labor-picker-results li span {
+  display: block;
+  color: var(--app-text-muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+@media (max-width: 600px) {
+  .labor-table {
+    min-width: 0;
+  }
+
+  .labor-table thead {
+    display: none;
+  }
+
+  .labor-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 8px;
+    padding: 10px;
+    border-bottom: 1px solid var(--app-border-subtle);
+  }
+
+  .labor-table td {
+    background: none;
+    border: 0;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .labor-table td:first-child {
+    grid-column: 1 / 4;
+  }
+
+  .labor-table td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    color: var(--app-text-muted);
+    font-size: 11px;
+  }
+
+  .labor-table .amount {
+    align-self: end;
+    font-size: 12px;
+  }
+
+  .labor-table .remove-cell {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+    position: static;
+    width: auto;
+    background: none;
+  }
 }
 
 .part-picker-modal-content {
@@ -878,6 +929,19 @@
 .timeline-content.is-customer-entry {
   background: color-mix(in srgb, #2f7d52 18%, var(--app-control-bg) 82%);
   border-color: color-mix(in srgb, #47a373 38%, var(--app-border-subtle) 62%);
+}
+
+.timeline-content.is-error-entry {
+  background: color-mix(in srgb, #ef4444 10%, var(--app-control-bg));
+  border-color: color-mix(in srgb, #ef4444 65%, var(--app-border-subtle));
+}
+
+.timeline-error {
+  border-top: 1px solid var(--app-border-subtle);
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+  padding-top: 4px;
+  font-size: 12px;
 }
 
 .timeline-time {

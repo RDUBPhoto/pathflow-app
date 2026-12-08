@@ -92,7 +92,7 @@ export const routes: Routes = [
   {
     path: 'job-portal',
     title: 'Job Portal | Pathflow',
-    data: { connected: true, staffOnly: true },
+    data: { connected: true, staffOnly: true, jobsOnly: true },
     canActivate: [registeredGuard],
     loadComponent: () =>
       import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)

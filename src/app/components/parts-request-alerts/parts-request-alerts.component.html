@@ -49,12 +49,14 @@
           {{ request.job?.invoiceNumber }} @if (request.requester) { · {{ request.requester }} } · {{ request.urgency }}
         </p>
         <ul class="request-lines">
-          @for (line of request.lines; track line.part.sku) {
+          @for (line of request.lines; track $index) {
             <li><span>{{ line.quantity }} × {{ line.part.name }} <small class="text-secondary">{{ line.part.sku }}</small></span>
-              <span>{{ (line.part.unitCost * line.quantity) / 100 | currency }}</span></li>
+              @if (!request.manual) { <span>{{ (line.part.unitCost * line.quantity) / 100 | currency }}</span> }</li>
           }
         </ul>
-        <p class="request-total"><span>Parts cost</span><strong>{{ cost(request.lines) / 100 | currency }}</strong></p>
+        @if (!request.manual) {
+          <p class="request-total"><span>Parts cost</span><strong>{{ cost(request.lines) / 100 | currency }}</strong></p>
+        }
         @if (request.note) {
           <p class="request-note"><strong>Requester’s note:</strong> {{ request.note }}</p>
         }
@@ -75,9 +77,9 @@
       <footer class="modal-footer">
         @if (isApproval()) {
           <button type="button" class="btn btn-outline-danger" [disabled]="saving() || !note().trim()" (click)="submit('deny')">Deny Request</button>
-          <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="submit('approve')">Approve and Order</button>
+          <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="submit('approve')">{{ request.manual ? 'Approve for Ordering' : 'Approve and Order' }}</button>
         } @else {
-          <a class="btn btn-outline-secondary" routerLink="/parts-requests" [queryParams]="{ view: 'history' }">My Requests</a>
+          <a class="btn btn-outline-secondary" [routerLink]="request.manual ? '/job-portal' : '/parts-requests'" [queryParams]="{ view: 'history' }">My Requests</a>
           <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="submit('acknowledge')">Mark Read</button>
         }
       </footer>

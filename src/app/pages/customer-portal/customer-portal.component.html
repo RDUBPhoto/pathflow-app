@@ -120,11 +120,58 @@
       </section>
     }
 
+    @if (transactions().length) {
+      <section class="card mt-3" aria-labelledby="visit-transactions-title">
+        <div class="card-header d-flex justify-content-between flex-wrap gap-2">
+          <h2 class="card-title" id="visit-transactions-title">Transaction history</h2>
+          @if (data.invoice?.number; as number) { <span class="text-secondary">{{ number }}</span> }
+        </div>
+        <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th scope="col">Date</th><th scope="col">Activity</th><th scope="col" class="text-end">Amount</th><th scope="col">Document</th></tr></thead>
+            <tbody>
+              @for (entry of transactions(); track entry.index) {
+                @let payment = entry.payment;
+                <tr>
+                  <td>
+                    @if (payment.date) { <time [attr.datetime]="payment.date">{{ payment.date | date:'MMM d, y' }}</time> }
+                    @else { <span aria-label="Date not available">-</span> }
+                  </td>
+                  <td>
+                    <strong>{{ payment.kind }}</strong>
+                    @if (payment.method) { <small class="d-block text-secondary">{{ payment.method }}</small> }
+                    @if (payment.invoiceCredit) {
+                      <small class="d-block text-secondary">Invoice credit: {{ payment.invoiceCredit | currency }}</small>
+                    }
+                    @if (payment.retainedFee) {
+                      <small class="d-block text-secondary">Fee retained: {{ payment.retainedFee | currency }}</small>
+                    }
+                  </td>
+                  <td class="text-end text-nowrap">{{ (entry.isReturn ? -payment.amount : payment.amount) | currency }}</td>
+                  <td>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="!!downloadBusy()" (click)="downloadPdf('receipt', entry.index)">
+                      {{ entry.isReturn ? 'Download confirmation' : 'Download receipt' }}
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
     <div class="visit-documents">
       @if (data.invoice; as invoice) {
-        <section class="card">
-          <div class="card-header"><h2 class="card-title">Invoice {{ invoice.number }}</h2></div>
-          <div class="card-body">
+        <section class="card visit-document">
+          <h2 class="card-title visit-document-title">
+            <button type="button" class="visit-document-toggle" aria-controls="visit-invoice-details"
+              [attr.aria-expanded]="expandedDocument() === 'invoice'" (click)="toggleDocument('invoice')">
+              <span>Invoice {{ invoice.number }}</span>
+              <ui-icon [name]="expandedDocument() === 'invoice' ? 'chevron-up' : 'chevron-down'"></ui-icon>
+            </button>
+          </h2>
+          <div class="card-body visit-document-details" id="visit-invoice-details" [hidden]="expandedDocument() !== 'invoice'">
             @if (invoice.dueDate) { <p class="text-secondary">Due {{ invoice.dueDate }}</p> }
             @if (invoice.lines.length) {
               <ul class="visit-lines">
@@ -132,6 +179,9 @@
                   <li><span>{{ line.description }} <small class="text-secondary">× {{ line.quantity }}</small></span><span>{{ line.total | currency }}</span></li>
                 }
               </ul>
+            }
+            @if (invoice.returnCredit; as credit) {
+              <div class="visit-total"><span>Return credit</span><strong>{{ -credit | currency }}</strong></div>
             }
             <div class="visit-total"><span>Invoice total</span><strong>{{ invoice.total | currency }}</strong></div>
             <div class="visit-total"><span>Balance due</span><strong>{{ invoice.balance | currency }}</strong></div>
@@ -152,9 +202,15 @@
         </section>
       }
       @if (data.quote; as quote) {
-        <section class="card">
-          <div class="card-header"><h2 class="card-title">Quote {{ quote.number }}</h2></div>
-          <div class="card-body">
+        <section class="card visit-document">
+          <h2 class="card-title visit-document-title">
+            <button type="button" class="visit-document-toggle" aria-controls="visit-quote-details"
+              [attr.aria-expanded]="expandedDocument() === 'quote'" (click)="toggleDocument('quote')">
+              <span>Quote {{ quote.number }}</span>
+              <ui-icon [name]="expandedDocument() === 'quote' ? 'chevron-up' : 'chevron-down'"></ui-icon>
+            </button>
+          </h2>
+          <div class="card-body visit-document-details" id="visit-quote-details" [hidden]="expandedDocument() !== 'quote'">
             <p class="text-secondary text-capitalize">{{ quote.stage === 'draft' ? 'Ready for review' : quote.stage }}</p>
             @if (quote.lines.length) {
               <ul class="visit-lines">
@@ -192,31 +248,6 @@
     @if (data.photos?.length) {
       <app-visit-shared-photos [photos]="data.photos || []" [tenant]="tenant()" [token]="token()"
         [businessName]="data.businessName" [socialLinks]="data.socialLinks" />
-    }
-
-    @if (data.payments.length) {
-      <section class="card mt-3">
-        <div class="card-header"><h2 class="card-title">Payment history</h2></div>
-        <div class="table-responsive">
-          <table class="table table-vcenter card-table">
-            <thead><tr><th scope="col">Date</th><th scope="col">Activity</th><th scope="col">Amount</th><th scope="col">Receipt</th></tr></thead>
-            <tbody>
-              @for (payment of data.payments; track $index) {
-                <tr>
-                  <td>{{ payment.date | date:'MMM d, y' }}</td>
-                  <td>{{ payment.kind }}</td>
-                  <td>{{ payment.amount | currency }}</td>
-                  <td>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="!!downloadBusy()" (click)="downloadPdf('receipt', $index)">
-                      {{ payment.kind === 'Void' || payment.kind === 'Refund' ? 'Download confirmation' : 'Download receipt' }}
-                    </button>
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      </section>
     }
 
     @if (!data.quote && !data.invoice && !data.appointment) {

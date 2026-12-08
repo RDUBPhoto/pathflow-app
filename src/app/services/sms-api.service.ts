@@ -5,6 +5,16 @@ import { Observable } from 'rxjs';
 export type SmsMode = 'mock' | 'azure';
 export type SmsDirection = 'inbound' | 'outbound';
 export type SmsDeliveryStatus = 'queued' | 'delivered' | 'failed' | 'received' | 'unknown';
+export type SmsConsentMethod = 'signed-form' | 'online-form' | 'in-person-or-phone' | 'other';
+export type CustomerSmsConsent = {
+  ok: boolean;
+  customerId: string;
+  phone: string;
+  status: 'not-recorded' | 'pending-confirmation' | 'opted-in' | 'opted-out' | 'unavailable';
+  recordedBy: string;
+  confirmedAt: string;
+  method: SmsConsentMethod | '';
+};
 
 export type SmsSenderConfig = {
   fromNumber: string | null;
@@ -106,6 +116,19 @@ export type SmsSenderConfigResponse = {
 @Injectable({ providedIn: 'root' })
 export class SmsApiService {
   constructor(private readonly http: HttpClient) {}
+
+  getCustomerConsent(customerId: string): Observable<CustomerSmsConsent> {
+    return this.http.get<CustomerSmsConsent>('/api/sms', {
+      params: { scope: 'customer-consent', customerId }, headers: { 'x-skip-action-toast': '1' }
+    });
+  }
+
+  recordCustomerConsent(details: {
+    customerId: string; phone: string; consentMethod: SmsConsentMethod; reference: string; attested: boolean;
+  }): Observable<CustomerSmsConsent> {
+    return this.http.post<CustomerSmsConsent>('/api/sms', { op: 'record-customer-consent', ...details },
+      { headers: { 'x-skip-action-toast': '1' } });
+  }
 
   getConfig(): Observable<SmsConfigResponse> {
     return this.http.get<SmsConfigResponse>('/api/sms');

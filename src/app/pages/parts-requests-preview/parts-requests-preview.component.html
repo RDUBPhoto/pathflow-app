@@ -1,3 +1,43 @@
+<ng-template #jobStatus let-job>
+  <div class="job-status">
+    <span class="job-stage" [class.job-completed]="job.stage === 'Completed'">
+      @if (job.stage === 'Completed') { <ui-icon name="circle-check"></ui-icon> }
+      {{ job.stage }}
+    </span>
+    @if (job.completedAt) {
+      <time class="parts-muted" [attr.datetime]="job.completedAt">{{ formatJobDateTime(job.completedAt, job.timeZone) }}</time>
+      <span class="parts-muted">{{ job.pickedUpAt ? 'Picked up' : 'Awaiting pickup' }}</span>
+    } @else if (job.pickedUpAt) {
+      <span class="parts-muted">Picked up <time [attr.datetime]="job.pickedUpAt">{{ formatJobDateTime(job.pickedUpAt, job.timeZone) }}</time></span>
+    }
+  </div>
+</ng-template>
+
+<ng-template #manualRequests let-requests let-showJobs="showJobs">
+  @for (request of requests; track request.id) {
+    <article class="manual-request">
+      <div class="section-heading request-heading">
+        <div>
+          @if (showJobs) { <strong>{{ request.job?.vehicle }} · {{ request.job?.number || 'Job' }}</strong> }
+          <span class="parts-muted">{{ request.createdAt | date:'medium' }} · {{ request.urgency }}</span>
+        </div>
+        <span class="status-label" [attr.data-status]="request.status">
+          {{ request.status === 'Waiting' ? 'Awaiting approval' : request.status === 'Approved' ? 'Approved for ordering' : request.status }}
+        </span>
+      </div>
+      <ul class="item-list">
+        @for (line of request.lines; track $index) {
+          <li>{{ line.quantity }} × {{ line.part.name }} @if (line.part.sku) { <small class="parts-muted">{{ line.part.sku }}</small> }</li>
+        }
+      </ul>
+      @if (request.note) { <div class="request-note">{{ request.note }}</div> }
+      @if (request.decisionNote) {
+        <div class="decision-note"><strong>{{ request.status === 'Denied' ? 'Denial reason' : 'Approver note' }}:</strong> {{ request.decisionNote }}</div>
+      }
+    </article>
+  } @empty { <p class="empty-state">No parts requests yet.</p> }
+</ng-template>
+
 <header class="parts-header">
   <div class="parts-header-inner">
     @if (staffOnly) { <strong>Pathflow</strong> }
@@ -55,6 +95,8 @@
       @if (!jobsOnly) {
         <button type="button" [attr.aria-pressed]="view() === 'request'" [disabled]="saving()" (click)="switchView('request')">Parts Requests</button>
         <button type="button" [attr.aria-pressed]="view() === 'history'" [disabled]="saving()" (click)="switchView('history')">Request History ({{ history().length }})</button>
+      } @else {
+        <button type="button" [attr.aria-pressed]="view() === 'history'" [disabled]="saving()" (click)="switchView('history')">My Requests</button>
       }
       @if (connected && !lookup) {
         <button type="button" [attr.aria-pressed]="view() === 'photos'" [disabled]="saving()" (click)="switchView('photos')">Job Photos</button>
@@ -91,15 +133,119 @@
               <h2 id="portal-job-heading">{{ job.vehicle }}</h2>
               <div class="parts-muted">{{ job.customer || 'No customer listed' }} · {{ job.number || job.invoiceNumber || 'Work order' }}</div>
             </div>
-            <span class="parts-muted">{{ job.stage }}</span>
+            <ng-container *ngTemplateOutlet="jobStatus; context: { $implicit: job }"></ng-container>
           </div>
-          @if (jobFor(job.id)) {
+          @if (jobFor(job.id) || workfile()?.canRequest) {
             <div class="job-actions">
-              @if (!jobsOnly) {
+              @if (jobsOnly && workfile()?.canRequest) {
+                <button class="btn btn-primary btn-sm" type="button" [disabled]="saving()" aria-controls="request-job-parts"
+                  [attr.aria-expanded]="requestingParts()" (click)="requestingParts() ? closePartRequest() : requestingParts.set(true)">
+                  <ui-icon name="package"></ui-icon> Request Parts
+                </button>
+              } @else if (!jobsOnly) {
                 <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'request')">Request Parts</button>
               }
-              <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'photos')">Job Photos</button>
+              @if (jobFor(job.id)) {
+                <button class="btn btn-outline-secondary btn-sm" type="button" [disabled]="saving()" (click)="openJobTool(job, 'photos')">{{ jobsOnly ? 'Add Photos' : 'Job Photos' }}</button>
+              }
             </div>
+          }
+          @if (requestingParts() && workfile()?.canRequest) {
+            <form id="request-job-parts" class="manual-part-form" aria-labelledby="request-job-parts-heading" (ngSubmit)="sendPartRequest()">
+              <h3 id="request-job-parts-heading">Request Parts</h3>
+              <fieldset [disabled]="saving()">
+                @for (line of requestedParts(); track $index; let i = $index) {
+                  <div class="requested-part-row">
+                    <label class="requested-description">Part description <span aria-hidden="true">*</span>
+                      <input class="form-control" required maxlength="160" [name]="'description-' + i" [ngModel]="line.description"
+                        (ngModelChange)="setRequestedPart(i, {description: $event})">
+                    </label>
+                    <label>SKU <span class="parts-muted">(optional)</span>
+                      <input class="form-control" maxlength="64" [name]="'sku-' + i" [ngModel]="line.sku"
+                        (ngModelChange)="setRequestedPart(i, {sku: $event})">
+                    </label>
+                    <label>Qty <span aria-hidden="true">*</span>
+                      <input class="form-control" type="number" required min="1" max="999" step="1" [name]="'quantity-' + i" [ngModel]="line.quantity"
+                        (ngModelChange)="setRequestedPart(i, {quantity: $event})">
+                    </label>
+                    @if (requestedParts().length > 1) {
+                      <button type="button" class="btn btn-outline-danger" [attr.aria-label]="'Remove part ' + (i + 1)" title="Remove part"
+                        (click)="removeRequestedPart(i)"><ui-icon name="trash"></ui-icon></button>
+                    }
+                  </div>
+                }
+                @if (requestedParts().length < 10) {
+                  <button type="button" class="btn btn-outline-secondary btn-sm add-request-line" (click)="addRequestedPart()"><ui-icon name="plus"></ui-icon> Add Another Part</button>
+                }
+                <div class="part-request-fields">
+                  <label>Needed
+                    <select class="form-select" name="urgency" [ngModel]="requestUrgency()" (ngModelChange)="requestUrgency.set($event)">
+                      @for (option of urgencyOptions; track option) { <option [value]="option">{{ option }}</option> }
+                    </select>
+                  </label>
+                  <label>Note <span class="parts-muted">(optional)</span>
+                    <textarea class="form-control" rows="2" name="note" maxlength="500" [ngModel]="requestNote()" (ngModelChange)="requestNote.set($event)"></textarea>
+                  </label>
+                </div>
+                @if (requestError()) { <p class="text-danger my-2" role="alert">{{ requestError() }}</p> }
+                <div class="job-actions">
+                  <button class="btn btn-outline-secondary btn-sm" type="button" (click)="closePartRequest()">Cancel</button>
+                  <button class="btn btn-primary btn-sm" type="submit" [disabled]="!validPartRequest()">{{ saving() ? 'Sending...' : 'Send Request' }}</button>
+                </div>
+              </fieldset>
+            </form>
+          }
+          @if (jobsOnly) {
+            @if (workfileError()) {
+              <p class="text-danger mt-3" role="alert">{{ workfileError() }}</p>
+              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="loadWorkfile()">Retry</button>
+            } @else if (workfile(); as detail) {
+              <div class="workfile-lines">
+                <section class="job-detail-section" aria-labelledby="job-parts-heading">
+                  <h3 id="job-parts-heading">Parts</h3>
+                  <ul class="item-list">
+                    @for (line of detail.parts; track $index) {
+                      <li class="workfile-line"><span>{{ line.description }} @if (line.sku) { <small class="parts-muted">{{ line.sku }}</small> }</span><span>Qty {{ line.quantity }}</span></li>
+                    } @empty { <li class="empty-state">No parts on this job.</li> }
+                  </ul>
+                </section>
+                <section class="job-detail-section" aria-labelledby="job-labor-heading">
+                  <h3 id="job-labor-heading">Labor</h3>
+                  <ul class="item-list">
+                    @for (line of detail.labor; track $index) {
+                      <li class="workfile-line"><span>{{ line.description }}</span><span>Qty {{ line.quantity }}</span></li>
+                    } @empty {
+                      @if (detail.estimates.length) {
+                        <li class="parts-muted">Estimated on the quote</li>
+                        @for (line of detail.estimates; track $index) {
+                          <li class="workfile-line"><span>{{ line.description }}</span><span>Qty {{ line.quantity }}</span></li>
+                        }
+                      } @else { <li class="empty-state">No labor on this job.</li> }
+                    }
+                  </ul>
+                </section>
+              </div>
+              <section class="job-detail-section" aria-labelledby="gallery-heading">
+                <h3 id="gallery-heading">Job Photos</h3>
+                @if (detail.photos.length) {
+                  <div class="workfile-photos">
+                    @for (photo of detail.photos; track photo.id) {
+                      @if (photoUrl(job.id, photo.id); as url) {
+                        <a [href]="url" target="_blank" rel="noopener noreferrer">
+                          <img [src]="url" [alt]="photo.name" loading="lazy">
+                        </a>
+                      }
+                    }
+                  </div>
+                } @else { <p class="empty-state">No photos on this job.</p> }
+              </section>
+              @if (detail.requests.length) {
+                <section class="job-detail-section" aria-labelledby="job-requests-heading">
+                  <h3 id="job-requests-heading">Parts Requests</h3>
+                  <ng-container *ngTemplateOutlet="manualRequests; context: { $implicit: detail.requests }"></ng-container>
+                </section>
+              }
+            } @else { <p class="parts-muted mt-3" role="status">Loading job details...</p> }
           }
           <h3 class="job-lifts-heading">Appointments &amp; Lifts</h3>
           <ul class="item-list">
@@ -144,27 +290,36 @@
             <input type="search" aria-label="Search jobs" class="form-control job-search" placeholder="Search job, customer, vehicle, or lift"
               [ngModel]="jobSearch()" (ngModelChange)="jobSearch.set($event)">
           </div>
-          <ul class="item-list">
-            @for (job of visibleJobs(); track job.id) {
-              <li>
-                <button class="portal-job-row" type="button" (click)="selectWorkOrder(job.id)">
-                  <span>
-                    <strong>{{ job.vehicle }}</strong>
-                    <span class="parts-muted">{{ job.customer || 'No customer listed' }} · {{ job.number || job.invoiceNumber || 'Work order' }}</span>
-                  </span>
-                  <span>
+          <table class="portal-jobs-table" aria-labelledby="portal-jobs-heading">
+            <colgroup><col class="job-col"><col class="lift-col"><col class="stage-col"></colgroup>
+            <thead><tr><th scope="col">Job</th><th scope="col">Lift / Appointment</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              @for (job of visibleJobs(); track job.id) {
+                <tr (click)="selectWorkOrder(job.id)">
+                  <td>
+                    <button type="button" class="portal-job-link" (click)="$event.stopPropagation(); selectWorkOrder(job.id)">
+                      <strong>{{ job.vehicle }}</strong>
+                      <span class="parts-muted">{{ job.customer || 'No customer listed' }} ·
+                        <span class="portal-job-number">{{ job.number || job.invoiceNumber || 'Work order' }}</span>
+                      </span>
+                    </button>
+                  </td>
+                  <td>
                     <strong>{{ job.next?.lift || 'No lift assigned' }}</strong>
                     @if (job.next; as appointment) {
                       <span class="parts-muted">{{ formatAppointment(appointment, job.timeZone) }}</span>
                     }
-                  </span>
-                  <span class="job-stage">{{ job.stage }} <ui-icon name="chevron-right"></ui-icon></span>
-                </button>
-              </li>
-            } @empty {
-              <li class="empty-state">{{ jobSearch() ? 'No jobs match your search.' : 'No jobs at this location yet.' }}</li>
-            }
-          </ul>
+                  </td>
+                  <td><div class="job-stage-cell">
+                    <ng-container *ngTemplateOutlet="jobStatus; context: { $implicit: job }"></ng-container>
+                    <ui-icon name="chevron-right"></ui-icon>
+                  </div></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="3" class="parts-muted">{{ jobSearch() ? 'No jobs match your search.' : jobsOnly ? 'No jobs are in the shop.' : 'No jobs at this location yet.' }}</td></tr>
+              }
+            </tbody>
+          </table>
         </section>
       }
     }
@@ -318,6 +473,9 @@
     @case ('history') {
       <section class="parts-section history-section" aria-labelledby="history-heading">
         <h2 id="history-heading">My requests</h2>
+        @if (jobsOnly) {
+          <ng-container *ngTemplateOutlet="manualRequests; context: { $implicit: myPartRequests(), showJobs: true }"></ng-container>
+        } @else {
         @for (request of history(); track request.id) {
           <article class="request-card">
             <ng-container *ngTemplateOutlet="requestSummary; context: { $implicit: request }"></ng-container>
@@ -340,6 +498,7 @@
         } @empty {
           <p class="empty-state">No requests yet.</p>
           <button type="button" class="btn btn-outline-primary" (click)="switchView('request')">New request</button>
+        }
         }
       </section>
     }

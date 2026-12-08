@@ -365,7 +365,8 @@ test("older invoices use their own location's branding profile for receipts", ()
   assert.doesNotMatch(saved.html, /Location B|999-555-9999/);
 }, "paylynx"));
 
-test("PayLynx stops before charging when a surcharge applies and keeps mismatched approvals pending", () => fixture(async ({ request, rows, processorCalls, setSurcharge }) => {
+test("PayLynx stops before charging when a surcharge applies and shows declines and pending approvals to staff", () => fixture(async ({ request, rows, processorCalls, setSurcharge, addSharedInvoice }) => {
+  addSharedInvoice({ stage: "sent", paidAmount: 0 });
   setSurcharge({ card: { type: "percent", value: 3 } });
   assert.equal((await request()).status, 503);
   assert.equal(processorCalls.length, 0);
@@ -382,7 +383,65 @@ test("PayLynx stops before charging when a surcharge applies and keeps mismatche
   assert.equal((await request()).status, 409);
   assert.equal(processorCalls.length, 2);
   assert.equal(rows("paymentledger").size, 0);
+  const [{ document }] = await listDocuments("shop-a");
+  assert.equal(document.stage, "sent");
+  assert.equal(document.paidAmount, 0);
+  assert.equal(document.timeline.length, 2);
+  assert.ok(document.timeline.some(event => event.kind === "payment-error" && event.actorType === "customer" && /card was declined/i.test(event.message)));
+  assert.ok(document.timeline.some(event => event.kind === "payment-pending" && /before retrying/i.test(event.message)));
+  assert.doesNotMatch(JSON.stringify(document.timeline), /nonce-synthetic|4111111111111111/);
 }, "paylynx"));
+
+test("staff timelines use the actual quote decision timestamp and attach it only to the linked customer invoice", () => fixture(async ({ rows, invoice, addSharedInvoice }) => {
+  const decidedAt = "2026-12-08T19:00:00.000Z";
+  const store = (table, id, data) => rows(table).set(`shop-a|${id}`, {
+    partitionKey: "shop-a", rowKey: id, ...data
+  });
+  const quote = { documentType: "quote", id: "quote-a", stage: "sent", customerId: "customer-a", invoiceNumber: "QTE-A",
+    timeline: [{ id: "polling-quote", actorType: "customer", message: "Customer accepted quote from public link." }] };
+  store("servicedocuments", quote.id, { documentJson: JSON.stringify(quote) });
+  store("quoteresponses", quote.id, { stage: "accepted", decidedAt, updatedAt: "2026-12-08T19:05:00.000Z" });
+  addSharedInvoice({ sourceQuoteId: quote.id, customerId: quote.customerId });
+  store("servicedocuments", "other-invoice", { documentJson: JSON.stringify({
+    ...quote, id: "other-invoice", documentType: "invoice", customerId: "another-customer",
+    sourceQuoteId: quote.id, timeline: []
+  }) });
+  const documents = new Map((await listDocuments("shop-a")).map(row => [row.id, row.document]));
+  for (const id of [quote.id, invoice.rowKey]) {
+    const timeline = documents.get(id).timeline;
+    assert.equal(timeline.length, 1);
+    assert.equal(timeline[0].createdAt, decidedAt);
+    assert.equal(timeline[0].kind, "quote-accepted");
+    assert.equal(timeline[0].message, "Customer accepted quote QTE-A.");
+  }
+  assert.equal(documents.get("other-invoice").timeline.length, 0);
+}));
+
+test("late SMS failures are visible only to staff for messages linked to the document and customer", () => fixture(async ({ rows, invoice, addSharedInvoice }) => {
+  const { randomUUID } = require("node:crypto");
+  const owned = randomUUID();
+  const unrelated = randomUUID();
+  const otherCustomer = randomUUID();
+  addSharedInvoice({ customerId: invoice.customerId, timeline: [{ deliveries: [owned, otherCustomer]
+    .map(smsId => ({ channel: "sms", smsId })) }] });
+  for (const id of [owned, unrelated, otherCustomer]) {
+    rows("smsmessages").set(`shop-a|${id}`, {
+      partitionKey: "shop-a", rowKey: id, deliveryStatus: "failed", direction: "outbound",
+      customerId: id === otherCustomer ? "other-customer" : invoice.customerId,
+      providerErrorMessage: "Recipient unavailable", message: "private message body"
+    });
+  }
+  const read = async staff => {
+    const context = { log: { error() {} } };
+    await require("../service-documents")(context, {
+      method: "GET", query: { timelineDocumentId: invoice.rowKey },
+      headers: { host: "localhost:4200", "x-tenant-id": "shop-a", ...(staff ? { "x-dev-user-email": "staff@example.test" } : {}) }
+    });
+    return context.res;
+  };
+  assert.equal((await read(false)).status, 401);
+  assert.deepEqual((await read(true)).body, { failedTexts: [{ id: owned, reason: "Recipient unavailable" }] });
+}));
 
 test("PayLynx sandbox checkout is scoped to its configured development tenant", () => fixture(async ({ request, processorCalls }) => {
   process.env.PAYLYNX_SANDBOX_TENANT_ID = "shop-b";
@@ -415,10 +474,13 @@ async function confirmPaylynxCharge(request, calls, reference = 83001) {
 }
 
 test("a full PayLynx void reopens the public and staff invoice and allows repayment", () => fixture(async ({
-  request, reverse, snapshot, rows, processorCalls, addSharedInvoice
+  request, reverse, snapshot, rows, processorCalls, addSharedInvoice, invoice
 }) => {
+  const { managePortal, openPortal, publicSummary } = require("../_shared/customer-portal");
   await confirmPaylynxCharge(request, processorCalls);
-  addSharedInvoice();
+  addSharedInvoice({ customerId: invoice.customerId });
+  const access = await managePortal("shop-a", invoice.rowKey, "issue");
+  const token = access.path.split("#")[1];
   assert.equal((await reverse({}, false)).status, 401);
   assert.equal((await reverse({ originalTransactionId: "83002" })).status, 404);
   assert.match((await reverse({ amount: "20.00" })).body.error, /only void the full charge/);
@@ -450,6 +512,8 @@ test("a full PayLynx void reopens the public and staff invoice and allows repaym
   assert.equal(document.paidAmount, 0);
   assert.equal(document.refundTransactions[0].operation, "void");
   assert.match(document.timeline[0].message, /voided/);
+  const portal = await publicSummary("shop-a", await openPortal("shop-a", token));
+  assert.deepEqual(portal.payments.map(entry => [entry.kind, entry.amount]), [["Payment", 125], ["Void", 125]]);
 
   await confirmPaylynxCharge(request, processorCalls, 83002);
   assert.equal(rows("servicejobs").size, 1);
@@ -524,10 +588,12 @@ test("staff can charge a saved invoice securely before sharing a checkout link",
 }, "paylynx"));
 
 test("a settled return retains the selected fee and credits the net refund without reopening the invoice", () => fixture(async ({
-  request, reverse, snapshot, processorCalls, addSharedInvoice, setChargeStatus
+  request, reverse, snapshot, processorCalls, addSharedInvoice, setChargeStatus, invoice
 }) => {
+  const { managePortal, openPortal, publicSummary } = require("../_shared/customer-portal");
   await confirmPaylynxCharge(request, processorCalls);
-  addSharedInvoice();
+  addSharedInvoice({ customerId: invoice.customerId });
+  const access = await managePortal("shop-a", invoice.rowKey, "issue");
   assert.equal((await reverse({}, false, "GET")).status, 401);
   setChargeStatus("settled");
   const preview = await reverse({}, true, "GET");
@@ -550,6 +616,12 @@ test("a settled return retains the selected fee and credits the net refund witho
   assert.equal(document.total, 3);
   assert.equal(document.paidAmount, 3);
   assert.equal(document.refundTransactions[0].retainedFee, 3);
+  const portal = await publicSummary("shop-a", await openPortal("shop-a", access.path.split("#")[1]));
+  assert.equal(portal.invoice.balance, 0);
+  assert.deepEqual(portal.payments.map(entry => [entry.kind, entry.amount]), [["Payment", 125], ["Refund", 122]]);
+  assert.equal(portal.payments[1].retainedFee, 3);
+  assert.equal(portal.payments[1].invoiceCredit, 122);
+  assert.doesNotMatch(JSON.stringify(portal), /Returned parts/);
 }, "paylynx"));
 
 for (const mode of ['test', 'live']) {

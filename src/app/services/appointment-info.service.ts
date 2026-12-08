@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { appointmentCalendarLinks } from '../utils/appointment-calendar-links';
 import { formatShopAppointment, shopCalendarIso } from '../utils/shop-time';
 import { normalizePhoneToE164 } from '../utils/phone-format';
@@ -91,8 +91,13 @@ export class AppointmentInfoService {
   private async deliver(schedule: ScheduleItem, customer: Recipient, timeZone: string, options?: SendOptions): Promise<Outcome> {
     const automatic = !options;
     const email = (options ? options.email : customer.email)?.trim() || '';
-    const optedIn = ['opted-in', 'opted_in', 'confirmed', 'subscribed'].includes(String(customer.smsConsentStatus || '').toLowerCase());
-    const phone = normalizePhoneToE164(options ? options.phone : (optedIn ? customer.phone : ''));
+    const savedPhone = normalizePhoneToE164(customer.phone);
+    let optedIn = ['opted-in', 'opted_in', 'confirmed', 'subscribed'].includes(String(customer.smsConsentStatus || '').toLowerCase());
+    if (automatic && !optedIn && savedPhone) {
+      const consent = await firstValueFrom(this.smsApi.getCustomerConsent(customer.id).pipe(timeout(5000))).catch(() => null);
+      optedIn = consent?.status === 'opted-in' && consent.phone === savedPhone;
+    }
+    const phone = options ? normalizePhoneToE164(options.phone) : (optedIn ? savedPhone : '');
     if (!email && !phone) {
       return { message: automatic
         ? 'Appointment saved, but there is no email or SMS opt-in on file. Scheduled info was not sent.'

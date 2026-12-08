@@ -18,12 +18,15 @@ export function portalDocument(visit: CustomerVisit, kind: PortalDocumentKind, p
     : reversal ? `${payment.kind} confirmation` : 'Payment receipt';
   const identifier = String(document.number || document.id).replace(/[^a-z0-9-]/gi, '-');
   const caption = payment ? `${payment.kind} for invoice ${document.number}` : document.number;
-  const issued = date(payment?.date || document.issuedAt || '');
+  const issued = date(payment ? payment.date : document.issuedAt || '');
   const summary: Content[] = [];
   if (payment) {
     summary.push({ text: money(payment.amount), fontSize: 32, bold: true, color: reversal ? '#a16207' : '#15803d', margin: [0, 4, 0, 18] });
     if (issued) summary.push({ text: `${reversal ? payment.kind + ' date' : 'Received'}: ${issued}`, margin: [0, 0, 0, 10] });
     if (payment.reference) summary.push({ text: `Transaction reference: ${payment.reference}`, margin: [0, 0, 0, 10] });
+    if (payment.method) summary.push({ text: `Payment method: ${payment.method}` });
+    if (payment.invoiceCredit) summary.push({ text: `Invoice credit: ${money(payment.invoiceCredit)}` });
+    if (payment.retainedFee) summary.push({ text: `Fee retained: ${money(payment.retainedFee)}` });
     summary.push({ text: reversal ? `This confirms a ${payment.kind.toLowerCase()} of the transaction amount shown above.`
       : 'This receipt records this payment. Your visit shows the current invoice balance and any later refunds or voids.', color: '#475569', margin: [0, 12, 0, 0] });
   } else {

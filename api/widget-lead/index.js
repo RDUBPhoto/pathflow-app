@@ -649,6 +649,7 @@ async function upsertPhoneConsent(consentsClient, tenantId, phone, status, extra
 
 async function applyKnownPhoneConsent(customersClient, tenantId, customer, phoneConsent) {
   if (!customer || !customer.id || !isSmsConsentOptedIn(phoneConsent)) return;
+  if (phoneConsent.source === "staff-recorded") return;
   await setCustomerConsentStatus(customersClient, tenantId, customer.id, "opted-in", {
     smsConsentConfirmedAt: asString(phoneConsent.confirmedAt || phoneConsent.smsConsentConfirmedAt),
     smsConsentKeyword: asString(phoneConsent.keyword || phoneConsent.smsConsentKeyword),

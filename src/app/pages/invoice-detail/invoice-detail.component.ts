@@ -2,9 +2,10 @@ import { ToastController, UiModal } from '../../ui/overlays';
 import { UiIcon } from '../../ui/icons';
 import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule, CurrencyPipe, DatePipe } from '@angular/common';
-import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked, viewChild, ChangeDetectionStrategy } from '@angular/core';
+import { afterRenderEffect, Component, ElementRef, HostListener, OnDestroy, computed, effect, inject, signal, untracked, viewChild, ChangeDetectionStrategy } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subscription, catchError, finalize, firstValueFrom, of, timeout } from 'rxjs';
+import { EMPTY, Subscription, catchError, exhaustMap, finalize, firstValueFrom, timeout, timer } from 'rxjs';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -44,6 +45,7 @@ import { QuoteResponseApiService } from '../../services/quote-response-api.servi
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
+import { cleanDeliveryReason, deliverySummary, deliveryWarnings, documentDeliveryEntry, groupLegacySends, settleDocumentDelivery, TimelineDelivery } from '../../utils/document-timeline';
 import { environment } from '../../../environments/environment';
 import InvoicePaymentComponent from '../invoice-payment/invoice-payment.component';
 
@@ -51,6 +53,7 @@ type StatusTone = 'neutral' | 'success' | 'error';
 type InvoiceCustomerScope = { id: string; customerId: string; tenant: string };
 type InvoiceRecipients = { email: string; phone: string; sms: string };
 type InStorePaymentMethod = 'card' | 'cash' | 'check' | 'other';
+type PaymentRedirect = { invoiceId: string; tenant: string; afterLabor: boolean; refreshed: boolean };
 type RefundAllocation = {
   provider: string;
   originalTransactionId: string;
@@ -58,18 +61,6 @@ type RefundAllocation = {
   refundableAmount: number;
   alreadyReversed?: number;
 };
-type LineItemSearchOption = {
-  id: string;
-  label: string;
-  meta: string;
-  type: InvoiceLineType;
-  relatedInventoryItemId?: string;
-  code: string;
-  unitPrice: number;
-  taxRate: number;
-  partStatus?: InvoicePartStatus;
-};
-
 type LinkedPurchaseOrderRow = {
   order: PurchaseOrder;
   line: PurchaseOrderLine;
@@ -100,6 +91,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
   private readonly quoteStageOptionsList: InvoiceBoardStage[] = ['draft', 'sent', 'accepted', 'declined'];
   private readonly invoiceStageOptionsList: InvoiceBoardStage[] = ['draft', 'sent', 'accepted', 'completed'];
   private readonly route = inject(ActivatedRoute);
+  private readonly fragment = toSignal(this.route.fragment);
+  private readonly laborSection = viewChild<ElementRef<HTMLElement>>('laborSection');
   private readonly router = inject(Router);
   private readonly invoicesData = inject(InvoicesDataService);
   readonly documentSyncError = this.invoicesData.documentSyncError;
@@ -127,15 +120,20 @@ export default class InvoiceDetailComponent implements OnDestroy {
   readonly error = signal('');
   readonly status = signal('');
   readonly statusTone = signal<StatusTone>('neutral');
-  readonly lineItemsPage = signal(1);
+  private readonly lineItemsPage = signal<Record<InvoiceLineType, number>>({ part: 1, labor: 1 });
   readonly inventoryItems = signal<InventoryItem[]>([]);
   readonly partPickerOpen = signal(false);
   readonly partPickerQuery = signal('');
   readonly purchaseOrders = signal<PurchaseOrder[]>([]);
   readonly laborRates = signal<LaborRate[]>([]);
-  private businessTaxRate = 0;
-  readonly lineItemSearchQuery = signal<Record<string, string>>({});
-  readonly activeLineItemSearchId = signal('');
+  readonly businessTaxRate = signal(0);
+  readonly laborCatalogState = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  readonly laborPickerOpen = signal(false);
+  readonly laborPickerQuery = signal('');
+  readonly laborPickerResults = computed(() => {
+    const terms = this.laborPickerQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return this.laborRates().filter(rate => terms.every(term => rate.name.toLowerCase().includes(term)));
+  });
   readonly sendingInvoice = signal(false);
   readonly refundingCustomer = signal(false);
   readonly sendInvoiceModalOpen = signal(false);
@@ -161,11 +159,12 @@ export default class InvoiceDetailComponent implements OnDestroy {
   private lastToastKey = '';
   private lastToastAt = 0;
   private pendingOpenSendModal = false;
+  private readonly paymentRedirect = signal<PaymentRedirect | null>(null);
   private pendingSendNow = false;
   private autoOpenSendModalTimer: ReturnType<typeof setTimeout> | null = null;
   private autoSendNowTimer: ReturnType<typeof setTimeout> | null = null;
-  private lineItemSourcesLoaded = false;
-  private loadingLineItemSources = false;
+  private inventoryLoaded = false;
+  private loadingInventory = false;
 
   readonly invoice = signal<InvoiceDetail | null>(null);
   private readonly invoiceVisitRequest = computed<InvoiceCustomerScope | null>(() => {
@@ -248,7 +247,6 @@ export default class InvoiceDetailComponent implements OnDestroy {
   });
   readonly partsFirstBilling = computed(() => isPartsThenLabor(this.invoice()));
   readonly quoteLaborNotice = QUOTE_LABOR_NOTICE;
-  readonly hasQuoteLabor = computed(() => this.invoice()?.documentType === 'quote' && this.lineItems().some(line => line.type === 'labor'));
   readonly canAddInvoiceLabor = computed(() => {
     const detail = this.invoice();
     return !detail || !isPartsThenLabor(detail) || (detail.stage !== 'completed' && this.finalInvoiceWorkTime(detail) > 0 && partsBalanceDue(detail) === 0);
@@ -331,11 +329,37 @@ export default class InvoiceDetailComponent implements OnDestroy {
 
   readonly canSave = computed(() => !!this.invoice() && this.hasChanges() && !this.saving());
   readonly lineItems = computed(() => this.invoice()?.lineItems || []);
-  readonly lineItemsTotalPages = computed(() => Math.max(1, Math.ceil(this.lineItems().length / this.lineItemsPageSize)));
-  readonly pagedLineItems = computed(() => {
-    const page = Math.max(1, Math.min(this.lineItemsPage(), this.lineItemsTotalPages()));
-    const start = (page - 1) * this.lineItemsPageSize;
-    return this.lineItems().slice(start, start + this.lineItemsPageSize);
+  private readonly failedTexts = signal(new Map<string, string>());
+  private readonly timelineSmsDocumentId = computed(() => {
+    const doc = this.invoice();
+    return doc?.timeline.some(entry => entry.deliveries?.some(item => item.smsId)) ? doc.id : '';
+  });
+  readonly activityTimeline = computed(() => {
+    const doc = this.invoice();
+    const entries = doc?.timeline || [];
+    const quote = doc?.documentType === 'invoice' && doc.sourceQuoteId && doc.customerId
+      ? this.invoicesData.invoiceDetails().find(candidate => candidate.id === doc.sourceQuoteId &&
+          candidate.documentType === 'quote' && candidate.customerId === doc.customerId) : undefined;
+    const decision = quote?.timeline.find(entry => entry.kind === 'quote-accepted' || entry.kind === 'quote-declined');
+    const timeline = decision && !entries.some(entry => entry.id === decision.id)
+      ? [...entries, decision].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) : entries;
+    const failed = this.failedTexts();
+    return groupLegacySends(timeline).map(entry => {
+      if (!entry.deliveryLabel || !entry.deliveries?.some(item => item.smsId && failed.has(item.smsId))) return entry;
+      const deliveries = entry.deliveries.map(item => item.smsId && failed.has(item.smsId)
+        ? { ...item, sent: false, reason: failed.get(item.smsId) || item.reason } : item);
+      return { ...entry, deliveries, message: deliverySummary(entry.deliveryLabel, deliveries) };
+    });
+  });
+  readonly lineSections = computed(() => {
+    const section = (type: InvoiceLineType) => {
+      const lines = this.lineItems().filter(line => line.type === type);
+      const pages = Math.max(1, Math.ceil(lines.length / this.lineItemsPageSize));
+      const page = Math.min(this.lineItemsPage()[type], pages);
+      const start = (page - 1) * this.lineItemsPageSize;
+      return { type, page, pages, rows: lines.slice(start, start + this.lineItemsPageSize) };
+    };
+    return { part: section('part'), labor: section('labor') };
   });
   readonly partPickerResults = computed(() => {
     const query = this.partPickerQuery().trim().toLowerCase();
@@ -391,7 +415,31 @@ export default class InvoiceDetailComponent implements OnDestroy {
   });
 
   constructor() {
-    void this.ensureLineItemSourcesLoaded();
+    void this.ensureInventoryLoaded();
+    void this.loadLaborCatalog();
+
+    afterRenderEffect(() => {
+      const section = this.laborSection();
+      if (section && this.fragment() === 'invoice-labor') {
+        section.nativeElement.focus({ preventScroll: true });
+        section.nativeElement.scrollIntoView({ block: 'start' });
+      }
+    });
+
+    effect(onCleanup => {
+      const id = this.timelineSmsDocumentId();
+      this.tenantContext.tenantId();
+      this.failedTexts.set(new Map());
+      if (!id) return;
+      const refresh = timer(0, 30000).pipe(exhaustMap(() => document.visibilityState === 'hidden' ? EMPTY :
+        this.invoicesData.getFailedDocumentTexts(id).pipe(timeout(10000), catchError(() => EMPTY))
+      )).subscribe(result => {
+        if (Array.isArray(result.failedTexts)) {
+          this.failedTexts.set(new Map(result.failedTexts.map(item => [item.id, cleanDeliveryReason(item.reason || '')])));
+        }
+      });
+      onCleanup(() => refresh.unsubscribe());
+    });
 
     effect(onCleanup => {
       const request = this.invoiceVisitRequest();
@@ -414,21 +462,53 @@ export default class InvoiceDetailComponent implements OnDestroy {
       const id = String(this.route.snapshot.paramMap.get('id') || '').trim();
       if (id) untracked(() => this.resolveInvoiceFromStore(id));
     });
+    effect(() => {
+      const redirect = this.paymentRedirect();
+      const detail = this.invoice();
+      if (!redirect?.refreshed || !detail || detail.id !== redirect.invoiceId ||
+          this.tenantContext.tenantId() !== redirect.tenant || !this.auth.hasAreaAccess('invoices') ||
+          this.saving() || this.hasChanges() || this.sendingInvoice() || this.collectingPayment() ||
+          this.refundingCustomer() || !this.invoicesData.documentSyncReady() || this.documentSyncError()) return;
+      if (redirect.afterLabor && !detail.lineItems.some(line => line.type === 'labor')) return;
+      untracked(() => {
+        this.paymentRedirect.set(null);
+        if (!this.collectPaymentContext()) this.openCollectPayment();
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: { openCollectPayment: null },
+          queryParamsHandling: 'merge',
+          preserveFragment: true,
+          replaceUrl: true
+        });
+      });
+    });
     this.route.paramMap.subscribe(params => {
       const id = String(params.get('id') || '').trim();
       this.loadInvoice(id);
     });
     this.route.queryParamMap.subscribe(params => {
+      const collect = params.get('openCollectPayment');
+      if (collect === '1' || collect === 'after-labor') {
+        const redirect = { invoiceId: this.route.snapshot.paramMap.get('id') || '', tenant: this.tenantContext.tenantId(),
+          afterLabor: collect === 'after-labor', refreshed: false };
+        this.paymentRedirect.set(redirect);
+        void this.invoicesData.refreshSharedDocuments().then(() => {
+          if (this.paymentRedirect() === redirect) this.paymentRedirect.set({ ...redirect, refreshed: true });
+        });
+      } else {
+        this.paymentRedirect.set(null);
+      }
       const raw = String(params.get('openSendModal') || '').trim().toLowerCase();
-      this.pendingOpenSendModal = raw === '1' || raw === 'true' || raw === 'yes';
+      this.pendingOpenSendModal = !this.paymentRedirect() && (raw === '1' || raw === 'true' || raw === 'yes');
       if (this.pendingOpenSendModal) this.scheduleAutoOpenSendModal();
       const sendNowRaw = String(params.get('sendNow') || '').trim().toLowerCase();
-      this.pendingSendNow = sendNowRaw === '1' || sendNowRaw === 'true' || sendNowRaw === 'yes';
+      this.pendingSendNow = !this.paymentRedirect() && (sendNowRaw === '1' || sendNowRaw === 'true' || sendNowRaw === 'yes');
       if (this.pendingSendNow) this.scheduleAutoSendNow();
     });
   }
 
   ngOnDestroy(): void {
+    this.paymentRedirect.set(null);
     this.invoiceRecipientRequest = null;
     this.customerAddressLookupSub?.unsubscribe();
     this.businessAddressLookupSub?.unsubscribe();
@@ -579,18 +659,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
     this.clearStatus();
   }
 
-  addLineItem(type: InvoiceLineType = 'part'): void {
-    if (type === 'labor' && !this.canAddInvoiceLabor()) return;
-    void this.ensureLineItemSourcesLoaded();
-    if (type === 'part') {
-      this.openPartPicker();
-      return;
-    }
-    this.addBlankLineItem(type);
-  }
-
   openPartPicker(): void {
-    void this.ensureLineItemSourcesLoaded();
+    void this.ensureInventoryLoaded();
     this.partPickerQuery.set('');
     this.partPickerOpen.set(true);
   }
@@ -629,6 +699,28 @@ export default class InvoiceDetailComponent implements OnDestroy {
     this.closePartPicker();
   }
 
+  openLaborPicker(): void {
+    if (!this.canAddInvoiceLabor()) return;
+    this.laborPickerQuery.set('');
+    this.laborPickerOpen.set(true);
+    if (this.laborCatalogState() !== 'ready') void this.loadLaborCatalog();
+  }
+
+  closeLaborPicker(): void {
+    this.laborPickerOpen.set(false);
+  }
+
+  addSavedLaborRate(rate: LaborRate): void {
+    if (!this.canAddInvoiceLabor() || this.laborCatalogState() !== 'ready') return;
+    this.appendLineItem(this.recalculateLine(laborRateLine(rate, this.businessTaxRate())));
+    this.closeLaborPicker();
+  }
+
+  addCustomLabor(): void {
+    if (!this.canAddInvoiceLabor()) return;
+    this.addBlankLineItem('labor');
+  }
+
   private addBlankLineItem(type: InvoiceLineType): void {
     this.invoice.update(current => {
       if (!current) return current;
@@ -640,7 +732,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
         description: '',
         quantity: 1,
         unitPrice: 0,
-        taxRate: 0,
+        taxRate: type === 'labor' ? this.businessTaxRate() : 0,
         lineSubtotal: 0,
         taxAmount: 0,
         lineTotal: 0
@@ -652,7 +744,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
       };
     });
     this.clearStatus();
-    this.lineItemsPage.set(this.lineItemsTotalPages());
+    this.showLastLineItemsPage(type);
   }
 
   private appendLineItem(line: InvoiceLineItem): void {
@@ -665,12 +757,12 @@ export default class InvoiceDetailComponent implements OnDestroy {
       };
     });
     this.clearStatus();
-    this.lineItemsPage.set(this.lineItemsTotalPages());
+    this.showLastLineItemsPage(line.type);
   }
 
   private withLinkedLabor(invoice: InvoiceDetail, part: InvoiceLineItem): InvoiceLineItem[] {
     const rate = invoice.documentType === 'quote' ? linkedLaborRate(this.laborRates(), part) : undefined;
-    return rate ? [part, this.recalculateLine(laborRateLine(rate, this.businessTaxRate, part.id))] : [part];
+    return rate ? [part, this.recalculateLine(laborRateLine(rate, this.businessTaxRate(), part.id))] : [part];
   }
 
   removeLineItem(lineId: string): void {
@@ -684,109 +776,9 @@ export default class InvoiceDetailComponent implements OnDestroy {
         updatedAt: new Date().toISOString()
       };
     });
-    this.lineItemSearchQuery.update(current => {
-      if (!Object.prototype.hasOwnProperty.call(current, id)) return current;
-      const next = { ...current };
-      delete next[id];
-      return next;
-    });
-    if (this.activeLineItemSearchId() === id) {
-      this.activeLineItemSearchId.set('');
-    }
+    const { part, labor } = this.lineSections();
+    this.lineItemsPage.set({ part: part.page, labor: labor.page });
     this.clearStatus();
-    this.lineItemsPage.update(value => Math.max(1, Math.min(value, this.lineItemsTotalPages())));
-  }
-
-  lineItemSearchValue(line: InvoiceLineItem): string {
-    const search = this.lineItemSearchQuery()[line.id];
-    if (typeof search === 'string' && search.length) return search;
-    return String(line.description || '');
-  }
-
-  onLineItemSearchFocus(lineId: string): void {
-    const id = String(lineId || '').trim();
-    if (!id) return;
-    this.activeLineItemSearchId.set(id);
-  }
-
-  onLineItemSearchInput(line: InvoiceLineItem, rawValue: string): void {
-    const value = String(rawValue || '');
-    this.lineItemSearchQuery.update(current => ({ ...current, [line.id]: value }));
-    this.activeLineItemSearchId.set(line.id);
-    this.updateLineItemField(line.id, 'description', value);
-  }
-
-  onLineItemSearchBlur(lineId: string): void {
-    const id = String(lineId || '').trim();
-    if (!id) return;
-    setTimeout(() => {
-      if (this.activeLineItemSearchId() === id) {
-        this.activeLineItemSearchId.set('');
-      }
-    }, 120);
-  }
-
-  isLineItemSearchOpen(line: InvoiceLineItem): boolean {
-    return this.activeLineItemSearchId() === line.id;
-  }
-
-  lineItemSearchOptions(line: InvoiceLineItem): LineItemSearchOption[] {
-    const rawQuery = this.lineItemSearchValue(line).trim().toLowerCase();
-    const terms = rawQuery.split(/\s+/).filter(Boolean);
-    const matchesQuery = (value: string): boolean => {
-      if (!terms.length) return true;
-      const haystack = String(value || '').toLowerCase();
-      return terms.every(term => haystack.includes(term));
-    };
-    const options = line.type === 'part'
-      ? this.inventoryItems()
-          .map(item => {
-            const name = this.inventoryName(item);
-            const sku = this.inventorySku(item);
-            const vendor = this.inventoryVendor(item);
-            const price = this.roundCurrency(this.safeNumber((item as InventoryItem & Record<string, unknown>).price, this.safeNumber(item.unitCost, this.safeNumber(item.cost, 0))));
-            const unitCost = this.roundCurrency(this.safeNumber(item.unitCost, this.safeNumber(item.cost, 0)));
-            const meta = [sku || 'No SKU', vendor || 'No vendor', `${this.formatUsd(price)} sell`, `${this.formatUsd(unitCost)} cost`].join(' · ');
-            return {
-              id: String(item.id || '').trim() || `part-${sku}-${name}`.toLowerCase(),
-              label: name || 'Part',
-              meta,
-              type: 'part' as const,
-              relatedInventoryItemId: String(item.id || '').trim(),
-              code: sku,
-              unitPrice: price,
-              taxRate: this.safeNumber(line.taxRate, 0),
-              partStatus: 'out-of-stock' as InvoicePartStatus
-            };
-          })
-      : this.laborRates()
-          .map(rate => ({
-            id: String(rate.id || '').trim() || `labor-${rate.name}`.toLowerCase(),
-            label: String(rate.name || '').trim() || 'Labor',
-            meta: `${this.formatUsd(rate.price)} · ${rate.taxable ? 'Taxable' : 'Non-taxable'}`,
-            type: 'labor' as const,
-            code: String(rate.id || '').trim(),
-            unitPrice: this.safeNumber(rate.price, 0),
-            taxRate: rate.taxable ? this.safeNumber(line.taxRate, 0) : 0
-          }));
-
-    return options
-      .filter(option => matchesQuery(`${option.label} ${option.code} ${option.meta}`))
-      .slice(0, 10);
-  }
-
-  selectLineItemSearchOption(line: InvoiceLineItem, option: LineItemSearchOption): void {
-    this.lineItemSearchQuery.update(current => ({ ...current, [line.id]: option.label }));
-    this.patchLineItem(line.id, {
-      type: option.type,
-      code: option.code,
-      description: option.label,
-      relatedInventoryItemId: option.type === 'part' ? (option.relatedInventoryItemId || '') : '',
-      unitPrice: option.unitPrice,
-      taxRate: option.taxRate,
-      partStatus: option.type === 'part' ? (option.partStatus || 'out-of-stock') : undefined
-    });
-    this.activeLineItemSearchId.set('');
   }
 
   updateLineItemField(lineId: string, field: keyof InvoiceLineItem, rawValue: string): void {
@@ -1199,7 +1191,10 @@ export default class InvoiceDetailComponent implements OnDestroy {
 
     this.sendingInvoice.set(true);
     const finalRequest = this.isFinalInvoiceMode();
+    const invoiceLabel = isPartsThenLabor(detail) ? (finalRequest ? 'Final invoice' : 'Parts invoice') : 'Invoice';
     const request = this.invoiceRecipientScope(detail);
+    let requested = options;
+    let dispatched = false;
     this.clearStatus();
     try {
       const recipients = confirmedRecipients ?? await this.resolveInvoiceRecipients(detail, request.customerId);
@@ -1208,6 +1203,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
       const phoneTarget = recipients.sms;
       const wantsEmail = options ? options.email : !!emailTarget;
       const wantsSms = options ? options.sms : !!phoneTarget;
+      requested = { email: wantsEmail, sms: wantsSms };
       if (!wantsEmail && !wantsSms) {
         this.setStatus('A customer email or valid phone number is required to send this invoice.', 'error');
         return;
@@ -1216,21 +1212,19 @@ export default class InvoiceDetailComponent implements OnDestroy {
       const checkout = this.withCurrentPaymentLink(deliveryDetail);
       const paymentLink = checkout.paymentLinkUrl || '';
       if (!paymentLink) {
-        this.sendInvoiceModalError.set('Payment link unavailable. Connect payment provider or save invoice with a payment link.');
-        this.setStatus('Payment link unavailable. Save invoice or connect payment provider, then try again.', 'error');
-        return;
+        throw new Error('Payment link unavailable. Save the invoice or connect a payment provider.');
       }
       if (isPartsThenLabor(detail)) await this.invoicesData.waitForSharedDocument(detail.id);
       await this.publishInvoicePaymentSnapshotUrl(checkout, paymentLink, amountDue, true);
       const publicLink = this.publicRouteUrl(await this.customerPortal.issueLink(detail.id));
       if (!this.matchesInvoiceRecipientScope(request)) return;
       const business = String(detail.businessName || '').trim() || 'Your Company';
-      const invoiceLabel = isPartsThenLabor(detail) ? (finalRequest ? 'Final invoice' : 'Parts invoice') : 'Invoice';
       const subject = `${invoiceLabel} ${detail.invoiceNumber} - payment requested`;
       const plainMessage = `Hi ${detail.customerName || 'Customer'}, ${invoiceLabel.toLowerCase()} ${detail.invoiceNumber} has an amount due of ${this.formatUsd(amountDue)}. Pay here: ${publicLink}`;
       const html = this.buildInvoiceEmailHtml(deliveryDetail, publicLink, business, amountDue);
 
       const sends: Array<{ channel: 'email' | 'sms'; promise: Promise<unknown> }> = [];
+      dispatched = true;
       if (wantsEmail && emailTarget) {
         sends.push({
           channel: 'email',
@@ -1260,47 +1254,15 @@ export default class InvoiceDetailComponent implements OnDestroy {
         });
       }
 
-      const settled = await Promise.allSettled(sends.map(row => row.promise));
-      const results = sends.map((row, index) => ({ channel: row.channel, result: settled[index] }));
-      const emailSuccess = results.some(row => row.channel === 'email' && row.result.status === 'fulfilled');
-      const smsSuccess = results.some(row => row.channel === 'sms' && row.result.status === 'fulfilled');
-      const emailFailureReason = results
-        .filter(row => row.channel === 'email' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-      const smsFailureReason = results
-        .filter(row => row.channel === 'sms' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-      const anySuccess = emailSuccess || smsSuccess;
-
-      if (!anySuccess) {
-        const message = this.composeDeliveryFailureMessage('Invoice', wantsEmail, wantsSms, emailFailureReason, smsFailureReason);
+      const deliveries = await settleDocumentDelivery(sends);
+      if (!this.matchesInvoiceRecipientScope(request)) return;
+      const entry = this.deliveryEntry(invoiceLabel, deliveries);
+      if (!deliveries.some(item => item.sent)) {
+        this.recordUnsentDelivery(detail.id, entry);
+        const message = this.deliveryFeedback(entry);
         this.sendInvoiceModalError.set(message);
         this.setStatus(message, 'error');
         return;
-      }
-
-      const deliveryTimeline: InvoiceTimelineEntry[] = [
-        ...(detail.timeline || [])
-      ];
-      if (emailSuccess) {
-        deliveryTimeline.push({
-          id: `timeline-${detail.id}-email-sent-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          message: 'Invoice sent to customer by email.',
-          actorType: 'system',
-          createdBy: String(this.auth.user()?.displayName || this.auth.user()?.email || 'Staff').trim()
-        });
-      }
-      if (smsSuccess) {
-        deliveryTimeline.push({
-          id: `timeline-${detail.id}-sms-sent-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          message: 'Invoice sent to customer by SMS.',
-          actorType: 'system',
-          createdBy: String(this.auth.user()?.displayName || this.auth.user()?.email || 'Staff').trim()
-        });
       }
 
       const sent = this.invoicesData.saveInvoice({
@@ -1309,54 +1271,18 @@ export default class InvoiceDetailComponent implements OnDestroy {
         paymentProviderKey: checkout.paymentProviderKey,
         paymentLinkUrl: paymentLink,
         stage: 'sent',
-        timeline: finalRequest
-          ? [
-              ...deliveryTimeline,
-              {
-                id: `timeline-${detail.id}-final-sent-${Date.now()}`,
-                createdAt: new Date().toISOString(),
-                message: 'Final invoice sent to customer.',
-                actorType: 'system',
-                createdBy: String(this.auth.user()?.displayName || this.auth.user()?.email || 'Staff').trim()
-              }
-            ]
-          : deliveryTimeline
+        timeline: [...detail.timeline, entry]
       });
       this.invoice.set(sent);
       this.baselineSnapshot.set(this.snapshot(sent));
       this.sendInvoiceModalError.set('');
       this.sendInvoiceModalOpen.set(false);
       await this.markStaleWorkflowNotificationsRead(sent);
-
-      let successMessage = '';
-      let successTone: StatusTone = 'success';
-      if (wantsEmail && wantsSms) {
-        if (emailSuccess && smsSuccess) {
-          successMessage = 'Invoice sent by email and SMS.';
-          successTone = 'success';
-        } else if (emailSuccess) {
-          successMessage = `Invoice sent by email. SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`;
-          successTone = 'neutral';
-        } else if (smsSuccess) {
-          successMessage = `Invoice sent by SMS. Email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`;
-          successTone = 'neutral';
-        } else {
-          successMessage = this.composeDeliveryFailureMessage('Invoice', wantsEmail, wantsSms, emailFailureReason, smsFailureReason);
-          successTone = 'error';
-        }
-      } else if (wantsEmail) {
-        successMessage = emailSuccess ? 'Invoice sent by email.' : `Invoice email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`;
-        successTone = emailSuccess ? 'success' : 'error';
-      } else if (wantsSms) {
-        successMessage = smsSuccess ? 'Invoice sent by SMS.' : `Invoice SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`;
-        successTone = smsSuccess ? 'success' : 'error';
-      } else {
-        successMessage = 'Pick at least one delivery channel.';
-        successTone = 'error';
-      }
-      this.setStatusAfterModalClose(successMessage, successTone);
+      this.setStatusAfterModalClose(this.deliveryFeedback(entry), deliveries.every(item => item.sent) ? 'success' : 'neutral');
     } catch (error) {
+      if (!this.matchesInvoiceRecipientScope(request)) return;
       const reason = this.extractSendFailureReason(error);
+      if (!dispatched && requested) this.recordPreparationFailure(detail.id, invoiceLabel, requested, reason);
       const message = reason ? `Could not send invoice: ${reason}.` : 'Could not send invoice.';
       this.sendInvoiceModalError.set(message);
       this.setStatus(message, 'error');
@@ -1368,6 +1294,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
   private async sendQuoteNow(recipients: InvoiceRecipients, options: { email: boolean; sms: boolean }): Promise<void> {
     const detail = this.invoice();
     if (!detail || !this.showSendQuote() || this.sendingInvoice()) return;
+    const request = this.invoiceRecipientScope(detail);
+    let dispatched = false;
 
     const { email: emailTarget, sms: phoneTarget } = recipients;
     const wantsEmail = options.email && !!emailTarget;
@@ -1384,10 +1312,12 @@ export default class InvoiceDetailComponent implements OnDestroy {
       const publicToken = this.publicToken();
       await this.publishQuoteSnapshot(detail, publicToken);
       const viewUrl = this.publicRouteUrl(await this.customerPortal.issueLink(detail.id));
+      if (!this.matchesInvoiceRecipientScope(request)) return;
       const plainMessage = `Hi ${detail.customerName || 'Customer'}, your quote ${quoteNumber} is ready. Review it here: ${viewUrl}`;
       const html = this.buildQuoteEmailHtml(detail, business, viewUrl);
 
       const sends: Array<{ channel: 'email' | 'sms'; promise: Promise<unknown> }> = [];
+      dispatched = true;
       if (wantsEmail && emailTarget) {
         sends.push({
           channel: 'email',
@@ -1417,64 +1347,25 @@ export default class InvoiceDetailComponent implements OnDestroy {
         });
       }
 
-      const settled = await Promise.allSettled(sends.map(row => row.promise));
-      const results = sends.map((row, index) => ({ channel: row.channel, result: settled[index] }));
-      const emailSuccess = results.some(row => row.channel === 'email' && row.result.status === 'fulfilled');
-      const smsSuccess = results.some(row => row.channel === 'sms' && row.result.status === 'fulfilled');
-      const emailFailureReason = results
-        .filter(row => row.channel === 'email' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-      const smsFailureReason = results
-        .filter(row => row.channel === 'sms' && row.result.status === 'rejected')
-        .map(row => this.extractSendFailureReason((row.result as PromiseRejectedResult).reason))
-        .find(Boolean) || '';
-      if (!emailSuccess && !smsSuccess) {
-        this.sendInvoiceModalError.set(this.composeDeliveryFailureMessage('Quote', wantsEmail, wantsSms, emailFailureReason, smsFailureReason));
+      const deliveries = await settleDocumentDelivery(sends);
+      if (!this.matchesInvoiceRecipientScope(request)) return;
+      const entry = this.deliveryEntry('Quote', deliveries);
+      if (!deliveries.some(item => item.sent)) {
+        this.recordUnsentDelivery(detail.id, entry);
+        this.sendInvoiceModalError.set(this.deliveryFeedback(entry));
         return;
       }
 
-      const deliveryTimeline: InvoiceTimelineEntry[] = [
-        ...(detail.timeline || [])
-      ];
-      if (emailSuccess) {
-        deliveryTimeline.push({
-          id: `timeline-${detail.id}-email-sent-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          message: 'Quote sent to customer by email.',
-          actorType: 'system',
-          createdBy: String(this.auth.user()?.displayName || this.auth.user()?.email || 'Staff').trim()
-        });
-      }
-      if (smsSuccess) {
-        deliveryTimeline.push({
-          id: `timeline-${detail.id}-sms-sent-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          message: 'Quote sent to customer by SMS.',
-          actorType: 'system',
-          createdBy: String(this.auth.user()?.displayName || this.auth.user()?.email || 'Staff').trim()
-        });
-      }
-
-      const sent = this.invoicesData.saveInvoice({
-        ...detail,
-        stage: 'sent',
-        timeline: deliveryTimeline
-      });
+      const sent = this.invoicesData.saveInvoice({ ...detail, stage: 'sent', timeline: [...detail.timeline, entry] });
       this.invoice.set(sent);
       this.baselineSnapshot.set(this.snapshot(sent));
       this.sendInvoiceModalOpen.set(false);
       await this.markStaleWorkflowNotificationsRead(sent);
-
-      if (wantsEmail && wantsSms) {
-        if (emailSuccess && smsSuccess) this.setStatusAfterModalClose('Quote sent by email and SMS.', 'success');
-        else if (emailSuccess) this.setStatusAfterModalClose(`Quote sent by email. SMS failed${smsFailureReason ? `: ${smsFailureReason}` : '.'}`, 'neutral');
-        else this.setStatusAfterModalClose(`Quote sent by SMS. Email failed${emailFailureReason ? `: ${emailFailureReason}` : '.'}`, 'neutral');
-      } else {
-        this.setStatusAfterModalClose(emailSuccess ? 'Quote sent by email.' : 'Quote sent by SMS.', 'success');
-      }
+      this.setStatusAfterModalClose(this.deliveryFeedback(entry), deliveries.every(item => item.sent) ? 'success' : 'neutral');
     } catch (error) {
+      if (!this.matchesInvoiceRecipientScope(request)) return;
       const reason = this.extractSendFailureReason(error);
+      if (!dispatched) this.recordPreparationFailure(detail.id, 'Quote', { email: wantsEmail, sms: wantsSms }, reason);
       this.sendInvoiceModalError.set(reason ? `Could not send quote: ${reason}.` : 'Could not send quote.');
     } finally {
       this.sendingInvoice.set(false);
@@ -1864,20 +1755,20 @@ export default class InvoiceDetailComponent implements OnDestroy {
     setTimeout(triggerPrint, 280);
   }
 
-  trackLineItem(_index: number, line: InvoiceLineItem): string {
-    return line.id;
+  changeLineItemsPage(type: InvoiceLineType, delta: number): void {
+    const { page, pages } = this.lineSections()[type];
+    this.lineItemsPage.update(current => ({ ...current, [type]: Math.max(1, Math.min(pages, page + delta)) }));
   }
 
-  prevLineItemsPage(): void {
-    this.lineItemsPage.update(value => Math.max(1, value - 1));
+  private showLastLineItemsPage(type: InvoiceLineType): void {
+    this.lineItemsPage.update(current => ({ ...current, [type]: this.lineSections()[type].pages }));
   }
 
-  nextLineItemsPage(): void {
-    this.lineItemsPage.update(value => Math.min(this.lineItemsTotalPages(), value + 1));
-  }
-
-  timelineMarkerKind(message: string): 'default' | 'draft' | 'sent' | 'accepted' | 'declined' | 'paused' {
-    const text = String(message || '').toLowerCase();
+  timelineMarkerKind(entry: InvoiceTimelineEntry): 'default' | 'draft' | 'sent' | 'accepted' | 'declined' | 'paused' {
+    if (entry.kind === 'payment-error' || entry.kind === 'quote-declined' || this.deliveryErrors(entry).length) return 'declined';
+    if (entry.kind === 'payment-pending') return 'paused';
+    if (entry.kind === 'payment-received' || entry.kind === 'quote-accepted') return 'accepted';
+    const text = String(entry.message || '').toLowerCase();
     if (text.includes('declin') || text.includes('cancel') || text.includes('expir')) return 'declined';
     if (text.includes('accept') || text.includes('paid') || text.includes('complet')) return 'accepted';
     if (text.includes('sent')) return 'sent';
@@ -1886,8 +1777,8 @@ export default class InvoiceDetailComponent implements OnDestroy {
     return 'default';
   }
 
-  timelineMarkerGlyph(message: string): string {
-    const kind = this.timelineMarkerKind(message);
+  timelineMarkerGlyph(entry: InvoiceTimelineEntry): string {
+    const kind = this.timelineMarkerKind(entry);
     if (kind === 'draft') return 'file';
     if (kind === 'sent') return 'mail-opened';
     if (kind === 'accepted') return 'check';
@@ -1919,7 +1810,6 @@ export default class InvoiceDetailComponent implements OnDestroy {
   @HostListener('document:click')
   onDocumentClick(): void {
     if (this.invoiceActionsMenuOpen()) this.invoiceActionsMenuOpen.set(false);
-    if (this.activeLineItemSearchId()) this.activeLineItemSearchId.set('');
   }
 
   canCancelInvoice(): boolean {
@@ -1969,8 +1859,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
     }
     const by = String(entry.createdBy || '').trim();
     if (by) return by;
-    const user = this.auth.user();
-    return String(user?.displayName || user?.email || 'System').trim();
+    return 'System';
   }
 
   private buildRefundAllocations(detail: InvoiceDetail, targetAmount: number, onlyProvider?: string): RefundAllocation[] {
@@ -2146,7 +2035,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
     if (canHydrate) {
       this.invoice.set(found);
       this.baselineSnapshot.set(foundSnapshot);
-      this.lineItemsPage.set(1);
+      this.lineItemsPage.set({ part: 1, labor: 1 });
       this.loadLinkedPurchaseOrders();
     }
     this.error.set('');
@@ -2523,48 +2412,41 @@ export default class InvoiceDetailComponent implements OnDestroy {
     };
   }
 
-  private patchLineItem(lineId: string, patch: Partial<InvoiceLineItem>): void {
-    const id = String(lineId || '').trim();
-    if (!id) return;
-    this.invoice.update(current => {
-      if (!current) return current;
-      const nextLines = current.lineItems.map(line => {
-        if (line.id !== id) return line;
-        return this.recalculateLine({ ...line, ...patch });
-      });
-      return {
-        ...current,
-        lineItems: nextLines,
-        updatedAt: new Date().toISOString()
-      };
-    });
-    this.clearStatus();
-  }
-
   private safeNumber(value: unknown, fallback = 0): number {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return fallback;
     return parsed;
   }
 
-  private async ensureLineItemSourcesLoaded(): Promise<void> {
-    if (this.lineItemSourcesLoaded || this.loadingLineItemSources) return;
-    this.loadingLineItemSources = true;
+  private async ensureInventoryLoaded(): Promise<void> {
+    if (this.inventoryLoaded || this.loadingInventory) return;
+    this.loadingInventory = true;
     try {
-      const [inventoryRes, laborRatesRes, taxRate] = await Promise.all([
-        firstValueFrom(this.inventoryApi.listItems()),
-        firstValueFrom(this.settingsApi.getValue<LaborRate[]>(BUSINESS_LABOR_RATES_SETTING_KEY)),
-        firstValueFrom(this.settingsApi.getValue<number | string>('business.tax.rate').pipe(catchError(() => of(null))))
-      ]);
+      const inventoryRes = await firstValueFrom(this.inventoryApi.listItems());
       const inventoryItems = Array.isArray(inventoryRes?.items) ? inventoryRes.items : [];
       this.inventoryItems.set(inventoryItems.map(item => this.normalizeInventoryItem(item)));
-      this.laborRates.set(normalizeLaborRates(laborRatesRes));
-      this.businessTaxRate = Math.min(100, Math.max(0, this.safeNumber(taxRate)));
-      this.lineItemSourcesLoaded = true;
+      this.inventoryLoaded = true;
     } catch {
-      // Keep manual editing available even if lookup sources fail.
+      // Custom parts are still available when inventory cannot load.
     } finally {
-      this.loadingLineItemSources = false;
+      this.loadingInventory = false;
+    }
+  }
+
+  async loadLaborCatalog(): Promise<void> {
+    if (this.laborCatalogState() === 'loading') return;
+    this.laborCatalogState.set('loading');
+    try {
+      const options = { suppressErrors: false };
+      const [rates, taxRate] = await Promise.all([
+        firstValueFrom(this.settingsApi.getValue<LaborRate[]>(BUSINESS_LABOR_RATES_SETTING_KEY, options)),
+        firstValueFrom(this.settingsApi.getValue<number | string>('business.tax.rate', options))
+      ]);
+      this.laborRates.set(normalizeLaborRates(rates));
+      this.businessTaxRate.set(Math.min(100, Math.max(0, this.safeNumber(taxRate))));
+      this.laborCatalogState.set('ready');
+    } catch {
+      this.laborCatalogState.set('error');
     }
   }
 
@@ -3354,17 +3236,35 @@ export default class InvoiceDetailComponent implements OnDestroy {
     return normalized;
   }
 
-  private composeDeliveryFailureMessage(
-    label: 'Invoice' | 'Quote',
-    attemptedEmail: boolean,
-    attemptedSms: boolean,
-    emailReason: string,
-    smsReason: string
-  ): string {
-    const reasons: string[] = [];
-    if (attemptedEmail) reasons.push(`Email${emailReason ? `: ${emailReason}` : ' failed'}`);
-    if (attemptedSms) reasons.push(`SMS${smsReason ? `: ${smsReason}` : ' failed'}`);
-    return `${label} send failed.${reasons.length ? ` ${reasons.join(' · ')}.` : ''}`;
+  deliveryErrors(entry: InvoiceTimelineEntry): string[] {
+    return deliveryWarnings(entry.deliveries || []);
+  }
+
+  private deliveryEntry(label: string, deliveries: TimelineDelivery[]): InvoiceTimelineEntry {
+    return documentDeliveryEntry(label, deliveries, this.auth.user()?.displayName || this.auth.user()?.email);
+  }
+
+  private deliveryFeedback(entry: InvoiceTimelineEntry): string {
+    return [entry.message, ...this.deliveryErrors(entry)].join(' ');
+  }
+
+  private recordPreparationFailure(id: string, label: string, requested: { email: boolean; sms: boolean }, reason: string): void {
+    const deliveries = (['email', 'sms'] as const).filter(channel => requested[channel])
+      .map(channel => ({ channel, sent: false, reason: cleanDeliveryReason(reason) }));
+    if (deliveries.length) this.recordUnsentDelivery(id, this.deliveryEntry(label, deliveries));
+  }
+
+  private recordUnsentDelivery(id: string, entry: InvoiceTimelineEntry): void {
+    const stored = this.invoicesData.getInvoiceById(id);
+    const current = this.invoice();
+    if (!stored || !current || current.id !== id) return;
+    this.invoicesData.appendTimelineEntry(id, entry);
+    // Keep unfinished form edits local and don't turn our own timeline entry into a save conflict.
+    if (this.snapshot(stored) === this.baselineSnapshot()) {
+      const saved = this.invoicesData.getInvoiceById(id);
+      if (saved) this.baselineSnapshot.set(this.snapshot(saved));
+    }
+    this.invoice.set({ ...current, timeline: [entry, ...current.timeline] });
   }
 
   private async presentStatusToast(message: string, tone: StatusTone): Promise<void> {

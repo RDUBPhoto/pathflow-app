@@ -14,6 +14,7 @@ import { downloadPortalDocument, portalDocument, PortalDocumentKind } from './po
 import { SharedPhotosComponent } from './shared-photos.component';
 
 const VISIT_REFRESH_MS = 30_000;
+type VisitDocumentKind = 'invoice' | 'quote';
 
 @Component({
   standalone: true,
@@ -39,6 +40,10 @@ export default class CustomerPortalComponent {
   readonly pendingDecision = signal<QuoteResponseAction | null>(null);
   readonly message = signal('');
   readonly timeline = computed(() => this.visit()?.timeline || []);
+  readonly transactions = computed(() => (this.visit()?.payments || [])
+    .map((payment, index) => ({ payment, index, isReturn: payment.kind === 'Void' || payment.kind === 'Refund' })).reverse());
+  private readonly chosenDocument = signal<VisitDocumentKind | '' | null>(null);
+  readonly expandedDocument = computed(() => this.chosenDocument() ?? (this.visit()?.invoice ? 'invoice' : 'quote'));
   readonly expandedStep = signal<string | null>(null);
   private readonly timelineTrack = viewChild<ElementRef<HTMLOListElement>>('timelineTrack');
   readonly downloadBusy = signal('');
@@ -80,6 +85,7 @@ export default class CustomerPortalComponent {
       this.decisionError.set('');
       this.pendingDecision.set(null);
       this.expandedStep.set(null);
+      this.chosenDocument.set(null);
       this.downloadError.set('');
       void this.load();
     });
@@ -131,6 +137,9 @@ export default class CustomerPortalComponent {
         if (currentStep(previous?.timeline || []) !== currentStep(visit.timeline) ||
             previous?.invoice?.id !== visit.invoice?.id ||
             (expanded && !visit.timeline.some(step => step.id === expanded))) this.expandedStep.set(null);
+        if (previous?.invoice?.id !== visit.invoice?.id || previous?.quote?.id !== visit.quote?.id) {
+          this.chosenDocument.set(null);
+        }
         if (!quiet || previous?.businessLogoUrl !== visit.businessLogoUrl) this.failedLogoUrl.set('');
         this.visit.set(visit);
       }
@@ -181,6 +190,10 @@ export default class CustomerPortalComponent {
 
   toggleStep(step: PortalVisitStep): void {
     this.expandedStep.set(this.isStepExpanded(step) ? '' : step.id);
+  }
+
+  toggleDocument(kind: VisitDocumentKind): void {
+    this.chosenDocument.set(this.expandedDocument() === kind ? '' : kind);
   }
 
   stepStateLabel(step: PortalVisitStep): string {

@@ -31,11 +31,11 @@ type SettingsListResponse = {
 export class AppSettingsApiService {
   private readonly http = inject(HttpClient);
 
-  getValue<T>(key: string): Observable<T | null> {
-    return this.http.get<SettingResponse<T>>(`/api/settings?key=${encodeURIComponent(key)}`).pipe(
-      map(res => (res && Object.prototype.hasOwnProperty.call(res, 'value') ? (res.value as T) : null)),
-      catchError(() => of(null))
+  getValue<T>(key: string, { suppressErrors = true } = {}): Observable<T | null> {
+    const value$ = this.http.get<SettingResponse<T>>(`/api/settings?key=${encodeURIComponent(key)}`).pipe(
+      map(res => (res && Object.prototype.hasOwnProperty.call(res, 'value') ? (res.value as T) : null))
     );
+    return suppressErrors ? value$.pipe(catchError(() => of(null))) : value$;
   }
 
   setValue<T>(key: string, value: T): Observable<SettingResponse<T>> {

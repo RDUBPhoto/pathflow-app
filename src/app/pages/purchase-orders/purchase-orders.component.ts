@@ -1,9 +1,12 @@
 import { UiInput } from '../../ui/controls';
+import { UiIcon } from '../../ui/icons';
 import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { distinctUntilChanged, map, Subscription } from 'rxjs';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -17,6 +20,7 @@ import {
   PurchaseOrder,
   PurchaseOrderLine,
   PurchaseOrderReceiptLine,
+  PurchaseOrderStatus,
   PurchaseOrderTrackingLine,
   PurchaseOrdersApiService
 } from '../../services/purchase-orders-api.service';
@@ -45,6 +49,7 @@ type PoAttachmentDraft = {
     FormsModule,
     RouterLink,
     UiInput,
+    UiIcon,
     PageBackButtonComponent,
     UserMenuComponent,
     CompanySwitcherComponent,
@@ -58,6 +63,10 @@ export default class PurchaseOrdersComponent implements OnInit {
   private readonly purchaseOrdersApi = inject(PurchaseOrdersApiService);
   private readonly attachmentsApi = inject(AttachmentsApiService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private orderRequest?: Subscription;
+  private attachmentRequest?: Subscription;
 
   readonly loading = signal(false);
   readonly saving = signal(false);
@@ -65,6 +74,13 @@ export default class PurchaseOrdersComponent implements OnInit {
   readonly error = signal('');
   readonly orders = signal<PurchaseOrder[]>([]);
   readonly selectedOrderId = signal('');
+  readonly selectedOrder = signal<PurchaseOrder | null>(null);
+  readonly orderNotFound = signal(false);
+  readonly orderQuery = signal('');
+  readonly orderStatusFilter = signal<PurchaseOrderStatus | ''>('');
+  readonly orderPage = signal(1);
+  readonly pageSize = 25;
+  readonly orderStatuses: PurchaseOrderStatus[] = ['draft', 'ordered', 'received', 'cancelled'];
   readonly receiptDrafts = signal<Record<string, ReceiptDraft>>({});
   readonly poAttachments = signal<Attachment[]>([]);
   readonly poAttachmentFile = signal<File | null>(null);
@@ -73,9 +89,27 @@ export default class PurchaseOrdersComponent implements OnInit {
   readonly supplierOptions = signal<{ id: string; name: string }[] | null | undefined>(undefined);
   readonly supplierOptionsError = signal('');
 
-  readonly selectedOrder = computed(() => {
-    const id = this.selectedOrderId();
-    return id ? this.orders().find(order => order.id === id) || null : this.orders()[0] || null;
+  readonly orderRows = computed(() => this.orders().map(order => {
+    const references = [...new Set(order.lines.map(line => (line.orderNumber || '').trim()).filter(Boolean))];
+    return {
+      order,
+      reference: references[0] || order.id.slice(0, 8),
+      references,
+      searchText: [order.id, order.supplier, ...references,
+        ...order.lines.flatMap(line => [line.jobNumber, line.sku])].join(' ').toLowerCase()
+    };
+  }));
+
+  readonly filteredOrderRows = computed(() => {
+    const query = this.orderQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const status = this.orderStatusFilter();
+    return this.orderRows().filter(row => (!status || row.order.status === status) &&
+      query.every(term => row.searchText.includes(term)));
+  });
+  readonly orderPageCount = computed(() => Math.max(1, Math.ceil(this.filteredOrderRows().length / this.pageSize)));
+  readonly visibleOrderRows = computed(() => {
+    const start = (this.orderPage() - 1) * this.pageSize;
+    return this.filteredOrderRows().slice(start, start + this.pageSize);
   });
 
   private readonly draftOrderId = computed(() => {
@@ -102,23 +136,32 @@ export default class PurchaseOrdersComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.route.queryParamMap.subscribe(params => {
-      const id = String(params.get('id') || '').trim();
-      if (id) this.selectedOrderId.set(id);
+    this.route.queryParamMap.pipe(
+      map(params => (params.get('id') || '').trim()),
+      distinctUntilChanged(),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(id => {
+      this.clearMessages();
+      this.selectedOrderId.set(id);
+      this.selectedOrder.set(null);
+      this.seedReceiptDrafts(null);
+      this.loadPoAttachments(null);
+      this.showAttachments.set(false);
+      this.poAttachmentFile.set(null);
+      this.poAttachmentDraft.set({ category: 'vendor_invoice', description: '' });
+      if (id) this.loadOrder(id);
+      else this.loadOrders();
     });
-    this.loadOrders();
   }
 
   loadOrders(): void {
+    this.orderRequest?.unsubscribe();
     this.loading.set(true);
     this.error.set('');
-    this.purchaseOrdersApi.list().subscribe({
+    this.orderRequest = this.purchaseOrdersApi.list().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: res => {
-        const orders = Array.isArray(res?.items) ? res.items : [];
-        this.orders.set(orders);
-        if (!this.selectedOrderId() && orders[0]) this.selectedOrderId.set(orders[0].id);
-        this.seedReceiptDrafts(this.selectedOrder());
-        this.loadPoAttachments(this.selectedOrder());
+        this.orders.set(Array.isArray(res?.items) ? res.items : []);
+        this.orderPage.update(page => Math.min(page, this.orderPageCount()));
         this.loading.set(false);
       },
       error: err => {
@@ -128,11 +171,39 @@ export default class PurchaseOrdersComponent implements OnInit {
     });
   }
 
-  selectOrder(order: PurchaseOrder): void {
-    this.selectedOrderId.set(order.id);
-    this.seedReceiptDrafts(order);
-    this.loadPoAttachments(order);
-    this.showAttachments.set(false);
+  private loadOrder(id: string): void {
+    this.orderRequest?.unsubscribe();
+    this.loading.set(true);
+    this.orderNotFound.set(false);
+    this.error.set('');
+    this.orderRequest = this.purchaseOrdersApi.getById(id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ order }) => {
+        this.selectedOrder.set(order);
+        this.seedReceiptDrafts(order);
+        this.loadPoAttachments(order);
+        this.loading.set(false);
+      },
+      error: err => {
+        this.orderNotFound.set(err?.status === 404);
+        if (!this.orderNotFound()) this.error.set(this.extractError(err, 'Could not load the purchase order.'));
+        this.loading.set(false);
+      }
+    });
+  }
+
+  retryOrder(): void {
+    const id = this.selectedOrderId();
+    if (id) this.loadOrder(id);
+  }
+
+  setOrderQuery(query: string): void {
+    this.orderQuery.set(query);
+    this.orderPage.set(1);
+  }
+
+  setOrderStatusFilter(status: PurchaseOrderStatus | ''): void {
+    this.orderStatusFilter.set(status);
+    this.orderPage.set(1);
   }
 
   toggleAttachments(): void {
@@ -166,10 +237,12 @@ export default class PurchaseOrdersComponent implements OnInit {
     this.clearMessages();
     this.purchaseOrdersApi.deleteDraft(order.id).subscribe({
       next: () => {
-        this.orders.set(this.orders().filter(row => row.id !== order.id));
-        this.selectedOrderId.set(this.orders()[0]?.id || '');
-        this.status.set('Draft purchase order deleted.');
         this.saving.set(false);
+        this.orders.update(orders => orders.filter(item => item.id !== order.id));
+        if (this.selectedOrderId() !== order.id) return;
+        void this.router.navigate(['/purchase-orders'], { replaceUrl: true }).then(navigated => {
+          if (navigated && !this.selectedOrderId()) this.status.set('Draft purchase order deleted.');
+        });
       },
       error: err => this.failSave(err, 'Could not delete purchase order draft.')
     });
@@ -384,11 +457,11 @@ export default class PurchaseOrdersComponent implements OnInit {
   }
 
   loadPoAttachments(order: PurchaseOrder | null): void {
-    if (!order?.id) {
-      this.poAttachments.set([]);
-      return;
-    }
-    this.attachmentsApi.list({ purchaseOrderId: order.id }).subscribe({
+    if (order && order.id !== this.selectedOrderId()) return;
+    this.attachmentRequest?.unsubscribe();
+    this.poAttachments.set([]);
+    if (!order?.id) return;
+    this.attachmentRequest = this.attachmentsApi.list({ purchaseOrderId: order.id }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: res => this.poAttachments.set(Array.isArray(res?.attachments) ? res.attachments : []),
       error: () => this.poAttachments.set([])
     });
@@ -406,8 +479,7 @@ export default class PurchaseOrdersComponent implements OnInit {
     return 'Order placed';
   }
 
-  orderStatusLabel(order: PurchaseOrder | null | undefined): string {
-    const status = String(order?.status || '').toLowerCase();
+  orderStatusLabel(status: PurchaseOrderStatus): string {
     if (status === 'ordered') return 'Order placed';
     if (status === 'received') return 'Received';
     if (status === 'cancelled') return 'Cancelled';
@@ -503,10 +575,6 @@ export default class PurchaseOrdersComponent implements OnInit {
     return String(value || '')
       .replace(/_/g, ' ')
       .replace(/\b\w/g, char => char.toUpperCase());
-  }
-
-  trackOrder(_index: number, order: PurchaseOrder): string {
-    return order.id;
   }
 
   trackLine(_index: number, line: PurchaseOrderLine): string {
@@ -721,14 +789,11 @@ export default class PurchaseOrdersComponent implements OnInit {
   }
 
   private replaceOrder(order: PurchaseOrder, message: string): void {
-    const next = this.orders().some(row => row.id === order.id)
-      ? this.orders().map(row => row.id === order.id ? order : row)
-      : [order, ...this.orders()];
-    this.orders.set(next);
-    this.selectedOrderId.set(order.id);
+    this.saving.set(false);
+    if (this.selectedOrderId() !== order.id) return;
+    this.selectedOrder.set(order);
     this.seedReceiptDrafts(order);
     this.status.set(message);
-    this.saving.set(false);
   }
 
   private seedReceiptDrafts(order: PurchaseOrder | null): void {

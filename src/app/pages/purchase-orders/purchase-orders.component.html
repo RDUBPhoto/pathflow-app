@@ -3,7 +3,14 @@
 <header class="ui-header app-header">
   <div class="ui-toolbar">
     <div class="ui-buttons" slot="start">
-      <app-page-back-button></app-page-back-button>
+      @if (selectedOrderId()) {
+        <a class="btn ui-button btn-ghost-primary btn-icon" routerLink="/purchase-orders"
+          aria-label="Back to purchase orders" title="Back to purchase orders">
+          <ui-icon name="arrow-left"></ui-icon>
+        </a>
+      } @else {
+        <app-page-back-button></app-page-back-button>
+      }
     </div>
     <h1 class="ui-title">Purchase Orders</h1>
     <app-company-switcher></app-company-switcher>
@@ -26,41 +33,99 @@
       </section>
     }
 
-    <section class="po-shell app-surface">
-      <aside class="po-list">
-        <div class="panel-head">
-          <div>
-            <h2>Orders</h2>
-            <div class="panel-meta">{{ orders().length }} purchase order(s)</div>
-          </div>
-          <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="loadOrders()" [disabled]="loading()">Refresh</button>
+    @if (!selectedOrderId()) {
+      <section class="po-register" aria-label="Purchase order list">
+        <div class="po-filters">
+          <label class="po-search">
+            <span>Search purchase orders</span>
+            <input class="form-control" type="search" placeholder="PO, supplier, job, or SKU"
+              [ngModel]="orderQuery()" (ngModelChange)="setOrderQuery($event)" />
+          </label>
+          <label>
+            <span>Status</span>
+            <select class="form-select" [ngModel]="orderStatusFilter()" (ngModelChange)="setOrderStatusFilter($event)">
+              <option value="">All statuses</option>
+              @for (status of orderStatuses; track status) {
+                <option [value]="status">{{ orderStatusLabel(status) }}</option>
+              }
+            </select>
+          </label>
+          <button class="btn ui-button btn-outline-primary btn-icon" type="button" aria-label="Refresh purchase orders"
+            title="Refresh purchase orders" (click)="loadOrders()" [disabled]="loading()">
+            <ui-icon name="refresh"></ui-icon>
+          </button>
         </div>
 
-        @for (order of orders(); track trackOrder($index, order)) {
-          <button
-            type="button"
-            class="po-list-row"
-            [class.active]="selectedOrderId() === order.id"
-            (click)="selectOrder(order)">
-            <div class="po-list-title">{{ order.supplier || 'Unassigned Supplier' }}</div>
-            <div class="po-list-meta">{{ orderStatusLabel(order) }} · {{ order.lineCount }} line(s)</div>
-          </button>
-        }
-
-        @if (!loading() && !orders().length) {
+        @if (visibleOrderRows().length) {
+          <table class="table table-vcenter po-table" aria-label="Purchase orders">
+            <thead>
+              <tr>
+                <th scope="col">PO reference</th>
+                <th scope="col">Supplier</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="po-wide-column text-end">Lines</th>
+                <th scope="col" class="po-wide-column text-end">Subtotal</th>
+                <th scope="col" class="po-wide-column">Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of visibleOrderRows(); track row.order.id) {
+                <tr>
+                  <td>
+                    <a class="po-reference stretched-link" routerLink="/purchase-orders" [queryParams]="{ id: row.order.id }"
+                      [title]="row.references.length ? row.references.join(', ') : row.order.id">
+                      {{ row.reference }}@if (row.references.length > 1) { <small>+{{ row.references.length - 1 }}</small> }
+                    </a>
+                  </td>
+                  <td>{{ row.order.supplier || 'Unassigned' }}</td>
+                  <td>
+                    <span class="badge po-order-status"
+                      [class.bg-secondary-lt]="row.order.status === 'draft'"
+                      [class.bg-blue-lt]="row.order.status === 'ordered'"
+                      [class.bg-green-lt]="row.order.status === 'received'"
+                      [class.bg-red-lt]="row.order.status === 'cancelled'">
+                      {{ orderStatusLabel(row.order.status) }}
+                    </span>
+                  </td>
+                  <td class="po-wide-column text-end">{{ row.order.lineCount }}</td>
+                  <td class="po-wide-column text-end">{{ row.order.subtotal | currency:(row.order.currency || 'USD') }}</td>
+                  <td class="po-wide-column">{{ row.order.updatedAt | date:'mediumDate' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          <div class="po-list-footer">
+            <span aria-live="polite">
+              {{ (orderPage() - 1) * pageSize + 1 }}&ndash;{{ (orderPage() - 1) * pageSize + visibleOrderRows().length }} of {{ filteredOrderRows().length }}
+            </span>
+            @if (orderPageCount() > 1) {
+              <nav class="po-pagination" aria-label="Purchase order pages">
+                <button class="btn ui-button btn-outline-primary btn-sm btn-icon" type="button"
+                  aria-label="Previous page" title="Previous page" [disabled]="orderPage() === 1"
+                  (click)="orderPage.set(orderPage() - 1)">
+                  <ui-icon name="chevron-left"></ui-icon>
+                </button>
+                <button class="btn ui-button btn-outline-primary btn-sm btn-icon" type="button"
+                  aria-label="Next page" title="Next page" [disabled]="orderPage() >= orderPageCount()"
+                  (click)="orderPage.set(orderPage() + 1)">
+                  <ui-icon name="chevron-right"></ui-icon>
+                </button>
+              </nav>
+            }
+          </div>
+        } @else if (!loading() && !error()) {
           <div class="empty-state">
-            No purchase orders yet. Create a draft from Inventory job parts.
+            {{ orders().length ? 'No purchase orders match your filters.' : 'No purchase orders yet.' }}
           </div>
         }
-      </aside>
-
-      @if (selectedOrder(); as order) {
+      </section>
+    } @else if (selectedOrder(); as order) {
         <article class="po-detail">
           <div class="panel-head">
             <div>
               <h2>{{ order.supplier || 'Purchase Order' }}</h2>
               <div class="panel-meta">
-                {{ orderStatusLabel(order) }} · {{ order.lineCount }} line(s)
+                {{ orderStatusLabel(order.status) }} · {{ order.lineCount }} line(s)
                 @if (order.simulated) { · Development only }
               </div>
             </div>
@@ -321,12 +386,16 @@
             }
           </div>
         </article>
-      } @else {
-        <article class="po-detail empty-state">
-          {{ !loading() && selectedOrderId() ? 'Purchase order not found. Select an order from the list.' : 'Select a purchase order.' }}
-        </article>
-      }
-    </section>
+    } @else if (!loading()) {
+      <div class="empty-state">
+        @if (orderNotFound()) {
+          <p>Purchase order not found.</p>
+        } @else {
+          <button class="btn ui-button btn-outline-primary btn-sm me-2" type="button" (click)="retryOrder()">Retry</button>
+        }
+        <a routerLink="/purchase-orders">Back to purchase orders</a>
+      </div>
+    }
 
   </div>
 </div>

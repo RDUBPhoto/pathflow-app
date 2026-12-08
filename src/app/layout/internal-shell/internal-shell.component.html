@@ -106,6 +106,16 @@
           </a>
         }
 
+        @if (canAccess('purchase-orders')) {
+          <a class="nav-link" routerLink="/purchase-orders" routerLinkActive="active"
+            ariaCurrentWhenActive="page" aria-label="Purchase Orders" title="Purchase Orders">
+            <span class="icon-wrap">
+              <ui-icon name="shopping-bag"></ui-icon>
+            </span>
+            <span class="nav-label">Purchase Orders</span>
+          </a>
+        }
+
         @if (canAccess('customers')) {
           <a
             class="nav-link"

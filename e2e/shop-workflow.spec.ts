@@ -394,6 +394,78 @@ test('customers scroll to the last row and pagination on desktop and mobile', as
   await expect(content.getByRole('cell', { name: 'Layout Customer 30', exact: true })).toBeVisible();
 });
 
+test('purchase orders open from the sidebar, table rows, and direct links', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'purchase-orders@example.test', displayName: 'Purchase Orders QA'
+    }));
+  });
+  const orders = Array.from({ length: 26 }, (_, index) => {
+    const serial = String(index + 1).padStart(2, '0');
+    return {
+      id: `purchase-order-${serial}`, supplier: index === 0 ? 'Trail Supply' : 'Overland Parts and Accessories',
+      status: index === 0 ? 'ordered' : 'received', currency: 'USD', subtotal: 129.95,
+      createdAt: '2026-12-01T18:00:00Z', updatedAt: '2026-12-03T18:00:00Z',
+      lineCount: 1, lines: [{ lineId: `line-${serial}`, partName: `Brake rotor ${serial}`, qty: 1,
+        orderNumber: `SHOP-PO-${serial}`, jobNumber: `JOB-${serial}`, sku: `SKU-${serial}` }]
+    };
+  });
+  const detailRequests: string[] = [];
+  await page.route('**/api/**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/purchase-orders') {
+      const id = searchParams.get('id');
+      if (!id) return route.fulfill({ json: { ok: true, items: orders } });
+      detailRequests.push(id);
+      const order = orders.find(item => item.id === id);
+      return order ? route.fulfill({ json: { ok: true, order } }) : route.fulfill({ status: 404 });
+    }
+    const list = ['/api/customers', '/api/schedule', '/api/lanes', '/api/workitems'].includes(pathname);
+    return route.fulfill({ json: list ? [] : { ok: true, items: [], attachments: [], tasks: [] } });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/dashboard');
+  const nav = page.getByRole('link', { name: 'Purchase Orders', exact: true });
+  await nav.click();
+  await expect(nav).toHaveAttribute('aria-current', 'page');
+  const table = page.getByRole('table', { name: 'Purchase orders' });
+  await expect(table.getByRole('link', { name: 'SHOP-PO-01' })).toBeVisible();
+  expect(detailRequests).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('purchase-orders-desktop.png') });
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(table.getByRole('link', { name: 'SHOP-PO-26' })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous page' }).click();
+  const search = page.getByRole('searchbox', { name: 'Search purchase orders' });
+  await search.fill('trail JOB-01');
+  await expect(table.getByRole('row')).toHaveCount(2);
+  const status = page.getByRole('combobox', { name: 'Status' });
+  await status.selectOption('received');
+  await expect(page.getByText('No purchase orders match your filters.')).toBeVisible();
+  await status.selectOption('ordered');
+  const supplier = await table.getByRole('cell', { name: 'Trail Supply' }).boundingBox();
+  expect(supplier).not.toBeNull();
+  await page.mouse.click(supplier!.x + supplier!.width / 2, supplier!.y + supplier!.height / 2);
+  await expect(page).toHaveURL(/\/purchase-orders\?id=purchase-order-01$/);
+  await expect(page.getByRole('heading', { name: 'Trail Supply' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Receive All' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to purchase orders' }).click();
+  await expect(search).toHaveValue('trail JOB-01');
+  await expect(table.getByRole('link', { name: 'SHOP-PO-01' })).toBeVisible();
+  await page.goto('/purchase-orders?id=purchase-order-26');
+  await expect(page.getByText('Brake rotor 26', { exact: true })).toBeVisible();
+  await page.goto('/purchase-orders?id=missing-order');
+  await expect(page.getByText('Purchase order not found.', { exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/purchase-orders');
+  await expect(table.getByRole('link', { name: 'SHOP-PO-01' })).toBeVisible();
+  expect(await table.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath('purchase-orders-mobile.png') });
+  await table.getByRole('link', { name: 'SHOP-PO-01' }).click();
+  await expect(page.getByRole('heading', { name: 'Trail Supply' })).toBeVisible();
+});
+
 test('catalog and stock scroll to the last part and pagination', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({

@@ -426,6 +426,8 @@ test('purchase orders open from the sidebar, table rows, and direct links', asyn
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/dashboard');
+  const afterQuotes = page.locator('#workspace-nav-guide-target a[href="/quotes-invoices"] + a');
+  await expect(afterQuotes).toHaveAccessibleName('Purchase Orders');
   const nav = page.getByRole('link', { name: 'Purchase Orders', exact: true });
   await nav.click();
   await expect(nav).toHaveAttribute('aria-current', 'page');

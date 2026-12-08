@@ -61,6 +61,16 @@
           </a>
         }
 
+        @if (canAccess('purchase-orders')) {
+          <a class="nav-link" routerLink="/purchase-orders" routerLinkActive="active"
+            ariaCurrentWhenActive="page" aria-label="Purchase Orders" title="Purchase Orders">
+            <span class="icon-wrap">
+              <ui-icon name="shopping-bag"></ui-icon>
+            </span>
+            <span class="nav-label">Purchase Orders</span>
+          </a>
+        }
+
         @if (canAccess('jobs')) {
           <a
             class="nav-link"
@@ -103,16 +113,6 @@
               <ui-icon name="package"></ui-icon>
             </span>
             <span class="nav-label">Parts Catalog</span>
-          </a>
-        }
-
-        @if (canAccess('purchase-orders')) {
-          <a class="nav-link" routerLink="/purchase-orders" routerLinkActive="active"
-            ariaCurrentWhenActive="page" aria-label="Purchase Orders" title="Purchase Orders">
-            <span class="icon-wrap">
-              <ui-icon name="shopping-bag"></ui-icon>
-            </span>
-            <span class="nav-label">Purchase Orders</span>
           </a>
         }
 

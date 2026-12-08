@@ -362,6 +362,7 @@ async function recordInvoicePayment(tenantId, payload) {
     await ledger.createEntity({ partitionKey: tenantId, rowKey: ledgerKey, invoiceId,
       amount: sanitizeAmount(payload.paymentAmount), paidAt, provider: payload.paymentProvider,
       transactionId: asString(payload.paymentTransactionId), paymentKind: payload.paymentKind,
+      ...(payload.paymentMethod ? { paymentMethod: payload.paymentMethod, recordedBy: asString(payload.actor?.email) } : {}),
       mode: ["live", "test"].includes(payload.mode) ? payload.mode : "",
       accountNumber: maskCardLast4(payload.paymentAccountNumber) });
   } catch (error) {
@@ -398,6 +399,7 @@ async function recordInvoicePayment(tenantId, payload) {
       paidAmount: sanitizeAmount(payload.paidAmount),
       paymentKind: payload.paymentKind,
       paymentProvider: asString(payload.paymentProvider),
+      paymentMethod: asString(payload.paymentMethod),
       paymentTransactionId: asString(payload.paymentTransactionId),
       paymentAccountNumber: maskCardLast4(payload.paymentAccountNumber),
       paymentRecordedBy: asString(payload.actor?.email),
@@ -821,6 +823,11 @@ module.exports = async function (context, req) {
       return;
     }
 
+    const paymentMethod = asString(body.paymentMethod).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(body, "paymentMethod") && !["cash", "check", "other"].includes(paymentMethod)) {
+      context.res = json(400, { ok: false, error: "Select a valid offline payment method." });
+      return;
+    }
     const amount = sanitizeAmount(body.paymentAmount);
     if (!amount) {
       context.res = json(400, { ok: false, error: "A positive received amount is required." });
@@ -829,10 +836,16 @@ module.exports = async function (context, req) {
     const current = await getEntityIfExists(client, tenantId, invoiceId);
     const sharedRow = await getEntityIfExists(await getTableClient("servicedocuments"), tenantId, invoiceId);
     const sharedDocument = !sharedRow?.deleted && parseJson(sharedRow?.documentJson, null);
-    const useSaved = isIssuedInvoice(sharedDocument) || (isPartsThenLabor(sharedDocument) && sharedDocument.stage === "draft");
+    const savedDraft = sharedDocument?.documentType === "invoice" && sharedDocument.stage === "draft";
+    const useSaved = isIssuedInvoice(sharedDocument) || (savedDraft && (paymentMethod || isPartsThenLabor(sharedDocument)));
+    if (paymentMethod && !useSaved) {
+      context.res = json(409, { ok: false, error: "Save an active invoice before recording an offline payment." });
+      return;
+    }
     const snapshot = useSaved ? savedInvoiceSnapshot(sharedDocument, current || {}) : current;
     const hasBalance = useSaved || !!current?.publicToken;
     const replay = current?.paymentProvider === "manual" && current.paymentAmount === amount &&
+      asString(current.paymentMethod) === paymentMethod &&
       (!hasBalance || invoiceBalance(snapshot) === 0);
     if (hasBalance && amount !== invoiceBalance(snapshot) && !replay) {
       context.res = json(409, { ok: false, error: "The received amount does not match the current invoice balance." });
@@ -841,14 +854,15 @@ module.exports = async function (context, req) {
     const previousPaid = hasBalance ? invoicePreviouslyPaid(snapshot) : 0;
     const staged = isPartsThenLabor(sharedDocument);
     const payment = {
-      ...body,
+      ...(paymentMethod ? {} : body),
       invoiceId,
       actor,
       paymentAmount: amount,
       paidAmount: replay ? current.paidAmount : Math.round((previousPaid + amount) * 100) / 100,
       paymentProvider: "manual",
+      paymentMethod,
       paymentTransactionId: "",
-      ...(staged ? {
+      ...(staged || paymentMethod ? {
         billingPlan: sharedDocument.billingPlan, lineItems: sharedDocument.lineItems,
         invoiceNumber: sharedDocument.invoiceNumber, jobNumber: sharedDocument.jobNumber, customerId: sharedDocument.customerId,
         customerName: sharedDocument.customerName, vehicle: sharedDocument.vehicle, businessName: sharedDocument.businessName
@@ -862,7 +876,7 @@ module.exports = async function (context, req) {
     if (existingAttempt) {
       const previousPayment = parseJson(existingAttempt.paymentJson, {});
       if (existingAttempt.state !== "confirmed" || previousPayment.paymentProvider !== "manual" ||
-          previousPayment.paymentAmount !== amount) {
+          previousPayment.paymentAmount !== amount || asString(previousPayment.paymentMethod) !== paymentMethod) {
         context.res = json(409, { ok: false, error: "An online or different payment is already recorded or pending for this balance." });
         return;
       }

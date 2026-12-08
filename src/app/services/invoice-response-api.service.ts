@@ -20,6 +20,7 @@ export type InvoiceResponsePayload = {
   businessName?: string;
   paymentKind?: 'initial' | 'final';
   paymentAmount?: number;
+  paymentMethod?: 'cash' | 'check' | 'other';
   paymentProvider?: string;
   paymentTransactionId?: string;
   paymentAccountNumber?: string;

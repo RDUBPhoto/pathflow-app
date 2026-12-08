@@ -600,3 +600,40 @@ test('offline invoice payments preserve an unspecified processor mode', () => fi
   });
   assert.equal([...rows('paymentledger').values()][0].mode, '');
 }));
+
+test('POS cash uses the saved draft balance, retains tender type, and records once', () => fixture(async ({
+  addSharedInvoice, rows, processorCalls
+}) => {
+  const headers = { host: 'localhost:4200', 'x-dev-user-email': 'staff@example.test', 'x-tenant-id': 'shop-a' };
+  const pay = async (patch = {}) => {
+    const context = { log: { error() {} } };
+    await invoiceResponse(context, { method: 'POST', headers, body: {
+      op: 'record-manual-payment', action: 'pay', invoiceId: 'invoice-a', paymentMethod: 'cash', paymentAmount: 125,
+      customerId: 'wrong-customer', ...patch
+    } });
+    return context.res;
+  };
+  assert.equal((await pay()).status, 409, 'a published link alone is not a saved POS invoice');
+  addSharedInvoice({ stage: 'canceled', customerId: 'customer-a', paidAmount: 0 });
+  assert.equal((await pay()).status, 409);
+  addSharedInvoice({ stage: 'draft', customerId: 'customer-a', paidAmount: 0 });
+  assert.equal((await pay({ paymentMethod: 'card' })).status, 400);
+  assert.equal((await pay({ paymentAmount: 124 })).status, 409);
+  assert.equal((await pay({ paymentAmount: 150 })).status, 409);
+  assert.equal((await pay()).status, 200);
+  assert.equal((await pay()).status, 200);
+  assert.equal((await pay({ paymentMethod: 'check' })).status, 409, 'a different tender is not a replay');
+  assert.equal(rows('paymentledger').size, 1);
+  const [payment] = rows('paymentledger').values();
+  assert.equal(payment.paymentMethod, 'cash');
+  assert.equal(payment.amount, 125);
+  assert.equal(payment.recordedBy, 'staff@example.test');
+  const saved = rows('invoiceresponses').get('shop-a|invoice-a');
+  assert.equal(saved.paidAmount, 125);
+  assert.equal(saved.customerId, 'customer-a');
+  assert.equal(rows('servicejobs').size, 1);
+  assert.equal(processorCalls.length, 0);
+  const [{ document }] = await listDocuments('shop-a');
+  assert.equal(document.stage, 'accepted');
+  assert.ok(document.timeline.some(entry => entry.message === '$125.00 cash payment received.'));
+}, 'paylynx'));

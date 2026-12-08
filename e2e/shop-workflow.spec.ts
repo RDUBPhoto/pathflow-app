@@ -78,6 +78,137 @@ test('the customer portal shows the uploaded logo instead of the business name',
   await expect(logo).toHaveCount(0);
 });
 
+test('customer profile, quote, and invoice open the selected customer portal in a new tab', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'portal-links@example.test', displayName: 'Portal Links QA'
+    }));
+  });
+  const customerId = 'portal-link-customer';
+  const customer = { id: customerId, name: 'Portal Link Customer', firstName: 'Portal', lastName: 'Link Customer' };
+  const documents = ['quote', 'invoice'].map(documentType => {
+    const id = `portal-${documentType}`;
+    return { id, revision: '1', document: {
+      id, customerId, customerName: customer.name, documentType, stage: 'sent',
+      invoiceNumber: documentType === 'quote' ? 'QTE-PORTAL' : 'INV-PORTAL'
+    } };
+  });
+
+  await page.context().route('**/api/**', route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/service-documents') return route.fulfill({ json: { items: documents } });
+    if (pathname === '/api/customers') return route.fulfill({ json: [customer] });
+    if (pathname === '/api/customer-portal') {
+      if (request.method() === 'POST') {
+        const { action, documentId } = request.postDataJSON();
+        return route.fulfill({ json: action === 'revoke'
+          ? { status: 'revoked' }
+          : { status: 'active', path: `/visit/primary-location#${documentId}-fixture` } });
+      }
+      return route.fulfill({ json: { customerName: customer.name, vehicle: 'Shop Test Vehicle', status: 'active',
+        timeline: [], activity: [], payments: [], appointment: null, quote: null, invoice: null } });
+    }
+    const list = ['/api/schedule', '/api/lanes', '/api/workitems'].includes(pathname);
+    return route.fulfill({ json: list ? [] : { ok: true, items: [], tasks: [] } });
+  });
+
+  for (const [path, documentId, width] of [
+    [`/customers/${customerId}`, 'portal-quote', 390],
+    ['/quotes/portal-quote', 'portal-quote', 1440],
+    ['/invoices/portal-invoice', 'portal-invoice', 1440]
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(path);
+    await page.getByRole('button', { name: 'Customer Portal', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Customer Portal', exact: true });
+    if (path.startsWith('/customers/')) await dialog.getByRole('combobox', { name: 'Visit' }).selectOption(documentId);
+    const open = dialog.getByRole('link', { name: 'Open portal in a new tab' });
+    const url = new URL(`/visit/primary-location#${documentId}-fixture`, page.url()).href;
+    await expect(open).toHaveAttribute('href', url);
+    await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible();
+    const [newTab] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
+    await expect(newTab).toHaveURL(url);
+    expect(await newTab.evaluate(() => window.opener === null)).toBeTruthy();
+    await newTab.close();
+    await expect(dialog).toBeVisible();
+    if (documentId === 'portal-invoice') {
+      await dialog.getByRole('button', { name: 'Revoke link' }).click();
+      await expect(dialog.getByRole('button', { name: 'Create new link' })).toBeVisible();
+      await expect(open).toHaveCount(0);
+    }
+  }
+});
+
+test('an open mobile visit refreshes from an accepted quote to the issued invoice', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  const visitPath = '/visit/primary-location#vp_resume_fixture';
+  let stage = 'sent';
+  let responseStatus = 200;
+  const quote = { id: 'resume-quote', number: 'QTE-RESUME', total: 150, lines: [] };
+  const invoice = { id: 'resume-invoice', number: 'INV-RESUME', total: 150, balance: 150, canPay: true, lines: [] };
+  const step = (id: string, label: string, state: string, description: string) => ({
+    id, label, state, description, events: [], at: '', icon: 'file-text'
+  });
+  await page.route('**/api/quote-response', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ action: 'accept', quoteId: quote.id });
+    stage = 'accepted';
+    return route.fulfill({ json: { ok: true, stage } });
+  });
+  await page.route('**/api/customer-portal', route => {
+    expect(route.request().headers()['x-visit-token']).toBe('vp_resume_fixture');
+    if (responseStatus !== 200) return route.fulfill({ status: responseStatus, json: { error: 'Visit link unavailable.' } });
+    const issued = stage === 'issued';
+    return route.fulfill({ json: {
+      status: 'active', progress: issued ? 'Invoice available' : stage === 'sent' ? 'Quote ready' : 'Quote accepted',
+      businessName: 'Test Shop', customerName: 'Visit Test Customer', vehicle: '2024 Ford Bronco',
+      activity: [], payments: [], appointment: null,
+      quote: { ...quote, stage: stage === 'sent' ? 'sent' : 'accepted', canRespond: stage === 'sent' },
+      invoice: issued ? invoice : null,
+      timeline: [
+        step('quote', 'Quote & approval', stage === 'sent' ? 'current' : 'complete', 'Your quote'),
+        step('invoice', 'Invoice', issued ? 'complete' : stage === 'sent' ? 'upcoming' : 'current',
+          issued ? 'Your shared invoice is available.' : 'Your invoice will appear once the shop shares it.'),
+        step('payment', 'Payment', issued ? 'current' : 'upcoming', 'Payment details')
+      ]
+    } });
+  });
+
+  await page.goto(visitPath);
+  const timeline = page.getByRole('region', { name: 'Visit timeline' });
+  const current = timeline.locator('[aria-current="step"]');
+  await expect(current).toContainText('Quote & approval');
+  await page.getByRole('button', { name: 'Accept Quote' }).click();
+  await expect(current).toContainText('Invoice');
+  await expect(page.getByText('Your invoice will appear once the shop shares it.')).toBeVisible();
+  const quoteStep = timeline.getByRole('button', { name: /^Quote & approval/ });
+  await quoteStep.click();
+  await expect(quoteStep).toHaveAttribute('aria-expanded', 'true');
+
+  stage = 'issued';
+  await page.clock.fastForward(2000);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(current).toContainText('Payment');
+  await expect(current).toHaveAttribute('aria-expanded', 'true');
+  await expect(quoteStep).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.visit-documents h2')).toHaveText(['Invoice INV-RESUME', 'Quote QTE-RESUME']);
+  await expect(page.locator('.status-card').getByRole('link', { name: 'Pay $150.00' })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${visitPath}$`));
+
+  const nextPoll = (status: number) => Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/customer-portal') && response.status() === status),
+    page.clock.fastForward(30_000)
+  ]);
+  responseStatus = 503;
+  await nextPoll(503);
+  await expect(page.getByRole('heading', { name: 'Invoice INV-RESUME' })).toBeVisible();
+  responseStatus = 404;
+  await nextPoll(404);
+  await expect(page.getByRole('alert')).toHaveText('Visit link unavailable.');
+  await expect(page.getByRole('heading', { name: 'Invoice INV-RESUME' })).toHaveCount(0);
+});
+
 test('dashboard lanes give long customer and vehicle details room to wrap', async ({ page }) => {
   const customer = {
     id: 'long-card-customer',
@@ -850,6 +981,94 @@ test(`PayLynx ${mode} checkout loads matching hosted fields and waits for confir
   await page.getByRole('button', { name: 'Pay Invoice', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your invoice is paid' })).toBeVisible();
 });
+}
+
+for (const tender of ['cash', 'card'] as const) {
+  test(`invoice POS collects ${tender} without leaving the invoice`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'pos-test@example.test', displayName: 'POS Test'
+    })));
+    const invoiceId = 'invoice-pos-fixture';
+    let paid = false;
+    let releaseCharge = () => {};
+    const confirmCharge = new Promise<void>(resolve => { releaseCharge = resolve; });
+    const submissions: Array<Record<string, unknown>> = [];
+    await page.route('https://tokenization.sandbox.paylynxgateway.com/tokenization/v0.3', route => route.fulfill({
+      contentType: 'application/javascript', body: `window.HostedTokenization = class {
+        constructor(key, {target}) { this.frame = document.createElement('iframe'); target.append(this.frame); }
+        on(event, ready) { queueMicrotask(ready); return this; }
+        getNonceToken() { return Promise.resolve({ nonce: 'testfixture', expiryMonth: '12', expiryYear: '2030', avsZip: '78130' }); }
+        setStyles() {} destroy() { this.frame.remove(); }
+      };`
+    }));
+    await page.route('**/api/**', async route => {
+      const request = route.request();
+      const { pathname, searchParams } = new URL(request.url());
+      if (pathname === '/api/service-documents') return route.fulfill({ json: { items: [{
+        id: invoiceId, revision: paid ? '2' : '1', document: {
+          id: invoiceId, invoiceNumber: 'INV-POS', documentType: 'invoice', stage: paid ? 'accepted' : 'draft',
+          customerName: 'Counter Customer', total: 25, paidAmount: paid ? 25 : 0,
+          lineItems: [{ id: 'pos-part', type: 'part', quantity: 1, unitPrice: 25, description: 'Shop part' }]
+        }
+      }] } });
+      if (pathname === '/api/settings' && searchParams.get('key') === 'billing.paymentProviders') {
+        return route.fulfill({ json: { value: { defaultProvider: 'paylynx', providers: [
+          { key: 'paylynx', label: 'PayLynx', connected: true, mode: 'test' }
+        ] } } });
+      }
+      if (pathname === '/api/payment-charge' && request.method() === 'GET') {
+        expect(searchParams.get('staffCharge')).toBe('true');
+        expect(searchParams.get('invoiceId')).toBe(invoiceId);
+        return route.fulfill({ json: { ok: true, tokenizationKey: 'pk_fixture', mode: 'test',
+          invoiceId, amount: 25, paymentProvider: 'paylynx' } });
+      }
+      if (pathname === '/api/payment-charge' || (pathname === '/api/invoice-response' && request.method() === 'POST')) {
+        submissions.push(request.postDataJSON());
+        if (pathname === '/api/payment-charge') await confirmCharge;
+        paid = true;
+        return route.fulfill({ json: { ok: true, stage: 'accepted', invoiceId, provider: 'paylynx', transactionId: 'fixture-charge' } });
+      }
+      return route.fulfill({ json: ['/api/customers', '/api/schedule', '/api/workitems'].includes(pathname) ? [] : { ok: true, items: [] } });
+    });
+    await page.setViewportSize({ width: tender === 'cash' ? 390 : 1440, height: 900 });
+    await page.goto(`/invoices/${invoiceId}`);
+    const collect = page.getByRole('button', { name: 'Collect payment', exact: true });
+    await collect.click();
+    const dialog = page.getByRole('dialog', { name: 'Collect payment' });
+    await expect(dialog).toContainText('$25.00');
+    await expect(dialog.getByRole('radio', { name: 'Check', exact: true })).toBeEnabled();
+    try {
+      await dialog.locator(`label[for="collect-payment-${tender}"]`).click();
+      if (tender === 'cash') {
+        const received = dialog.getByRole('textbox', { name: 'Cash received' });
+        const record = dialog.getByRole('button', { name: 'Record payment' });
+        await received.fill('20');
+        await expect(record).toBeDisabled();
+        await received.fill('40');
+        await expect(dialog.getByText('$15.00', { exact: true })).toBeVisible();
+        await record.click();
+        await expect.poll(() => submissions).toEqual([{ invoiceId, tenantId: 'primary-location', action: 'pay',
+          op: 'record-manual-payment', paymentAmount: 25, paymentMethod: 'cash' }]);
+      } else {
+        await expect(dialog.getByText('Sandbox · Test cards only')).toBeVisible();
+        await expect(dialog.locator('iframe[title="PayLynx secure card details"]')).toBeVisible();
+        const sent = page.waitForRequest(req => req.url().endsWith('/api/payment-charge') && req.method() === 'POST');
+        await dialog.getByRole('button', { name: 'Charge $25.00', exact: true }).click();
+        await sent;
+        await expect(dialog.getByRole('button', { name: 'Close payment' })).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeVisible();
+        await expect.poll(() => submissions).toEqual([{ invoiceId, tenantId: 'primary-location', staffCharge: true, amount: '25.00',
+          source: 'nonce-testfixture', expiryMonth: '12', expiryYear: '2030', billingZip: '78130' }]);
+        releaseCharge();
+      }
+      await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`/invoices/${invoiceId}$`));
+      await expect(collect).toHaveCount(0);
+    } finally {
+      releaseCharge();
+    }
+  });
 }
 
 for (const scenario of ['void', 'refund'] as const) {

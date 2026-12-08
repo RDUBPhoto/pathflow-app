@@ -2,6 +2,12 @@
   background: var(--tblr-bg-surface-secondary);
 }
 
+.embedded-payment .payment-panel {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .invoice-payment-wrap {
   min-height: 100%;
   display: grid;

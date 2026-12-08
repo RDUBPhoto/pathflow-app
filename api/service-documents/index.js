@@ -114,9 +114,11 @@ async function listDocuments(tenantId) {
           const id = `ledger-payment-${entry.rowKey}`;
           const amount = sanitizeAmount(entry.amount);
           if (!entry.paidAt || !amount || ids.has(id)) continue;
+          const method = entry.paymentMethod === "other" ? "offline"
+            : ["cash", "check"].includes(entry.paymentMethod) ? entry.paymentMethod : "";
           document.timeline.push({ id, createdAt: entry.paidAt,
-            message: `${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount)} payment received.`,
-            actorType: entry.provider === "manual" ? "system" : "customer", createdBy: "" });
+            message: `${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount)} ${method ? method + " " : ""}payment received.`,
+            actorType: entry.provider === "manual" ? "system" : "customer", createdBy: entry.recordedBy || "" });
         }
       }
       const transactions = history.filter(entry => entry.provider === "paylynx").map(entry => ({

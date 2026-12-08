@@ -121,6 +121,36 @@
     }
 
     <div class="visit-documents">
+      @if (data.invoice; as invoice) {
+        <section class="card">
+          <div class="card-header"><h2 class="card-title">Invoice {{ invoice.number }}</h2></div>
+          <div class="card-body">
+            @if (invoice.dueDate) { <p class="text-secondary">Due {{ invoice.dueDate }}</p> }
+            @if (invoice.lines.length) {
+              <ul class="visit-lines">
+                @for (line of invoice.lines; track $index) {
+                  <li><span>{{ line.description }} <small class="text-secondary">× {{ line.quantity }}</small></span><span>{{ line.total | currency }}</span></li>
+                }
+              </ul>
+            }
+            <div class="visit-total"><span>Invoice total</span><strong>{{ invoice.total | currency }}</strong></div>
+            <div class="visit-total"><span>Balance due</span><strong>{{ invoice.balance | currency }}</strong></div>
+            <div class="visit-actions">
+              <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="!!downloadBusy()" (click)="downloadPdf('invoice')">
+                <ui-icon name="download"></ui-icon> Download invoice
+              </button>
+            </div>
+            @if (invoice.canPay) {
+              <div class="visit-actions">
+                <a class="btn btn-primary" [routerLink]="['/invoice-payment']"
+                   [queryParams]="{ invoiceId: invoice.id, tenantId: tenant() }" [fragment]="token()">Pay {{ invoice.balance | currency }}</a>
+              </div>
+            } @else if (data.status === 'active' && invoice.balance > 0) {
+              <p class="text-secondary mt-2 mb-0">Online payment is unavailable. Contact the shop to pay this balance.</p>
+            }
+          </div>
+        </section>
+      }
       @if (data.quote; as quote) {
         <section class="card">
           <div class="card-header"><h2 class="card-title">Quote {{ quote.number }}</h2></div>
@@ -153,36 +183,6 @@
                   {{ pendingDecision() === 'decline' ? 'Declining…' : 'Decline Quote' }}
                 </button>
               </div>
-            }
-          </div>
-        </section>
-      }
-      @if (data.invoice; as invoice) {
-        <section class="card">
-          <div class="card-header"><h2 class="card-title">Invoice {{ invoice.number }}</h2></div>
-          <div class="card-body">
-            @if (invoice.dueDate) { <p class="text-secondary">Due {{ invoice.dueDate }}</p> }
-            @if (invoice.lines.length) {
-              <ul class="visit-lines">
-                @for (line of invoice.lines; track $index) {
-                  <li><span>{{ line.description }} <small class="text-secondary">× {{ line.quantity }}</small></span><span>{{ line.total | currency }}</span></li>
-                }
-              </ul>
-            }
-            <div class="visit-total"><span>Invoice total</span><strong>{{ invoice.total | currency }}</strong></div>
-            <div class="visit-total"><span>Balance due</span><strong>{{ invoice.balance | currency }}</strong></div>
-            <div class="visit-actions">
-              <button type="button" class="btn btn-outline-secondary btn-sm" [disabled]="!!downloadBusy()" (click)="downloadPdf('invoice')">
-                <ui-icon name="download"></ui-icon> Download invoice
-              </button>
-            </div>
-            @if (invoice.canPay) {
-              <div class="visit-actions">
-                <a class="btn btn-primary" [routerLink]="['/invoice-payment']"
-                   [queryParams]="{ invoiceId: invoice.id, tenantId: tenant() }" [fragment]="token()">Pay {{ invoice.balance | currency }}</a>
-              </div>
-            } @else if (data.status === 'active' && invoice.balance > 0) {
-              <p class="text-secondary mt-2 mb-0">Online payment is unavailable. Contact the shop to pay this balance.</p>
             }
           </div>
         </section>

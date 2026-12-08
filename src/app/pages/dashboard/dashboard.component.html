@@ -125,8 +125,8 @@
                     @if (completionBadgeLabel(it, lane); as completionBadge) {
                       <span class="card-complete-badge card-complete-badge-top">{{ completionBadge }}</span>
                     }
-                    @if (needsScheduledBadgeLabel(it, lane); as needsScheduleBadge) {
-                      <span class="card-complete-badge card-needs-schedule-badge card-complete-badge-top">{{ needsScheduleBadge }}</span>
+                    @if (invoiceSchedulingBadgeLabel(it, lane); as invoiceSchedulingBadge) {
+                      <span class="card-complete-badge card-invoice-action-badge card-complete-badge-top">{{ invoiceSchedulingBadge }}</span>
                     }
                     @if (possibleDuplicateBadgeLabel(it); as duplicateBadge) {
                       <span class="card-complete-badge card-duplicate-badge card-complete-badge-top">{{ duplicateBadge }}</span>
@@ -639,7 +639,7 @@
       @if (scheduleBalancePrompt(); as prompt) {
         <header class="ui-header"><div class="ui-toolbar"><h2 class="ui-title">Open invoice balance</h2></div></header>
         <div class="ui-content app-padding">
-          <p class="mb-0">{{ prompt.invoiceNumber }} has <strong>{{ prompt.due | currency }} due</strong>. You can still schedule this appointment.</p>
+          <p class="mb-0">{{ prompt.invoiceNumber }} has <strong>{{ prompt.due | currency }} due</strong>. Do you want to schedule this job before the balance is paid?</p>
         </div>
         <footer class="ui-footer d-flex flex-wrap justify-content-end gap-2 p-3">
           <button class="btn btn-outline-secondary" type="button" (click)="scheduleBalancePrompt.set(null)">Cancel</button>

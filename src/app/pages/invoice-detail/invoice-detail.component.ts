@@ -2,7 +2,7 @@ import { ToastController, UiModal } from '../../ui/overlays';
 import { UiIcon } from '../../ui/icons';
 import { TrailBlock } from '../../ui/trail-loader';
 import { CommonModule, CurrencyPipe, DatePipe } from '@angular/common';
-import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription, catchError, finalize, firstValueFrom, of, timeout } from 'rxjs';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
@@ -45,10 +45,12 @@ import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-form
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, laborRateLine, linkedLaborRate, normalizeLaborRates } from '../../utils/labor-rates';
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { environment } from '../../../environments/environment';
+import InvoicePaymentComponent from '../invoice-payment/invoice-payment.component';
 
 type StatusTone = 'neutral' | 'success' | 'error';
 type InvoiceCustomerScope = { id: string; customerId: string; tenant: string };
 type InvoiceRecipients = { email: string; phone: string; sms: string };
+type InStorePaymentMethod = 'card' | 'cash' | 'check' | 'other';
 type RefundAllocation = {
   provider: string;
   originalTransactionId: string;
@@ -86,7 +88,8 @@ type LinkedPurchaseOrderRow = {
     RouterLink,
     PageBackButtonComponent,
     CompanySwitcherComponent,
-    UserMenuComponent
+    UserMenuComponent,
+    InvoicePaymentComponent
   ],
   templateUrl: './invoice-detail.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -209,6 +212,40 @@ export default class InvoiceDetailComponent implements OnDestroy {
     return this.normalizePaidAmount(this.invoice()?.paidAmount);
   });
   readonly amountDue = computed(() => this.roundCurrency(Math.max(0, this.totals().total - this.paidAmount())));
+  readonly collectPaymentContext = signal<(InvoiceCustomerScope & { balance: number }) | null>(null);
+  readonly inStorePaymentMethods: readonly InStorePaymentMethod[] = ['card', 'cash', 'check', 'other'];
+  readonly collectPaymentMethod = signal<InStorePaymentMethod>('cash');
+  readonly recordingOfflinePayment = signal(false);
+  private readonly refreshingCollectedPayment = signal(false);
+  readonly collectPaymentError = signal('');
+  readonly offlinePaymentUnconfirmed = signal(false);
+  readonly cashTendered = signal('');
+  private readonly embeddedCardPayment = viewChild<InvoicePaymentComponent>('embeddedCardPayment');
+  readonly collectingPayment = computed(() => this.recordingOfflinePayment() || this.refreshingCollectedPayment() ||
+    !!this.embeddedCardPayment()?.hasPendingAction());
+  readonly paymentMethodLocked = computed(() => this.collectingPayment() || this.offlinePaymentUnconfirmed() ||
+    !!this.embeddedCardPayment()?.gatewayPending());
+  readonly canShowCollectPayment = computed(() => {
+    const detail = this.invoice();
+    return !!detail && (isIssuedInvoice(detail) || (detail.documentType === 'invoice' && detail.stage === 'draft')) && this.amountDue() > 0;
+  });
+  readonly canKeyInCard = computed(() => this.paymentAvailability().provider?.key === 'paylynx');
+  private readonly cashReceived = computed(() => {
+    const entered = this.cashTendered().trim();
+    return /^\d{1,8}(\.\d{1,2})?$/.test(entered) ? Number(entered) : null;
+  });
+  readonly cashChange = computed(() => {
+    const collection = this.collectPaymentContext();
+    const cash = this.cashReceived();
+    return collection && cash !== null && cash >= collection.balance ? this.roundCurrency(cash - collection.balance) : null;
+  });
+  readonly canRecordOfflinePayment = computed(() => {
+    const collection = this.collectPaymentContext();
+    const method = this.collectPaymentMethod();
+    return !!collection && this.amountDue() === collection.balance && !this.hasChanges() &&
+      !this.collectingPayment() && !this.offlinePaymentUnconfirmed() && method !== 'card' &&
+      (method !== 'cash' || this.cashChange() !== null);
+  });
   readonly partsFirstBilling = computed(() => isPartsThenLabor(this.invoice()));
   readonly quoteLaborNotice = QUOTE_LABOR_NOTICE;
   readonly hasQuoteLabor = computed(() => this.invoice()?.documentType === 'quote' && this.lineItems().some(line => line.type === 'labor'));
@@ -1504,11 +1541,94 @@ export default class InvoiceDetailComponent implements OnDestroy {
     }
   }
 
-  openPaylynxCharge(): void {
+  openCollectPayment(): void {
     this.closeInvoiceActionsMenu();
     const detail = this.invoice();
-    if (!detail || detail.documentType !== 'invoice' || detail.stage === 'draft' || this.hasChanges() || this.amountDue() <= 0) return;
-    void this.router.navigate(['/invoices', detail.id, 'charge'], { queryParams: { tenantId: this.tenantContext.tenantId() } });
+    if (!detail || !this.canShowCollectPayment() || this.collectingPayment() || this.saving() || this.sendingInvoice() || this.refundingCustomer()) return;
+    if (this.hasChanges()) {
+      this.setStatus('Save your invoice changes before collecting payment.', 'error');
+      return;
+    }
+    const balance = this.amountDue();
+    this.collectPaymentError.set('');
+    this.offlinePaymentUnconfirmed.set(false);
+    this.cashTendered.set(balance.toFixed(2));
+    this.collectPaymentMethod.set(this.canKeyInCard() ? 'card' : 'cash');
+    this.collectPaymentContext.set({ ...this.invoiceRecipientScope(detail), balance });
+  }
+
+  closeCollectPayment(): void {
+    if (this.collectingPayment()) return;
+    this.collectPaymentContext.set(null);
+  }
+
+  chooseCollectPaymentMethod(method: InStorePaymentMethod): void {
+    if (this.paymentMethodLocked() || (method === 'card' && !this.canKeyInCard())) return;
+    this.collectPaymentMethod.set(method);
+    this.collectPaymentError.set('');
+  }
+
+  hasPendingAction(): boolean {
+    return this.collectingPayment();
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  onPaymentBeforeUnload(event: BeforeUnloadEvent): void {
+    if (!this.recordingOfflinePayment()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }
+
+  async recordOfflinePayment(): Promise<void> {
+    const collection = this.collectPaymentContext();
+    const method = this.collectPaymentMethod();
+    if (!collection || method === 'card' || !this.canRecordOfflinePayment() || !this.matchesInvoiceRecipientScope(collection)) return;
+    const change = method === 'cash' ? this.cashChange() : null;
+    let submitted = false;
+    this.recordingOfflinePayment.set(true);
+    this.collectPaymentError.set('');
+    try {
+      await this.invoicesData.waitForSharedDocument(collection.id);
+      if (!this.matchesInvoiceRecipientScope(collection) || this.hasChanges() || this.amountDue() !== collection.balance) {
+        this.collectPaymentError.set('The invoice changed. Review the balance before recording payment.');
+        return;
+      }
+      submitted = true;
+      const result = await firstValueFrom(this.invoiceResponseApi.recordManualPayment({
+        invoiceId: collection.id, tenantId: collection.tenant, action: 'pay', paymentAmount: collection.balance, paymentMethod: method
+      }).pipe(timeout(25_000)));
+      if (!result?.ok) throw new Error('Payment was not confirmed.');
+      const message = method === 'cash' ? `Cash payment recorded. Change due: ${this.formatUsd(change || 0)}.`
+        : method === 'check' ? 'Check payment recorded.' : 'Offline payment recorded.';
+      await this.finishCollectedPayment(collection, message);
+    } catch (error) {
+      if (this.collectPaymentContext() !== collection) return;
+      const status = (error as { status?: number })?.status;
+      if (submitted && (!status || status >= 500)) {
+        this.offlinePaymentUnconfirmed.set(true);
+        this.collectPaymentError.set('Payment could not be confirmed. Close this dialog and refresh the invoice before trying again.');
+      } else {
+        this.collectPaymentError.set(this.extractSendFailureReason(error) || 'Could not record the payment.');
+      }
+    } finally {
+      this.recordingOfflinePayment.set(false);
+    }
+  }
+
+  async onCardPaymentConfirmed(): Promise<void> {
+    const collection = this.collectPaymentContext();
+    if (collection) await this.finishCollectedPayment(collection, 'Card payment received.');
+  }
+
+  private async finishCollectedPayment(collection: InvoiceCustomerScope, message: string): Promise<void> {
+    this.refreshingCollectedPayment.set(true);
+    try {
+      await this.invoicesData.refreshSharedDocuments();
+      if (this.collectPaymentContext() === collection) this.collectPaymentContext.set(null);
+      if (this.matchesInvoiceRecipientScope(collection)) this.setStatusAfterModalClose(message, 'success');
+    } finally {
+      this.refreshingCollectedPayment.set(false);
+    }
   }
 
   openPaylynxReturn(allocation: RefundAllocation): void {
@@ -1989,6 +2109,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
   private lastNotificationView = '';
 
   private loadInvoice(id: string): void {
+    if (this.collectPaymentContext()?.id !== id) this.collectPaymentContext.set(null);
     this.loading.set(true);
     this.error.set('');
     this.clearStatus();

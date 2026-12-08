@@ -1098,6 +1098,8 @@ for (const paid of [true, false]) test(`dragging a${paid ? ' paid' : 'n unpaid'}
   const scheduled = page.locator('.lane').filter({ has: page.getByRole('button', { name: 'Add to Scheduled', exact: true }) });
   const card = invoices.locator('.cards > .card').filter({ hasText: 'INV-SCHEDULE-NEW' });
   await expect(card.getByRole('button', { name: 'Schedule job', exact: true })).toBeVisible();
+  await expect(card.getByText('Needs Scheduled', { exact: true })).toHaveCount(paid ? 1 : 0);
+  await expect(card.getByText('Balance Due', { exact: true })).toHaveCount(paid ? 0 : 1);
   const invoiceLaneId = await invoices.locator('.cards').getAttribute('id');
   const scheduledLaneId = await scheduled.locator('.cards').getAttribute('id');
   async function dropIntoScheduled() {
@@ -1116,6 +1118,7 @@ for (const paid of [true, false]) test(`dragging a${paid ? ' paid' : 'n unpaid'}
   if (!paid) {
     await card.getByRole('button', { name: 'Schedule job', exact: true }).click();
     await expect(warning).toContainText('$200.00 due');
+    await expect(editor).toBeHidden();
     await warning.getByRole('button', { name: 'Collect payment', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/invoices/${invoiceId}$`));
     await page.goto('/dashboard');
@@ -1282,7 +1285,7 @@ test('invoice delivery uses the linked profile instead of the invoice contact sn
   expect(deliveries).toHaveLength(2);
 });
 
-test('draft invoices hide job and card-charge actions while issued invoices keep the appropriate actions', async ({ page, request }) => {
+test('invoice collection is offered on saved drafts and issued invoices with a balance', async ({ page, request }) => {
   const account = await workspace(request);
   const headers = { 'x-tenant-id': account.tenant };
   await page.route('**/api/settings?key=billing.paymentProviders', route => route.fulfill({ json: {
@@ -1314,10 +1317,10 @@ test('draft invoices hide job and card-charge actions while issued invoices keep
       await expect(page.getByRole('button', { name: 'Send Invoice', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Save Invoice', exact: true })).toBeVisible();
     }
+    const collect = page.getByRole('button', { name: 'Collect payment', exact: true });
+    if (stage === 'sent' || stage === 'draft') await expect(collect).toBeEnabled();
+    else await expect(collect).toHaveCount(0);
     await page.getByRole('button', { name: 'More invoice actions', exact: true }).click();
-    const charge = page.getByRole('button', { name: 'Charge Card', exact: true });
-    if (stage === 'sent') await expect(charge).toBeEnabled();
-    else await expect(charge).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Print Invoice', exact: true })).toBeVisible();
   }
 });

@@ -240,6 +240,7 @@ export const routes: Routes = [
       {
         path: 'invoices/:id',
         canActivate: [areaAccessGuard],
+        canDeactivate: [pendingPublicActionGuard],
         data: { area: 'invoices' },
         component: InvoiceDetailComponent
       },

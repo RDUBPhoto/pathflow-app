@@ -3,7 +3,8 @@
     <h1>Job Portal Setup</h1>
     <div class="header-actions">
       <a routerLink="/parts-requests" class="btn btn-outline-secondary">Job Portal</a>
-      <a #staffLink routerLink="/job-portal" [queryParams]="{ shop: tenantId() }" class="btn btn-outline-primary">Staff Sign-In</a>
+      <a #staffLink routerLink="/job-portal" [queryParams]="{ shop: tenantId() }" class="btn btn-outline-primary"
+        target="_blank" rel="noopener noreferrer" title="Open Staff Sign-In in a new tab">Staff Sign-In</a>
       <button type="button" class="btn btn-outline-secondary" (click)="copyStaffLink(staffLink.href)">Copy Job Portal Link</button>
     </div>
   </div>

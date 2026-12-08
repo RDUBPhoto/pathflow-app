@@ -1,10 +1,10 @@
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT } from '@angular/common';
 import { TrailBlock } from '../../ui/trail-loader';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { combineLatest, firstValueFrom } from 'rxjs';
+import { combineLatest, firstValueFrom, fromEvent, merge, timer } from 'rxjs';
 import { CustomerPortalApi, CustomerVisit, PortalVisitStep } from '../../services/customer-portal-api.service';
 import { QuoteResponseAction, QuoteResponseApiService } from '../../services/quote-response-api.service';
 import { UiIcon } from '../../ui/icons';
@@ -12,6 +12,8 @@ import { appointmentCalendarLinks } from '../../utils/appointment-calendar-links
 import { QUOTE_LABOR_NOTICE } from '../../utils/quote-labor';
 import { downloadPortalDocument, portalDocument, PortalDocumentKind } from './portal-document';
 import { SharedPhotosComponent } from './shared-photos.component';
+
+const VISIT_REFRESH_MS = 30_000;
 
 @Component({
   standalone: true,
@@ -25,6 +27,7 @@ export default class CustomerPortalComponent {
   private readonly portal = inject(CustomerPortalApi);
   private readonly quotes = inject(QuoteResponseApiService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
   readonly tenant = signal('');
   readonly token = signal('');
   readonly visit = signal<CustomerVisit | null>(null);
@@ -64,6 +67,8 @@ export default class CustomerPortalComponent {
     });
   });
   private loadGeneration = 0;
+  private readingVisit = false;
+  private lastReadAt = -Infinity;
 
   constructor() {
     combineLatest([this.route.paramMap, this.route.fragment]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(([params, token]) => {
@@ -78,6 +83,15 @@ export default class CustomerPortalComponent {
       this.downloadError.set('');
       void this.load();
     });
+    const view = this.document.defaultView;
+    if (view) {
+      merge(
+        fromEvent(this.document, 'visibilitychange'),
+        fromEvent(view, 'focus'),
+        fromEvent(view, 'pageshow'),
+        timer(VISIT_REFRESH_MS, VISIT_REFRESH_MS)
+      ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshVisibleVisit());
+    }
     afterRenderEffect({
       earlyRead: () => {
         const track = this.timelineTrack()?.nativeElement;
@@ -95,24 +109,42 @@ export default class CustomerPortalComponent {
     });
   }
 
-  async load(): Promise<void> {
+  private refreshVisibleVisit(): void {
+    // Returning to the same link can trigger several browser events without navigating.
+    if (this.document.visibilityState !== 'visible' || !this.visit() || this.readingVisit ||
+        this.pendingDecision() || Date.now() - this.lastReadAt < 1000) return;
+    void this.load(true);
+  }
+
+  async load(quiet = false): Promise<void> {
     const generation = ++this.loadGeneration;
-    this.loading.set(true);
+    this.readingVisit = true;
+    this.lastReadAt = Date.now();
+    if (!quiet) this.loading.set(true);
     this.error.set('');
     try {
       const visit = await this.portal.read(this.tenant(), this.token());
       if (generation === this.loadGeneration) {
+        const previous = this.visit();
+        const currentStep = (steps: PortalVisitStep[]) => steps.find(step => step.state === 'current' || step.state === 'closed')?.id;
         const expanded = this.expandedStep();
-        if (expanded && !visit.timeline.some(step => step.id === expanded)) this.expandedStep.set(null);
-        this.failedLogoUrl.set('');
+        if (currentStep(previous?.timeline || []) !== currentStep(visit.timeline) ||
+            previous?.invoice?.id !== visit.invoice?.id ||
+            (expanded && !visit.timeline.some(step => step.id === expanded))) this.expandedStep.set(null);
+        if (!quiet || previous?.businessLogoUrl !== visit.businessLogoUrl) this.failedLogoUrl.set('');
         this.visit.set(visit);
       }
     } catch (error) {
       if (generation !== this.loadGeneration) return;
+      const accessLost = error instanceof HttpErrorResponse && [401, 403, 404, 410].includes(error.status);
+      if (quiet && !accessLost) return;
       this.visit.set(null);
       this.error.set(this.errorMessage(error, 'Could not open your visit. Please try again.'));
     } finally {
-      if (generation === this.loadGeneration) this.loading.set(false);
+      if (generation === this.loadGeneration) {
+        this.readingVisit = false;
+        this.loading.set(false);
+      }
     }
   }
 

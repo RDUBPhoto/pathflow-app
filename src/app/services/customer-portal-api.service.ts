@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { InvoicesDataService } from './invoices-data.service';
 import { TenantContextService } from './tenant-context.service';
 import { environment } from '../../environments/environment';
@@ -58,7 +58,7 @@ export class CustomerPortalApi {
   read(tenantId: string, token: string) {
     return firstValueFrom(this.http.get<CustomerVisit>('/api/customer-portal', {
       headers: { 'x-tenant-id': tenantId, 'x-visit-token': token, 'x-skip-action-toast': '1' }
-    }));
+    }).pipe(timeout(15_000)));
   }
 
   readPhoto(tenantId: string, token: string, photoId: string) {

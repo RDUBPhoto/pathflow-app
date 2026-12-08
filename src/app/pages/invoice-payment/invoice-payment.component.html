@@ -1,3 +1,8 @@
+@if (embeddedStaffInvoiceId()) {
+  <div class="embedded-payment">
+    <ng-container [ngTemplateOutlet]="paymentPanel" />
+  </div>
+} @else {
 <div class="ui-content invoice-payment-content">
   <div class="invoice-payment-wrap">
     @if (staffCharge) {
@@ -162,6 +167,18 @@
               <strong>{{ money(displayDue()) }}</strong>
             </div>
           </section>
+          <ng-container [ngTemplateOutlet]="paymentPanel" />
+        </div>
+      </section>
+    }
+
+  </div>
+  <ng-container [trailBlock]="paymentState() === 'processing'" trailLabel="Processing payment..."
+    trailDetail="Please keep this page open until confirmation appears. Do not submit again."></ng-container>
+</div>
+}
+
+<ng-template #paymentPanel>
           <section class="payment-panel" aria-labelledby="payment-heading">
             <header class="payment-heading">
               <h2 id="payment-heading">{{ isPaylynx() ? 'Secure card payment' : 'Payment' }}</h2>
@@ -169,7 +186,7 @@
                 <span class="sandbox-label">Sandbox · Test cards only</span>
               }
             </header>
-            @if (isAuthorizeNet()) {
+            @if (!staffCharge && isAuthorizeNet()) {
               <div class="card-form">
                 <label>
                   <span>Cardholder Name</span>
@@ -234,11 +251,4 @@
               (click)="loadRemoteSnapshot()">Refresh Invoice</button>
             }
           </section>
-        </div>
-      </section>
-    }
-
-  </div>
-  <ng-container [trailBlock]="paymentState() === 'processing'" trailLabel="Processing payment..."
-    trailDetail="Please keep this page open until confirmation appears. Do not submit again."></ng-container>
-</div>
+</ng-template>

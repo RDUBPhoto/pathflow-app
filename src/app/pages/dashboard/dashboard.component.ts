@@ -2495,8 +2495,10 @@ export default class DashboardComponent implements OnDestroy {
     return this.finalPaidInvoiceForCheckedInItem(it) ? 'Paid in Full' : '';
   }
 
-  needsScheduledBadgeLabel(it: WorkItem, lane: Lane): string {
-    return this.canScheduleInvoice(it, lane) ? 'Needs Scheduled' : '';
+  invoiceSchedulingBadgeLabel(it: WorkItem, lane: Lane): string {
+    const invoice = this.schedulableInvoiceForCard(it, lane);
+    if (!invoice) return '';
+    return invoiceBalanceDue(invoice) > 0 ? 'Balance Due' : 'Needs Scheduled';
   }
 
   possibleDuplicateBadgeLabel(it: WorkItem): string {
@@ -3810,16 +3812,20 @@ export default class DashboardComponent implements OnDestroy {
   private afterScheduleSaved: (() => void) | null = null;
 
   canScheduleInvoice(item: WorkItem, lane: Lane): boolean {
-    return canScheduleInvoiceDocument(this.linkedDocumentForCard(item, lane)) &&
-      !!this.effectiveCustomerIdForItem(item) && !this.hasFutureLinkedAppointment(item);
+    return !!this.schedulableInvoiceForCard(item, lane);
+  }
+
+  private schedulableInvoiceForCard(item: WorkItem, lane: Lane): InvoiceDetail | null {
+    const invoice = this.linkedDocumentForCard(item, lane);
+    return canScheduleInvoiceDocument(invoice) && this.effectiveCustomerIdForItem(item) &&
+      !this.hasFutureLinkedAppointment(item) ? invoice : null;
   }
 
   scheduleInvoice(item: WorkItem, lane: Lane): void {
-    const invoice = this.linkedDocumentForCard(item, lane);
+    const invoice = this.schedulableInvoiceForCard(item, lane);
+    if (!invoice) return;
     const customerId = this.effectiveCustomerIdForItem(item);
-    if (canScheduleInvoiceDocument(invoice) && customerId && !this.hasFutureLinkedAppointment(item)) {
-      this.scheduleWithBalanceWarning(invoice, () => this.openScheduleModal(customerId, item.id));
-    }
+    if (customerId) this.scheduleWithBalanceWarning(invoice, () => this.openScheduleModal(customerId, item.id));
   }
 
   private scheduleWithBalanceWarning(invoice: InvoiceDetail, proceed: () => void): void {

@@ -1,7 +1,8 @@
 import { UiIcon } from '../../ui/icons';
 import { TrailBlock } from '../../ui/trail-loader';
 
-import { Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, effect, inject, input, output, signal, ChangeDetectionStrategy } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -37,12 +38,12 @@ type InvoicePaymentPayload = {
 @Component({
   selector: 'app-invoice-payment',
   standalone: true,
-  imports: [UiIcon, FormsModule, RouterLink, TrailBlock],
+  imports: [UiIcon, FormsModule, RouterLink, TrailBlock, NgTemplateOutlet],
   templateUrl: './invoice-payment.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./invoice-payment.component.scss']
 })
-export default class InvoicePaymentComponent implements OnDestroy {
+export default class InvoicePaymentComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
   private readonly invoiceResponseApi = inject(InvoiceResponseApiService);
@@ -53,15 +54,19 @@ export default class InvoicePaymentComponent implements OnDestroy {
   private staffTokenizationKey = '';
   private staffPaymentPending = false;
 
-  readonly staffCharge = this.route.snapshot.data?.['staffCharge'] === true;
-  readonly invoiceId = computed(() => String((this.staffCharge ? this.route.snapshot.paramMap.get('id')
+  readonly embeddedStaffInvoiceId = input('');
+  readonly embeddedStaffTenantId = input('');
+  readonly embeddedStaffBalance = input<number | null>(null);
+  readonly staffPaymentConfirmed = output<void>();
+  get staffCharge(): boolean { return !!this.embeddedStaffInvoiceId() || this.route.snapshot.data?.['staffCharge'] === true; }
+  readonly invoiceId = computed(() => this.embeddedStaffInvoiceId() || String((this.staffCharge ? this.route.snapshot.paramMap.get('id')
     : this.route.snapshot.queryParamMap.get('invoiceId')) || '').trim());
   readonly publicToken = computed(() => {
     const fragment = this.route.snapshot.fragment || '';
     return String(this.route.snapshot.queryParamMap.get('publicToken') || (fragment.startsWith('vp_') ? fragment : '')).trim();
   });
   readonly fromCustomerPortal = computed(() => !this.staffCharge && this.publicToken().startsWith('vp_'));
-  readonly tenantId = computed(() => String(this.route.snapshot.queryParamMap.get('tenantId') || '').trim().toLowerCase() || 'main');
+  readonly tenantId = computed(() => (this.embeddedStaffTenantId() || String(this.route.snapshot.queryParamMap.get('tenantId') || '')).trim().toLowerCase() || 'main');
   readonly invoiceNumber = computed(() => String(this.remoteSnapshot() ? this.remoteValue('invoiceNumber') : this.route.snapshot.queryParamMap.get('invoiceNumber') || '').trim() || 'Invoice');
   readonly customerName = computed(() => String(this.remoteSnapshot() ? this.remoteValue('customerName') : this.route.snapshot.queryParamMap.get('customerName') || '').trim() || 'Customer');
   readonly vehicle = computed(() => String(this.remoteSnapshot() ? this.remoteValue('vehicle') : this.route.snapshot.queryParamMap.get('vehicle') || '').trim() || 'Vehicle details pending');
@@ -177,6 +182,9 @@ export default class InvoicePaymentComponent implements OnDestroy {
       const dark = this.theme.mode() === 'dark';
       if (this.paylynxTarget) this.paylynxForm?.setStyles(this.hostedFieldStyles(this.paylynxTarget, dark));
     });
+  }
+
+  ngOnInit(): void {
     void this.loadRemoteSnapshot();
   }
 
@@ -272,7 +280,11 @@ export default class InvoicePaymentComponent implements OnDestroy {
         item = await firstValueFrom(this.http.get<Record<string, unknown>>('/api/payment-charge', {
           params: { invoiceId, staffCharge: 'true', tenantId },
           headers: { 'x-tenant-id': tenantId, 'x-skip-action-toast': '1' }
-        }));
+        }).pipe(timeout(15_000)));
+        const expectedBalance = this.embeddedStaffBalance();
+        if (expectedBalance !== null && Number(item['amount']) !== expectedBalance) {
+          throw new Error('The balance changed. Close this dialog and refresh the invoice before collecting payment.');
+        }
         this.staffTokenizationKey = String(item['tokenizationKey'] || '');
         this.paylynxMode.set(item['mode'] === 'live' ? 'live' : 'test');
         this.staffPaymentPending = item['paymentPending'] === true;
@@ -314,15 +326,17 @@ export default class InvoicePaymentComponent implements OnDestroy {
           billingZip: this.billingZip()
         };
         submitted = true;
-        const charge = await firstValueFrom(this.http.post<PaymentChargeResponse>('/api/payment-charge', {
+        const request = this.http.post<PaymentChargeResponse>('/api/payment-charge', {
           invoiceId: this.invoiceId(),
           tenantId: this.tenantId(),
           ...(this.staffCharge ? { staffCharge: true } : { publicToken: this.publicToken() }),
           amount: this.normalizedAmount(),
           ...card
-        }, { headers: { 'x-tenant-id': this.tenantId(), 'x-skip-action-toast': '1' } }));
+        }, { headers: { 'x-tenant-id': this.tenantId(), 'x-skip-action-toast': '1' } });
+        const charge = await firstValueFrom(this.staffCharge ? request.pipe(timeout(45_000)) : request);
         if (charge?.ok !== true || !String(charge.transactionId || '').trim() ||
-            (this.isPaylynx() && charge.provider !== 'paylynx')) {
+            (this.isPaylynx() && charge.provider !== 'paylynx') ||
+            (this.embeddedStaffInvoiceId() && charge.invoiceId !== this.invoiceId())) {
           throw new Error('Payment was not confirmed by the processor.');
         }
         this.confirmedPaidAmount.set(charge.paidAmount ?? this.netTotal());
@@ -330,6 +344,7 @@ export default class InvoicePaymentComponent implements OnDestroy {
         this.statusMessage.set(charge.receiptSent
           ? 'Payment received. A receipt was emailed to you.'
           : 'Payment received.');
+        if (this.embeddedStaffInvoiceId()) this.staffPaymentConfirmed.emit();
       } else {
         const paymentUrl = this.paymentUrl();
         const checkoutUrl = new URL(paymentUrl);

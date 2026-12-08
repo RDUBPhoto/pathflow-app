@@ -75,6 +75,7 @@ describe('dragging invoices into Scheduled', () => {
     component.effectiveCustomerIdForItem = () => customerId;
     component.openScheduleModal = jasmine.createSpy('openScheduleModal');
     component.scheduleItems = signal([]);
+    component.shopTimeZone = () => 'America/Chicago';
     component.hasFutureSchedule = jasmine.createSpy('hasFutureSchedule').and.returnValue(true);
     component.itemsApi = { update: jasmine.createSpy('update') };
     const drop = { previousContainer: { id: invoiceLane.id, data: [card] }, container: { id: scheduledLane.id, data: [] }, previousIndex: 0, currentIndex: 0 };
@@ -110,7 +111,9 @@ describe('dragging invoices into Scheduled', () => {
   }
 
   it('warns about the exact unpaid balance before the appointment editor opens', () => {
-    const { component, original, drop } = board('sent', 0, '');
+    const { component, original, drop, card, invoiceLane } = board('sent', 0, '');
+    expect(component.invoiceSchedulingBadgeLabel(card, invoiceLane)).toBe('Balance Due');
+    expect(component.canScheduleInvoice(card, invoiceLane)).toBeTrue();
     component.onCardsDrop(drop, 'scheduled');
     expect(component.scheduleBalancePrompt().due).toBe(100);
     expect(component.openScheduleModal).not.toHaveBeenCalled();
@@ -122,11 +125,19 @@ describe('dragging invoices into Scheduled', () => {
   it('shows partial payment and offers the same warning from the schedule button', () => {
     const { component, card, invoiceLane } = board('sent', 50);
     expect(component.linkedDocumentStatusLabel(card, invoiceLane)).toBe('Partially paid · $50.00 due');
+    expect(component.invoiceSchedulingBadgeLabel(card, invoiceLane)).toBe('Balance Due');
     expect(component.canScheduleInvoice(card, invoiceLane)).toBeTrue();
     component.scheduleInvoice(card, invoiceLane);
     expect(component.scheduleBalancePrompt().due).toBe(50);
     component.confirmScheduleWithBalance();
     expect(component.openScheduleModal).toHaveBeenCalledOnceWith('customer-1', 'paid-card');
+  });
+
+  it('prompts scheduling when the invoice has no balance and no linked appointment', () => {
+    const { component, card, invoiceLane } = board('accepted', 100);
+    expect(component.invoiceSchedulingBadgeLabel(card, invoiceLane)).toBe('Needs Scheduled');
+    component.scheduleItems.set([{ workItemId: card.id, resource: 'lift-1', end: new Date(Date.now() + 60_000).toISOString() }]);
+    expect(component.invoiceSchedulingBadgeLabel(card, invoiceLane)).toBe('');
   });
 
   it('keeps a paid invoice in place when its customer is missing', () => {

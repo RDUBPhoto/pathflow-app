@@ -18,6 +18,7 @@ describe('payment confirmation integrity', () => {
       paymentUrl: () => 'https://checkout.example.test/invoice',
       invoiceId: () => 'invoice-1', tenantId: () => 'tenant-a', invoiceNumber: () => 'INV-1',
       publicToken: () => 'payment-token',
+      embeddedStaffInvoiceId: () => '', route: { snapshot: { data: {} } },
       customerName: () => 'Customer', normalizedAmount: () => '10.00',
       cardholderName: () => '', cardNumber: signal('synthetic'), expiryMonth: () => '', expiryYear: () => '',
       cardCode: signal('123'), billingZip: () => '',

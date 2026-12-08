@@ -1133,10 +1133,15 @@
           <input #portalLink id="profile-portal-link" class="form-control" [value]="url" readonly (focus)="portalLink.select()">
           <div class="d-flex align-items-center justify-content-end flex-wrap gap-2 mt-3">
             @if (portalFeedback()) { <span class="text-success me-auto" role="status">{{ portalFeedback() }}</span> }
-            <button class="btn ui-button btn-primary" type="button" (click)="copyPortalLink(portalLink)">
+            <button class="btn ui-button btn-outline-primary" type="button" (click)="copyPortalLink(portalLink)">
               <ui-icon name="copy" aria-hidden="true"></ui-icon>
               Copy link
             </button>
+            <a class="btn ui-button btn-primary" [href]="url" target="_blank" rel="noopener noreferrer"
+              aria-label="Open portal in a new tab" title="Open portal in a new tab">
+              <ui-icon name="external-link"></ui-icon>
+              Open portal
+            </a>
           </div>
         } @else if (portalLinkStatus() === 'expired' || portalLinkStatus() === 'revoked') {
           <p class="text-secondary mt-3">This link is {{ portalLinkStatus() }}. Open the document to create a new link.</p>

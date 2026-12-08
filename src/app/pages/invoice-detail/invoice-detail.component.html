@@ -78,6 +78,12 @@
                   Create Invoice
                 </button>
               }
+              @if (canShowCollectPayment()) {
+                <button type="button" class="btn ui-button btn-outline-primary btn-sm"
+                  [disabled]="saving() || sendingInvoice() || collectingPayment()" (click)="openCollectPayment()">
+                  <ui-icon name="cash"></ui-icon> Collect payment
+                </button>
+              }
               @if (detail.documentType === 'invoice' || showSendQuote()) {
                 <button type="button"
                   class="btn ui-button btn-primary btn-sm primary-header-action"
@@ -103,12 +109,6 @@
                   </button>
                   @if (invoiceActionsMenuOpen()) {
                     <div class="invoice-actions-popover">
-                      @if (paymentAvailability().provider?.key === 'paylynx' && amountDue() > 0 && detail.stage !== 'draft' && detail.stage !== 'canceled' && detail.stage !== 'expired') {
-                        <button
-                          type="button" class="invoice-actions-item" [disabled]="hasChanges()" (click)="openPaylynxCharge()">
-                          Charge Card
-                        </button>
-                      }
                       @for (payment of paylynxRefunds(); track payment) {
                         <button
                           type="button"
@@ -718,6 +718,74 @@
 
 
 
+  <ui-modal [isOpen]="!!collectPaymentContext()" [backdropDismiss]="!collectingPayment()"
+    (didDismiss)="closeCollectPayment()" label="Collect payment">
+    <ng-template>
+      @if (collectPaymentContext(); as collection) {
+        <header class="ui-header">
+          <div class="ui-toolbar">
+            <h2 class="ui-title">Collect payment</h2>
+            <div class="ui-buttons" slot="end">
+              <button type="button" class="btn-close app-close-button" aria-label="Close payment" title="Close payment"
+                [disabled]="collectingPayment()" (click)="closeCollectPayment()"></button>
+            </div>
+          </div>
+        </header>
+        <div class="ui-content app-padding">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div><strong>{{ invoice()?.invoiceNumber }}</strong><br><span class="text-secondary">{{ invoice()?.customerName }}</span></div>
+            <div class="text-end"><span class="text-secondary">Balance due</span><br><strong>{{ collection.balance | currency }}</strong></div>
+          </div>
+          <fieldset class="mb-3" [disabled]="paymentMethodLocked()">
+            <legend class="form-label">Payment method</legend>
+            <div class="d-flex flex-wrap gap-2">
+              @for (method of inStorePaymentMethods; track method) {
+                <input class="btn-check" type="radio" name="collect-payment-method" [id]="'collect-payment-' + method"
+                  [checked]="collectPaymentMethod() === method" [disabled]="method === 'card' && !canKeyInCard()"
+                  (change)="chooseCollectPaymentMethod(method)">
+                <label class="btn btn-outline-primary" [for]="'collect-payment-' + method">{{ method | titlecase }}</label>
+              }
+            </div>
+          </fieldset>
+          @if (collectPaymentMethod() === 'card') {
+            @defer (on immediate) {
+              <app-invoice-payment #embeddedCardPayment [embeddedStaffInvoiceId]="collection.id" [embeddedStaffTenantId]="collection.tenant"
+                [embeddedStaffBalance]="collection.balance" (staffPaymentConfirmed)="onCardPaymentConfirmed()" />
+            } @loading (after 200ms) {
+              <p class="trail-loader" role="status">Loading card payment...</p>
+            }
+          } @else {
+            @if (collectPaymentMethod() === 'cash') {
+              <label class="form-label" for="cash-received">Cash received</label>
+              <div class="input-group">
+                <span class="input-group-text">$</span>
+                <input id="cash-received" class="form-control" type="text" inputmode="decimal" autocomplete="off"
+                  [value]="cashTendered()" (input)="cashTendered.set($any($event.target).value)"
+                  [disabled]="collectingPayment() || offlinePaymentUnconfirmed()">
+              </div>
+              @if (cashChange() !== null) {
+                <div class="d-flex justify-content-between mt-2"><span>Change due</span><strong>{{ cashChange() | currency }}</strong></div>
+              } @else {
+                <p class="text-secondary mt-2">Enter a cash amount that covers the balance.</p>
+              }
+            }
+            @if (collectPaymentError()) {
+              <p role="alert" class="text-danger mt-3">{{ collectPaymentError() }}</p>
+            } @else if (amountDue() !== collection.balance) {
+              <p role="alert" class="text-danger mt-3">The balance changed. Reopen the payment dialog to review it.</p>
+            }
+            <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+              <button type="button" class="btn btn-outline-secondary" (click)="closeCollectPayment()" [disabled]="collectingPayment()">Cancel</button>
+              <button type="button" class="btn btn-primary" [disabled]="!canRecordOfflinePayment()" (click)="recordOfflinePayment()">
+                {{ collectingPayment() ? 'Recording...' : 'Record payment' }}
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </ng-template>
+  </ui-modal>
+
   <ui-modal [isOpen]="!!paylynxReturn()" [backdropDismiss]="!refundingCustomer()" (didDismiss)="closePaylynxReturn()" label="PayLynx return">
     <ng-template>
       @if (paylynxReturn(); as payment) {
@@ -807,11 +875,21 @@
         @if (portalBusy()) { <p class="trail-loader" role="status">Updating portal…</p> }
         @if (portalError()) { <p class="alert alert-danger" role="alert">{{ portalError() }}</p> }
         @if (portalFeedback()) { <p class="alert alert-success" role="status">{{ portalFeedback() }}</p> }
-        @if (portalUrl()) {
+        @if (portalUrl(); as url) {
           <label class="form-label" for="customer-portal-link">Visit link</label>
-          <input id="customer-portal-link" class="form-control" [value]="portalUrl()" readonly />
+          <input id="customer-portal-link" class="form-control" [value]="url" readonly />
           <div class="d-flex flex-wrap gap-2 my-3">
-            <button type="button" class="btn btn-primary" [disabled]="portalBusy()" (click)="copyCustomerPortal()">Copy link</button>
+            @if (!portalBusy()) {
+              <a class="btn ui-button btn-primary" [href]="url" target="_blank" rel="noopener noreferrer"
+                aria-label="Open portal in a new tab" title="Open portal in a new tab">
+                <ui-icon name="external-link"></ui-icon>
+                Open portal
+              </a>
+            }
+            <button type="button" class="btn ui-button btn-outline-primary" [disabled]="portalBusy()" (click)="copyCustomerPortal()">
+              <ui-icon name="copy"></ui-icon>
+              Copy link
+            </button>
             <button type="button" class="btn btn-outline-primary" [disabled]="portalBusy() || !invoiceEmailTarget()" (click)="sendCustomerPortal('email')">Email link</button>
             <button type="button" class="btn btn-outline-primary" [disabled]="portalBusy() || !invoiceSmsTarget()" (click)="sendCustomerPortal('sms')">Text link</button>
             <button type="button" class="btn btn-outline-danger" [disabled]="portalBusy()" (click)="updatePortalAccess('revoke')">Revoke link</button>

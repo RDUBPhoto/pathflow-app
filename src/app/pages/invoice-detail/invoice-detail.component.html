@@ -830,7 +830,8 @@
         <div class="ui-toolbar">
           <h1 class="ui-title">{{ sendDocumentLabel() }}</h1>
           <div class="ui-buttons" slot="end">
-            <button class="btn-close app-close-button" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()" aria-label="Close" title="Close"></button>
+            <button class="btn-close app-close-button" type="button" [disabled]="sendingInvoice()" (click)="closeSendInvoiceModal()"
+              [attr.aria-label]="invoice()?.documentType === 'quote' ? 'Close send quote' : 'Close send invoice'" title="Close"></button>
           </div>
         </div>
       </header>

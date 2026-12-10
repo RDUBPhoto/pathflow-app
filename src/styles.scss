@@ -69,6 +69,11 @@ app-internal-shell .page-pane > router-outlet + * {
   min-height: 0;
   min-width: 0;
 }
+// Messages manages scrolling inside its conversation list and chat layout.
+app-internal-shell .main-pane > .page-pane:has(> app-messages-page) {
+  margin-block-end: 0;
+  overflow: hidden;
+}
 .ui-content { display: block; flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; }
 .ui-no-scroll { overflow: hidden; }
 .ui-item { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .75rem; padding: .5rem 0; min-width: 0; }

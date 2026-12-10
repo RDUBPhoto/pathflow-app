@@ -1,0 +1,62 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading promo codes…"></ng-container>
+
+<div class="promo-layout">
+  <section class="card" aria-labelledby="promotions-heading">
+    <header class="card-header justify-content-between gap-2">
+      <h2 id="promotions-heading" class="card-title">Promo codes</h2>
+      <button type="button" class="btn btn-primary" [disabled]="loading() || saving()" (click)="create()">Create promo code</button>
+    </header>
+    @if (!loading()) {
+      @if (!draft && error()) {
+        <div class="card-body"><p class="alert alert-warning" role="alert">{{ error() }}</p><button type="button" class="btn btn-outline-primary" (click)="load()">Try again</button></div>
+      }
+      @if (promotions().length) {
+        <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th scope="col">Code</th><th scope="col">Discount</th><th scope="col">Dates</th><th scope="col">Status</th><th scope="col"></th></tr></thead>
+            <tbody>
+              @for (promotion of promotions(); track promotion.code) {
+                <tr>
+                  <th scope="row">{{ promotion.code }}</th>
+                  <td>{{ promotion.type === 'percentage' ? (promotion.amount / 100 | number:'1.0-2') + '%' : (promotion.amount / 100 | currency) }}</td>
+                  <td>{{ promotion.startsOn }} to {{ promotion.endsOn }}</td>
+                  <td>{{ promotion.enabled ? 'Enabled' : 'Disabled' }}</td>
+                  <td><button type="button" class="btn btn-sm btn-outline-primary" [disabled]="saving()" [attr.aria-label]="'Edit ' + promotion.code" (click)="edit(promotion)">Edit</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else if (!error()) {
+        <p class="card-body mb-0 text-secondary">No promo codes yet.</p>
+      }
+    }
+  </section>
+
+  @if (draft; as current) {
+    <section class="card" aria-labelledby="promo-edit-heading">
+      <header class="card-header"><h2 id="promo-edit-heading" class="card-title">{{ editing ? 'Edit promo code' : 'New promo code' }}</h2></header>
+      <form class="card-body d-grid gap-3" #promoForm="ngForm" [attr.aria-busy]="saving()" (ngSubmit)="promoForm.valid && save()">
+        <label>Code<input class="form-control" name="code" [(ngModel)]="current.code" required maxlength="32" minlength="2" [readonly]="editing"></label>
+        <div class="promo-fields">
+          <label>Discount type
+            <select class="form-select" name="type" [(ngModel)]="current.type" (ngModelChange)="amount = null">
+              <option value="percentage">Percentage off</option>
+              <option value="fixed">Dollar amount off</option>
+            </select>
+          </label>
+          <label>{{ current.type === 'percentage' ? 'Percentage' : 'Amount (USD)' }}
+            <input class="form-control" name="amount" type="number" step="0.01" min="0.01" [max]="current.type === 'percentage' ? 100 : 1000000" [(ngModel)]="amount" required>
+          </label>
+          <label>Start date<input class="form-control" type="date" name="startsOn" [(ngModel)]="current.startsOn" required></label>
+          <label>End date<input class="form-control" type="date" name="endsOn" [min]="current.startsOn" [(ngModel)]="current.endsOn" required></label>
+        </div>
+        <p class="mb-0 text-secondary">Both dates are inclusive in Central time.</p>
+        <label class="form-check"><input class="form-check-input" name="enabled" type="checkbox" [(ngModel)]="current.enabled"><span class="form-check-label">Enabled</span></label>
+        @if (error()) { <p class="alert alert-danger mb-0" role="alert">{{ error() }}</p> }
+        @if (notice()) { <p class="text-success mb-0" role="status">{{ notice() }}</p> }
+        <div><button type="submit" class="btn btn-primary" [disabled]="saving() || promoForm.invalid">Save promo code</button></div>
+      </form>
+    </section>
+  }
+</div>

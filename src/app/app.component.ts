@@ -3,6 +3,7 @@ import { Component, DestroyRef, effect, inject, ChangeDetectionStrategy } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ThemeService } from './services/theme.service';
 import { AuthService } from './auth/auth.service';
+import { isPublicStorefrontRoute } from './auth/public-storefront-route';
 import { BrandSettingsService } from './services/brand-settings.service';
 import { TrailLoadingService, TrailOverlay } from './ui/trail-loader';
 
@@ -21,6 +22,7 @@ export default class AppComponent {
   private static readonly DEFAULT_FAVICON_URL = 'favicon.ico';
   private static readonly FAVICON_LINK_ID = 'pathflow-dynamic-favicon';
   private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
   private readonly theme = inject(ThemeService);
   private readonly branding = inject(BrandSettingsService);
   private readonly destroyRef = inject(DestroyRef);
@@ -71,7 +73,7 @@ export default class AppComponent {
 
   private trackNavigation(): void {
     const active = new Map<number, () => void>();
-    inject(Router).events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
       if (event instanceof NavigationStart) {
         active.set(event.id, this.trailLoading.begin({ label: 'Loading...' }));
       } else if (event instanceof NavigationEnd || event instanceof NavigationCancel ||
@@ -101,6 +103,10 @@ export default class AppComponent {
     this.clearIdleTimer();
     this.idleTimer = setTimeout(() => {
       if (!this.auth.isAuthenticated()) return;
+      if (isPublicStorefrontRoute(this.router)) {
+        this.auth.signOut(this.router.url, { preservePage: true });
+        return;
+      }
       this.auth.signOut('/login?reason=idle');
     }, AppComponent.IDLE_TIMEOUT_MS);
   }

@@ -3,6 +3,7 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
+import { isPublicStorefrontRoute } from '../auth/public-storefront-route';
 
 export const authExpiredInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
@@ -14,7 +15,8 @@ export const authExpiredInterceptor: HttpInterceptorFn = (req, next) => {
     catchError((err: unknown) => {
       if (err instanceof HttpErrorResponse && err.status === 401 && auth.isAuthenticated()) {
         void auth.recheckSession().then(() => {
-          if (auth.isAuthenticated() || auth.sessionCheckFailed() || router.url.startsWith('/login')) return;
+          if (auth.isAuthenticated() || auth.sessionCheckFailed() || router.url.startsWith('/login') ||
+              isPublicStorefrontRoute(router)) return;
           return router.navigate(['/login'], { queryParams: { redirect: router.url }, replaceUrl: true });
         });
       }

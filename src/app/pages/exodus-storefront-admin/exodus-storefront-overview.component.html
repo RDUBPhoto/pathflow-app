@@ -1,0 +1,120 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading website activity…"></ng-container>
+
+<section class="overview" aria-labelledby="overview-title" [attr.aria-busy]="loading()">
+  <header class="overview-header">
+    <div>
+      <h2 id="overview-title" class="mb-1">Website overview</h2>
+      <p class="text-secondary mb-0">Exodus 4x4 · Central Time</p>
+    </div>
+    <div class="overview-actions">
+      <select #range class="form-select" aria-label="Reporting period" [value]="days()" [disabled]="loading()" (change)="setRange(range.value)">
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+      <button type="button" class="btn btn-outline-secondary" [disabled]="loading()" (click)="load()">Refresh</button>
+    </div>
+  </header>
+
+  @if (!loading() && error()) {
+    <div class="alert alert-warning mb-0" role="alert">{{ error() }}</div>
+  } @else if (!loading() && data(); as overview) {
+    <div class="metrics">
+      <article class="card metric"><div class="card-body">
+        <h3>Visitors</h3>
+        <strong>{{ overview.visitors | number }}</strong>
+        <span>Estimated by browser sessions</span>
+      </div></article>
+      <article class="card metric"><div class="card-body">
+        <h3>Page views</h3>
+        <strong>{{ overview.pageViews | number }}</strong>
+        <span>Includes repeat views</span>
+      </div></article>
+      <article class="card metric"><div class="card-body">
+        <h3>Paid sales</h3>
+        <strong>{{ overview.paidSalesMinor / 100 | currency:'USD':'symbol':'1.2-2' }}</strong>
+        <span>Payments received in USD</span>
+      </div></article>
+      <article class="card metric"><div class="card-body">
+        <h3>Orders</h3>
+        <strong>{{ overview.orderCount | number }}</strong>
+        <span>{{ overview.testOrderCount | number }} {{ overview.testOrderCount === 1 ? 'test order' : 'test orders' }} counted separately</span>
+      </div></article>
+      <article class="card metric"><div class="card-body">
+        <h3>Quote requests</h3>
+        <strong>{{ overview.quoteRequests | number }}</strong>
+        <a routerLink="/dashboard">View leads</a>
+      </div></article>
+    </div>
+
+    <div class="traffic-grid">
+      <section class="card" aria-labelledby="traffic-title">
+        <header class="card-header"><h3 class="card-title" id="traffic-title">Page views over time</h3></header>
+        <div class="card-body">
+          @if (overview.pageViews) {
+            <div class="chart" role="img" [attr.aria-label]="overview.pageViews + ' views across ' + days() + ' days, with a daily peak of ' + peakDailyViews()">
+              @for (point of overview.dailyViews; track point.day) {
+                <div class="chart-day" [title]="(point.day + 'T00:00:00Z' | date:'MMM d':'UTC') + ' · ' + point.views + ' views'">
+                  <div class="chart-bar" [style.height.%]="point.views / peakDailyViews() * 100"></div>
+                </div>
+              }
+            </div>
+            <div class="chart-dates text-secondary">
+              <span>{{ overview.dailyViews[0].day + 'T00:00:00Z' | date:'MMM d':'UTC' }}</span>
+              <span>{{ overview.dailyViews[overview.dailyViews.length - 1].day + 'T00:00:00Z' | date:'MMM d':'UTC' }}</span>
+            </div>
+          } @else {
+            <p class="text-secondary mb-0">No page views recorded in this period.</p>
+          }
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="top-pages-title">
+        <header class="card-header"><h3 class="card-title" id="top-pages-title">Top pages</h3></header>
+        <div class="card-body">
+          @if (overview.topPages.length) {
+            <ul class="page-rank">
+              @for (page of overview.topPages; track page.page) {
+                <li>
+                  <div><span>{{ page.label }}</span><strong>{{ page.views | number }}</strong></div>
+                  <div class="rank-track" aria-hidden="true"><div [style.width.%]="page.views / overview.topPages[0].views * 100"></div></div>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="text-secondary mb-0">Pages will appear here as people browse the website.</p>
+          }
+        </div>
+      </section>
+    </div>
+
+    <section class="card" aria-labelledby="recent-orders-title">
+      <header class="card-header justify-content-between gap-2">
+        <h3 class="card-title" id="recent-orders-title">Recent orders</h3>
+        <a routerLink="../orders">View all orders</a>
+      </header>
+      @if (overview.recentOrders.length) {
+        <div class="table-responsive">
+          <table class="table card-table table-vcenter">
+            <thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Customer</th><th scope="col">Payment</th><th scope="col" class="text-end">Total</th></tr></thead>
+            <tbody>
+              @for (order of overview.recentOrders; track order.id) {
+                <tr>
+                  <th scope="row"><a [routerLink]="['../orders', order.id]">{{ order.number }}</a>
+                    @if (order.isTest) { <span class="badge bg-secondary-lt ms-2">Test</span> }
+                  </th>
+                  <td>{{ formatDate(order.placedAt) }}</td>
+                  <td>{{ order.customerName || '—' }}</td>
+                  <td>{{ formatStatus(order.paymentStatus) }}</td>
+                  <td class="text-end">{{ formatMoney(order.totalMinor, order.currency) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="card-body mb-0 text-secondary">No website orders in this period.</p>
+      }
+    </section>
+  }
+</section>

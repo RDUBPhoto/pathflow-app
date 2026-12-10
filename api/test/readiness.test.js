@@ -36,3 +36,38 @@ test('failed database readiness returns retryable 503 without exposing secrets',
     assert.doesNotMatch(JSON.stringify(context.res), /DO-NOT-EXPOSE/);
   });
 });
+
+test('a table-backed storefront checks its configured workspace', async t => {
+  const shared = require('../_shared/table-client');
+  const settings = {
+    DATA_BACKEND: 'table',
+    EXODUS_STOREFRONT_TENANT_ID: 'exodus-staging',
+    STORAGE_CONNECTION_STRING: 'fixture'
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  let available = true;
+  t.mock.method(shared.TableClient, 'fromConnectionString', (connection, table) => {
+    assert.equal(connection, 'fixture');
+    assert.equal(table, 'tenants');
+    return { async getEntity(partition, id) {
+      assert.equal(partition, 'v1');
+      assert.equal(id, 'exodus-staging');
+      if (!available) throw new Error('Missing workspace');
+    } };
+  });
+  await withReadiness(async () => { throw new Error('Unexpected SQL check'); }, async handler => {
+    const context = {};
+    await handler(context);
+    assert.equal(context.res.status, 200);
+    available = false;
+    await handler(context);
+    assert.equal(context.res.status, 503);
+  });
+});

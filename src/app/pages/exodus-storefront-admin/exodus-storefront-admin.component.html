@@ -1,0 +1,138 @@
+<ng-container [trailBlock]="loading || photoPreparing" [trailLabel]="photoPreparing ? 'Preparing photo…' : 'Loading store products…'"></ng-container>
+
+@if (!loading && loadError) {
+  <p class="alert alert-warning" role="alert">{{ loadError }}</p>
+  <button type="button" class="btn btn-outline-primary" (click)="load()">Try again</button>
+} @else if (!loading) {
+  <div class="products-grid" [class.has-editor]="!!draft">
+    <section class="card" aria-labelledby="catalog-heading">
+      <header class="card-header"><h2 id="catalog-heading" class="card-title">Products</h2></header>
+      <div class="card-body stack">
+        <p class="text-secondary mb-0">Create a product or publish an existing Parts Catalog item. Each listing links to a part record.</p>
+        <label>Inventory part
+          <select class="form-select" [(ngModel)]="selectedPart" [disabled]="saving">
+            <option value="">Choose a part</option>
+            @for (part of availableParts; track part.id) { <option [value]="part.id">{{ part.name }} · {{ part.sku }}</option> }
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" class="btn btn-outline-primary" [disabled]="!selectedPart || saving" (click)="startListing()">Set up listing</button>
+          <button type="button" class="btn btn-primary" [disabled]="saving" (click)="createProduct()">Create product</button>
+          <a class="btn btn-link" routerLink="/inventory">Open Parts Catalog</a>
+        </div>
+        @for (listing of listings; track listing.id) {
+          <div class="listing">
+            <div>
+              <strong>{{ listing.name }}</strong>
+              <div class="text-secondary">{{ listing.published ? 'Published' : 'Draft' }} · {{ listing.sku }}
+                @if (listing.price !== null) { · {{ listing.price / 100 | currency }} }
+                @if (listing.sale; as sale) { · Sale price {{ sale.price / 100 | currency }} }
+              </div>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="saving" (click)="edit(listing)" [attr.aria-label]="'Edit ' + listing.name">Edit</button>
+              @if (listing.published) {
+                <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="saving" (click)="unpublish(listing)" [attr.aria-label]="'Unpublish ' + listing.name">Unpublish</button>
+              }
+            </div>
+          </div>
+        } @empty {
+          <p class="text-secondary mb-0">No listings yet.</p>
+        }
+        @if (!draft && catalogError) { <p class="alert alert-danger mb-0" role="alert">{{ catalogError }}</p> }
+        @if (!draft && catalogNotice) { <p class="text-success mb-0" role="status">{{ catalogNotice }}</p> }
+      </div>
+    </section>
+
+    @if (draft; as listing) {
+      <section class="card" aria-labelledby="listing-heading">
+        <header class="card-header"><h2 class="card-title" id="listing-heading">{{ draftIsNew ? "Create product" : "Edit storefront listing" }}</h2></header>
+        <form class="card-body stack" #listingForm="ngForm" (ngSubmit)="listingForm.valid && saveListing(true)">
+          <div class="fields">
+            <label>Public product name<input class="form-control" name="name" [(ngModel)]="listing.name" maxlength="160" required></label>
+            <label>Brand<input class="form-control" name="brand" [(ngModel)]="listing.brand" maxlength="80" required></label>
+            <label>Public part number<input class="form-control" name="sku" [(ngModel)]="listing.sku" maxlength="100" required></label>
+            <label>Category<input class="form-control" name="category" [(ngModel)]="listing.category" maxlength="80" required></label>
+            <label>Regular price (USD, optional)<input type="number" step="0.01" min="0.01" max="1000000" class="form-control" name="price" [(ngModel)]="priceDollars"></label>
+            <label>Sales unit (optional)<input class="form-control" name="unit" [(ngModel)]="listing.unit" maxlength="45"></label>
+          </div>
+          <fieldset class="stack" [disabled]="saving">
+            <legend class="h3 mb-0">Sale pricing</legend>
+            <label>Sale price (USD, optional)
+              <input type="number" step="0.01" min="0.01" max="1000000" class="form-control" name="salePrice" [(ngModel)]="salePriceDollars">
+            </label>
+            @if (salePriceDollars !== null) {
+              <div class="fields">
+                <label>Sale starts (optional)<input type="date" class="form-control" name="saleStartsOn" [(ngModel)]="saleStartsOn"></label>
+                <label>Sale ends (optional)<input type="date" class="form-control" name="saleEndsOn" [(ngModel)]="saleEndsOn"></label>
+              </div>
+              <p class="text-secondary mb-0">With no start date, the sale starts when you publish. With no end date, it runs until you clear the sale price. Dates use Central Time.</p>
+            }
+          </fieldset>
+          @if (draftIsNew) {
+            <label>Starting stock<input type="number" step="1" min="0" max="1000000" class="form-control" name="startingStock" [(ngModel)]="startingStock" required></label>
+          }
+          <fieldset class="stack" [disabled]="saving || photoPreparing">
+            <legend class="h3 mb-0">Product photo</legend>
+            @if (photoPreview; as preview) {
+              <img class="product-photo-preview" [src]="preview" alt="Product photo preview" referrerpolicy="no-referrer">
+            }
+            <input #uploadPhoto type="file" accept="image/*,.heic,.heif" hidden (change)="selectPhoto(uploadPhoto)">
+            <input #cameraPhoto type="file" accept="image/*" capture="environment" hidden (change)="selectPhoto(cameraPhoto)">
+            <div class="actions">
+              <button type="button" class="btn btn-outline-primary" (click)="uploadPhoto.click()">Upload photo</button>
+              <button type="button" class="btn btn-outline-primary" (click)="cameraPhoto.click()">Take photo</button>
+              @if (photoPreview || listing.photo) {
+                <button type="button" class="btn btn-link" (click)="setPhotoUrl('')">Remove photo</button>
+              }
+            </div>
+            @if (photoError) { <p class="text-danger mb-0" role="alert">{{ photoError }}</p> }
+            <details class="photo-url">
+              <summary>Use an image URL</summary>
+              <label>Product photo URL<input #photoLink type="url" class="form-control" [value]="externalPhotoUrl" maxlength="500" placeholder="https://" (change)="setPhotoUrl(photoLink.value)"></label>
+            </details>
+          </fieldset>
+          <label>Specification (optional)<input class="form-control" name="spec" [(ngModel)]="listing.spec" maxlength="200"></label>
+          <label>Description (optional)<textarea class="form-control" name="description" [(ngModel)]="listing.description" maxlength="1600" rows="3"></textarea></label>
+          <label class="form-check mb-0">
+            <input type="checkbox" class="form-check-input" name="shippingEligible" [(ngModel)]="listing.shippingEligible">
+            <span class="form-check-label">Eligible for configured shipping rates</span>
+            <span class="form-check-description">Leave this unchecked for pickup-only parts or items that need a freight quote.</span>
+          </label>
+
+          <fieldset class="stack">
+            <legend class="h3">Vehicle fitment</legend>
+            <label class="form-check">
+              <input type="checkbox" class="form-check-input" name="universal" [(ngModel)]="listing.universal">
+              <span class="form-check-label">Universal part · customer should confirm mounting</span>
+            </label>
+            @if (!listing.universal) {
+              <p class="text-secondary mb-0">Enter supported model years inclusive. Keep trim and modification requirements in the specification.</p>
+              @for (application of listing.applications; track application; let i = $index) {
+                <div class="fitment-row stack">
+                  <div class="fields">
+                    <label>From year<input type="number" class="form-control" [name]="'from' + i" min="1900" [max]="maxYear" step="1" [(ngModel)]="application.from" required></label>
+                    <label>Through year<input type="number" class="form-control" [name]="'through' + i" [min]="application.from" [max]="maxYear" step="1" [(ngModel)]="application.through" required></label>
+                    <label>Make<input class="form-control" [name]="'make' + i" [(ngModel)]="application.make" maxlength="60" required></label>
+                    <label>Model<input class="form-control" [name]="'model' + i" [(ngModel)]="application.model" maxlength="80" required></label>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" (click)="listing.applications.splice(i, 1)">Remove application</button>
+                </div>
+              }
+              <div><button type="button" class="btn btn-outline-primary" [disabled]="listing.applications.length >= 30" (click)="addApplication()">Add vehicle application</button></div>
+            }
+          </fieldset>
+          <div class="actions">
+            <button class="btn btn-primary" type="submit" [disabled]="saving || photoPreparing || listingForm.invalid || (!listing.universal && !listing.applications.length)">{{ listing.published ? 'Publish updates' : 'Publish listing' }}</button>
+            @if (!listing.published) {
+              <button class="btn btn-outline-primary" type="button" [disabled]="saving || photoPreparing || listingForm.invalid" (click)="saveListing(false)">Save draft</button>
+            }
+            <button class="btn btn-link" type="button" [disabled]="saving" (click)="draft = undefined">Close editor</button>
+          </div>
+          @if (catalogError) { <p class="alert alert-danger mb-0" role="alert">{{ catalogError }}</p> }
+          @if (catalogNotice) { <p class="text-success mb-0" role="status">{{ catalogNotice }}</p> }
+        </form>
+      </section>
+    }
+  </div>
+}

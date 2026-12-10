@@ -80,6 +80,29 @@ test('idle logout with an open overlay reaches a usable login and signs back in 
   expect((await page.context().cookies()).find(cookie => cookie.name === 'pf_session')!.value).not.toBe(previousSession);
 });
 
+test('staff session expiry leaves the public storefront and its quote draft open', async ({ page, request }) => {
+  await countDocuments(page);
+  await page.clock.install();
+  await account(page, request);
+  await page.goto('/exodus');
+  await page.getByRole('banner').getByRole('button', { name: 'Contact Us Now', exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Contact Us' }).getByRole('textbox', { name: 'Message' });
+  await details.fill('I would like a lift for my Bronco.');
+  const before = await documents(page);
+  const logout = page.waitForResponse(response => response.url().endsWith('/api/access') &&
+    response.request().method() === 'POST' && response.request().postDataJSON()?.op === 'logout');
+
+  await page.clock.fastForward(31 * 60 * 1000);
+  expect((await logout).ok()).toBe(true);
+  await expect(page).toHaveURL(/\/exodus$/);
+  await expect(details).toHaveValue('I would like a lift for my Bronco.');
+  expect(await documents(page)).toBe(before);
+  expect((await page.context().cookies()).some(cookie => cookie.name === 'pf_session')).toBe(false);
+
+  await page.goto('/dashboard');
+  await expect(page).toHaveURL(/\/login\?redirect=%2Fdashboard$/);
+});
+
 test('a missing lazy login chunk recovers to the requested login instead of freezing the homepage', async ({ page }) => {
   await countDocuments(page);
   await page.goto('/?reason=idle');

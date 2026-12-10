@@ -532,30 +532,38 @@ async function listAllMessages(client, tenantId) {
   return out;
 }
 
-async function saveEmailMessage(client, tenantId, payload) {
+async function saveEmailMessage(client, tenantId, payload, mockMessageId) {
   const now = new Date().toISOString();
-  const id = randomUUID();
-  await client.upsertEntity(
-    {
-      partitionKey: tenantId,
-      rowKey: id,
-      customerId: asString(payload.customerId),
-      customerName: asString(payload.customerName),
-      direction: asString(payload.direction) === "inbound" ? "inbound" : "outbound",
-      fromEmail: asString(payload.from),
-      toEmail: asString(payload.to),
-      subject: asString(payload.subject),
-      message: asString(payload.message),
-      html: asString(payload.html),
-      createdAt: now,
-      read: asBool(payload.read),
-      readAt: asString(payload.readAt),
-      simulated: asBool(payload.simulated),
-      provider: asString(payload.provider),
-      providerMessageId: asString(payload.providerMessageId)
-    },
-    "Merge"
-  );
+  const id = mockMessageId || randomUUID();
+  const entity = {
+    partitionKey: tenantId,
+    rowKey: id,
+    customerId: asString(payload.customerId),
+    customerName: asString(payload.customerName),
+    direction: asString(payload.direction) === "inbound" ? "inbound" : "outbound",
+    fromEmail: asString(payload.from),
+    toEmail: asString(payload.to),
+    subject: asString(payload.subject),
+    message: asString(payload.message),
+    html: asString(payload.html),
+    createdAt: now,
+    read: asBool(payload.read),
+    readAt: asString(payload.readAt),
+    simulated: asBool(payload.simulated),
+    provider: asString(payload.provider),
+    providerMessageId: asString(payload.providerMessageId)
+  };
+  if (mockMessageId) {
+    try {
+      await client.createEntity(entity);
+    } catch (error) {
+      if (error?.statusCode !== 409) throw error;
+      const previous = await client.getEntity(tenantId, id);
+      return { id, createdAt: asString(previous.createdAt) };
+    }
+  } else {
+    await client.upsertEntity(entity, "Merge");
+  }
   return { id, createdAt: now };
 }
 
@@ -1475,13 +1483,13 @@ module.exports = async function (context, req) {
 };
 
 
-async function sendOutboundEmail(context, tenantId, payload) {
+async function sendOutboundEmail(context, tenantId, payload, { mockMessageId } = {}) {
   const { to, subject, message, html, customerId, customerName, skipFooterTerms, disableClickTracking, calendarAttachment } = payload;
   const [templateClient, settingsClient] = await Promise.all([
     getTableClient(EMAIL_TEMPLATE_TABLE), getTableClient(APP_SETTINGS_TABLE)
   ]);
   const sender = await getOutboundSender(templateClient, settingsClient, tenantId);
-  const config = getConfigStatus(sender);
+  const config = mockMessageId ? { mode: "mock", provider: "mock" } : getConfigStatus(sender);
   const composed = skipFooterTerms
     ? { message, html: html || "" }
     : appendGlobalFooter(message, html, await getEmailFooterTerms(settingsClient, tenantId));
@@ -1499,7 +1507,7 @@ async function sendOutboundEmail(context, tenantId, payload) {
     simulated = false;
     provider = sent.provider;
     providerMessageId = sent.providerMessageId;
-  } else if (typeof context.log === "function") {
+  } else if (!mockMessageId && typeof context.log === "function") {
     context.log("[email][mock] to=%s subject=%s", to, subject);
   }
 
@@ -1508,7 +1516,7 @@ async function sendOutboundEmail(context, tenantId, payload) {
     from: sender.fromEmail || config.fromEmail || "", to, subject,
     message: composed.message, html: composed.html, read: true, readAt: new Date().toISOString(),
     simulated, provider, providerMessageId
-  });
+  }, mockMessageId);
   return { ok: true, mode: config.mode, provider, simulated, id: saved.id, createdAt: saved.createdAt,
     to, customerId: customerId || null, messageId: providerMessageId || null };
 }

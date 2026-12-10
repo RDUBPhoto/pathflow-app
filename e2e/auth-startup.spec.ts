@@ -56,3 +56,38 @@ test('the public homepage loads its product previews and routes visitors to sign
   await page.getByRole('banner').getByRole('link', { name: 'Get started', exact: true }).click();
   await expect(page).toHaveURL(/\/signup$/);
 });
+
+test('long workspace pages scroll with the mouse and keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'workspace-scroll@example.test', displayName: 'Workspace Scroll Admin'
+    }));
+  });
+  await page.route(/\/api\/exodus-storefront\/admin\?section=overview/, route => route.fulfill({
+    json: {
+      visitors: 0, pageViews: 0, paidSalesMinor: 0, orderCount: 0, testOrderCount: 5, quoteRequests: 0,
+      topPages: [], dailyViews: [],
+      recentOrders: Array.from({ length: 5 }, (_, index) => ({
+        id: `scroll-test-${index + 1}`, number: `TEST-ORDER-${index + 1}`, placedAt: '2026-01-01T12:00:00Z',
+        customerName: 'Example Customer', totalMinor: 2000, currency: 'USD', paymentStatus: 'paid', isTest: true
+      }))
+    }
+  }));
+
+  await page.goto('/website-store/website');
+  const content = page.getByRole('region', { name: 'Page content' });
+  const lastOrder = content.getByRole('link', { name: 'TEST-ORDER-5' });
+  await expect(lastOrder).toBeAttached();
+  await expect(lastOrder).not.toBeInViewport();
+
+  await content.getByRole('heading', { name: 'Website overview' }).hover();
+  await page.mouse.wheel(0, 700);
+  await expect(lastOrder).toBeInViewport();
+
+  await content.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => content.evaluate(element => element.scrollTop)).toBe(0);
+  await page.keyboard.press('End');
+  await expect(lastOrder).toBeInViewport();
+});

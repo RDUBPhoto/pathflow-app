@@ -217,7 +217,7 @@ export class AuthService {
     window.location.assign(url);
   }
 
-  signOut(redirectTo = '/'): void {
+  signOut(redirectTo = '/', { preservePage = false } = {}): void {
     if (this.signOutInProgress) return;
     this.signOutInProgress = true;
     this.bootstrapGeneration++;
@@ -234,6 +234,10 @@ export class AuthService {
 
     const target = normalizeAuthRedirect(redirectTo, '/');
     const finalizeRedirect = () => {
+      if (preservePage && source !== 'swa') {
+        this.signOutInProgress = false;
+        return;
+      }
       if (source !== 'swa') {
         window.location.assign(target);
         return;

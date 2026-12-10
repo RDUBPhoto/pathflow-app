@@ -9,6 +9,26 @@ const pendingPublicActionGuard: CanDeactivateFn<{ hasPendingAction(): boolean }>
 
 export const routes: Routes = [
   {
+    path: 'exodus/checkout',
+    title: 'Exodus 4x4 | Test Checkout',
+    data: { publicStorefront: true },
+    loadComponent: () => import('./pages/exodus-website-preview/exodus-checkout.component')
+  },
+  {
+    path: 'exodus',
+    title: 'Exodus 4x4 | Custom Builds, Service & Parts',
+    data: { connectedWebsite: true, publicStorefront: true },
+    loadComponent: () =>
+      import('./pages/exodus-website-preview/exodus-website-preview.component').then(m => m.default)
+  },
+  {
+    path: 'website-preview',
+    title: 'Exodus 4x4 | Website & Store Design Review',
+    data: { publicStorefront: true },
+    loadComponent: () =>
+      import('./pages/exodus-website-preview/exodus-website-preview.component').then(m => m.default)
+  },
+  {
     path: '',
     pathMatch: 'full',
     title: 'Pathflow | Automotive Shop Management Software',
@@ -194,6 +214,46 @@ export const routes: Routes = [
         data: { area: 'inventory' },
         loadComponent: () =>
           import('./pages/inventory/inventory.component').then(m => m.default)
+      },
+      {
+        path: 'website-store',
+        title: 'Website & Store | Pathflow',
+        canActivate: [roleGuard],
+        data: { roles: ['admin', 'superadmin'] },
+        loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-shell.component'),
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'website' },
+          {
+            path: 'website',
+            title: 'Website Overview | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-overview.component')
+          },
+          {
+            path: 'products',
+            title: 'Store Products | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-admin.component')
+          },
+          {
+            path: 'shipping',
+            title: 'Store Shipping | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-shipping.component')
+          },
+          {
+            path: 'promotions',
+            title: 'Store Promotions | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-promotions.component')
+          },
+          {
+            path: 'orders',
+            title: 'Website Orders | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-orders.component')
+          },
+          {
+            path: 'orders/:orderId',
+            title: 'Website Order Details | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-order-detail.component')
+          }
+        ]
       },
       {
         path: 'purchase-orders',

@@ -128,6 +128,17 @@
             <span class="nav-label">Customers</span>
           </a>
         }
+        @if (websiteStoreAvailable()) {
+          <hr class="nav-divider" aria-hidden="true">
+          <a class="nav-link" routerLink="/website-store" routerLinkActive="active"
+            [class.has-nav-alert]="websiteOrderCount() > 0"
+            [attr.aria-label]="websiteStoreLabel()" [attr.title]="websiteStoreLabel()">
+            <span class="icon-wrap"><ui-icon name="package"></ui-icon></span>
+            <span class="nav-label">Website &amp; Store
+              @if (websiteOrderCount()) { <span class="nav-alert-count" aria-hidden="true">({{ websiteOrderCount() }})</span> }
+            </span>
+          </a>
+        }
       </nav>
     </div>
 
@@ -228,7 +239,7 @@
       </header>
     }
 
-    <section class="page-pane">
+    <section class="page-pane" aria-label="Page content" tabindex="0">
       <router-outlet></router-outlet>
     </section>
     <app-shell-footer></app-shell-footer>

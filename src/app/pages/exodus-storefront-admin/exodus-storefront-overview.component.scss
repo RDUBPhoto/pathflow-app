@@ -1,0 +1,26 @@
+:host { display: block; }
+
+.overview { display: grid; gap: 1rem; }
+.overview-header, .overview-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.overview-header { justify-content: space-between; }
+.overview-actions .form-select { width: auto; }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
+}
+.metric .card-body { display: grid; gap: .35rem; align-content: start; }
+.metric h3 { margin: 0; font-size: .875rem; font-weight: 600; }
+.metric strong { font-size: clamp(1.35rem, 2.4vw, 2rem); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.metric span { color: var(--tblr-secondary-color); }
+
+.traffic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
+.chart { display: flex; gap: 2px; height: 9rem; border-bottom: 1px solid var(--tblr-border-color); }
+.chart-day { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
+.chart-bar { background: var(--tblr-primary); border-radius: .2rem .2rem 0 0; }
+.chart-dates { display: flex; justify-content: space-between; margin-top: .5rem; font-size: .8rem; }
+.page-rank { display: grid; gap: .7rem; list-style: none; padding: 0; margin: 0; }
+.page-rank li > div:first-child { display: flex; justify-content: space-between; gap: .5rem; }
+.rank-track { height: .3rem; margin-top: .25rem; border-radius: .3rem; background: var(--tblr-border-color); overflow: hidden; }
+.rank-track div { height: 100%; background: var(--tblr-primary); }

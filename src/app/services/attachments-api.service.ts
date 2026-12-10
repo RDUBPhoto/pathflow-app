@@ -95,7 +95,7 @@ export class AttachmentsApiService {
     });
   }
 
-  fileToDataUrl(file: File): Promise<string> {
+  fileToDataUrl(file: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));

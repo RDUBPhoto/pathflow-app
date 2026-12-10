@@ -1,0 +1,155 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading order…"></ng-container>
+
+<a class="btn btn-sm btn-outline-primary mb-3" routerLink="/website-store/orders">Back to orders</a>
+
+@if (!loading() && error()) {
+  <p class="alert alert-warning" role="alert">{{ error() }}</p>
+  <button type="button" class="btn btn-outline-primary" (click)="load()">Try again</button>
+} @else if (!loading() && order(); as current) {
+  <header class="mb-3">
+    <h2 class="mb-1">Order {{ current.number }} @if (current.isTest) { <span class="badge bg-yellow-lt">Test</span> }</h2>
+    <p class="text-secondary mb-0">Placed {{ current.placedAt | date:'medium' }}</p>
+  </header>
+  @if (readError()) {
+    <div class="alert alert-warning" role="alert">
+      {{ readError() }} <button type="button" class="btn btn-sm btn-outline-primary ms-2" (click)="markRead(current)">Mark as seen</button>
+    </div>
+  }
+
+  <div class="details-grid mb-3">
+    <section class="card" aria-labelledby="customer-heading">
+      <header class="card-header"><h3 class="card-title" id="customer-heading">Customer and delivery</h3></header>
+      <div class="card-body">
+        <p class="mb-1"><strong>{{ current.customerName || 'Customer details' }}</strong></p>
+        @if (current.customer.email) { <p class="mb-1">{{ current.customer.email }}</p> }
+        @if (current.customer.phone) { <p class="mb-1">{{ current.customer.phone }}</p> }
+        @if (current.deliveryMethod) { <p class="mt-3 mb-1">Delivery method · {{ formatStatus(current.deliveryMethod) }}</p> }
+        @if (current.shippingRateName) { <p class="mb-1">Shipping service · {{ current.shippingRateName }}</p> }
+        @if (current.shippingAddress.line1) {
+          <address class="mb-0">
+            @if (current.shippingAddress.recipient) { {{ current.shippingAddress.recipient }}<br> }
+            {{ current.shippingAddress.line1 }}<br>
+            @if (current.shippingAddress.line2) { {{ current.shippingAddress.line2 }}<br> }
+            {{ current.shippingAddress.city }} {{ current.shippingAddress.region }} {{ current.shippingAddress.postalCode }}<br>
+            {{ current.shippingAddress.country }}
+          </address>
+        }
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="summary-heading">
+      <header class="card-header"><h3 class="card-title" id="summary-heading">Order summary</h3></header>
+      <div class="card-body">
+        <dl class="states mb-3">
+          <dt>Order status</dt><dd>{{ formatStatus(current.status) }}</dd>
+          <dt>Payment</dt><dd>{{ formatStatus(current.paymentStatus) }}</dd>
+          @if (current.transactionId) { <dt>Payment reference</dt><dd>{{ current.transactionId }}</dd> }
+          <dt>Fulfillment</dt><dd>{{ formatStatus(current.fulfillmentStatus) }}</dd>
+          @if (current.receiptStatus) {
+            <dt>Test receipt</dt><dd>{{ current.receiptStatus === 'recorded' ? 'Recorded in Pathflow' : 'Awaiting receipt record' }}</dd>
+          }
+        </dl>
+        @if (current.isTest && current.receiptStatus) {
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            @if (current.reservationState === 'reserved') {
+              <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="testActionPending()" (click)="updateTestOrder(current, 'release-test-stock')">Release test stock</button>
+            }
+            @if (current.receiptStatus === 'pending') {
+              <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="testActionPending()" (click)="updateTestOrder(current, 'record-test-receipt')">Record test receipt</button>
+            }
+          </div>
+          @if (testActionError()) { <p class="text-danger mt-2 mb-0" role="alert">{{ testActionError() }}</p> }
+        }
+        <dl class="totals mb-0">
+          @if (current.subtotalMinor !== null) { <dt>Subtotal</dt><dd>{{ formatMoney(current.subtotalMinor, current.currency) }}</dd> }
+          @if (current.discountMinor) { <dt>Discount @if (current.promoCode) { · {{ current.promoCode }} }</dt><dd>−{{ formatMoney(current.discountMinor, current.currency) }}</dd> }
+          @if (current.taxMinor !== null) { <dt>Tax</dt><dd>{{ formatMoney(current.taxMinor, current.currency) }}</dd> }
+          @if (current.shippingMinor !== null) { <dt>Shipping</dt><dd>{{ formatMoney(current.shippingMinor, current.currency) }}</dd> }
+          <dt>Total</dt><dd>{{ formatMoney(current.totalMinor, current.currency) }}</dd>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <section class="card mb-3" aria-labelledby="items-heading">
+    <header class="card-header"><h3 class="card-title" id="items-heading">Products</h3></header>
+    @if (current.lines.length) {
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th scope="col">Product</th><th scope="col">Part number</th><th scope="col">Vehicle</th><th scope="col">Qty</th><th scope="col" class="text-end">Total</th></tr></thead>
+          <tbody>
+            @for (line of current.lines; track $index) {
+              <tr><th scope="row">{{ line.name }}</th><td>{{ line.sku || '—' }}</td><td>{{ line.vehicle || '—' }}</td><td>{{ line.quantity ?? '—' }}</td><td class="text-end">{{ formatMoney(line.totalMinor, current.currency) }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else { <p class="card-body mb-0 text-secondary">No product details are available for this order.</p> }
+  </section>
+
+  <div class="details-grid">
+    <section class="card" aria-labelledby="shipments-heading">
+      <header class="card-header justify-content-between flex-wrap gap-2">
+        <h3 class="card-title" id="shipments-heading">Shipments and tracking</h3>
+        @if (current.canEditShipments) {
+          <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="shipmentSaving()" (click)="editShipment()">Add tracking</button>
+        }
+      </header>
+      @if (current.shipments.length) {
+        <ul class="list-group list-group-flush">
+          @for (shipment of current.shipments; track $index) {
+            <li class="list-group-item">
+              <strong>{{ shipment.carrier || shipment.vendorName || 'Shipment' }}</strong>
+              <div>{{ formatStatus(shipment.status) }}</div>
+              @if (shipment.trackingUrl) {
+                <a [href]="shipment.trackingUrl" target="_blank" rel="noopener noreferrer">{{ shipment.trackingNumber || 'Track package' }}</a>
+              } @else if (shipment.trackingNumber) { <div>{{ shipment.trackingNumber }}</div> }
+              @if (shipment.estimatedDelivery) { <div>Estimated delivery · {{ shipment.estimatedDelivery | date:'mediumDate':(shipment.id ? 'UTC' : undefined) }}</div> }
+              @if (shipment.id && current.canEditShipments) {
+                <button type="button" class="btn btn-sm btn-link px-0" [disabled]="shipmentSaving()"
+                  [attr.aria-label]="'Edit tracking ' + shipment.trackingNumber" (click)="editShipment(shipment)">Edit tracking</button>
+              }
+            </li>
+          }
+        </ul>
+      } @else { <p class="card-body mb-0 text-secondary">No tracking information has been added.</p> }
+      @if (shipmentDraft; as shipment) {
+        <form class="card-body d-grid gap-2" #shipmentForm="ngForm" (ngSubmit)="shipmentForm.valid && saveShipment(current)">
+          <label>Carrier<input class="form-control" name="carrier" [(ngModel)]="shipment.carrier" maxlength="80" required></label>
+          <label>Tracking number<input class="form-control" name="trackingNumber" [(ngModel)]="shipment.trackingNumber" maxlength="120" required></label>
+          <label>Tracking link (optional)<input type="url" class="form-control" name="trackingUrl" [(ngModel)]="shipment.trackingUrl" maxlength="500"></label>
+          <label>Shipment status
+            <select class="form-select" name="status" [(ngModel)]="shipment.status">
+              <option value="label-created">Label created</option>
+              <option value="in-transit">In transit</option>
+              <option value="delivered">Delivered</option>
+              <option value="exception">Exception</option>
+            </select>
+          </label>
+          <label>Estimated delivery (optional)<input type="date" class="form-control" name="estimatedDelivery" [(ngModel)]="shipment.estimatedDelivery"></label>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="submit" class="btn btn-primary" [disabled]="shipmentSaving() || shipmentForm.invalid">Save tracking</button>
+            <button type="button" class="btn btn-link" [disabled]="shipmentSaving()" (click)="shipmentDraft = undefined">Close editor</button>
+          </div>
+          @if (shipmentError()) { <p class="text-danger mb-0" role="alert">{{ shipmentError() }}</p> }
+        </form>
+      }
+      @if (shipmentNotice()) { <p class="card-body mb-0 text-success" role="status">{{ shipmentNotice() }}</p> }
+    </section>
+
+    <section class="card" aria-labelledby="vendors-heading">
+      <header class="card-header"><h3 class="card-title" id="vendors-heading">Vendor orders</h3></header>
+      @if (current.vendorOrders.length) {
+        <ul class="list-group list-group-flush">
+          @for (vendor of current.vendorOrders; track $index) {
+            <li class="list-group-item">
+              <strong>{{ vendor.vendorName || 'Vendor' }}</strong>
+              <div>{{ vendor.orderNumber || 'Order reference pending' }} · {{ formatStatus(vendor.status) }}</div>
+              @if (vendor.orderUrl) { <a [href]="vendor.orderUrl" target="_blank" rel="noopener noreferrer">Open vendor order</a> }
+            </li>
+          }
+        </ul>
+      } @else { <p class="card-body mb-0 text-secondary">No vendor order has been linked.</p> }
+    </section>
+  </div>
+}

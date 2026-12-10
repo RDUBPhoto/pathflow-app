@@ -1,0 +1,321 @@
+@font-face {
+  font-family: "Bebas Neue";
+  src: url("/exodus-preview/fonts/bebasneue.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Roboto;
+  src: url("/exodus-preview/fonts/roboto.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:host {
+  --ink: #171614;
+  --paper: #f6f3ed;
+  --white: #fff;
+  --red: #a62c23;
+  --red-dark: #862119;
+  --gold: #c8ad72;
+  --banner-red: #e10600;
+  --muted: #665e52;
+  --line: #d9d2c6;
+  --select-end-padding: 2.25rem;
+  --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  display: block;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.5 Arial, Helvetica, sans-serif;
+}
+
+* { box-sizing: border-box; }
+h1, h2, h3, p, figure { margin: 0; }
+h1, h2, h3 { color: inherit; }
+button, input, select, textarea { font: inherit; }
+select {
+  appearance: none;
+  padding-inline-end: var(--select-end-padding);
+  background-image: url('../../../../node_modules/@tabler/icons/icons/outline/chevron-down.svg');
+  background-repeat: no-repeat;
+  background-position: right .75rem center;
+  background-size: 1rem;
+}
+@media (forced-colors: active) {
+  select { appearance: auto; background-image: none; }
+}
+button { color: inherit; font-weight: inherit; background: transparent; border: 0; cursor: pointer; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button, a { touch-action: manipulation; }
+a { color: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 3px;
+}
+.site-footer :focus-visible {
+  outline-color: var(--gold);
+}
+fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+legend { float: none; width: auto; padding: 0; margin: 0; }
+img { display: block; max-width: 100%; height: auto; }
+.ex-visually-hidden, .icon-definitions {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ex-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+.content-width, .section-wrap { width: min(1320px, 100% - 96px); margin-inline: auto; }
+.metadata, .eyebrow { color: var(--muted); font: 500 .75rem/1.45 var(--mono); letter-spacing: .02em; }
+.gold-button, .red-button, .dark-button, .outline-button, .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 11px 17px;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  border: 1px solid transparent;
+}
+.gold-button { color: var(--ink); background: var(--gold); border-color: var(--gold); }
+.gold-button:hover { background: #dfc38b; border-color: #dfc38b; }
+.red-button { color: var(--white); background: var(--red); border-color: var(--red); }
+.red-button:hover { background: var(--red-dark); border-color: var(--red-dark); }
+.dark-button { color: var(--white); background: var(--ink); border-color: var(--ink); }
+.dark-button:hover { background: #36312b; border-color: #36312b; }
+.outline-button { color: inherit; border-color: currentColor; }
+.outline-button:hover { background: #1b18141a; }
+.icon-button { width: 44px; flex: none; padding: 8px; }
+.text-button { padding: 0; font-size: .875rem; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.text-button:hover { color: var(--red); }
+
+.design-review {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 7px max(14px, calc((100% - 1320px) / 2));
+  color: var(--ink);
+  background: #ebe5da;
+  border-bottom: 1px solid var(--line);
+  font-size: .8125rem;
+}
+.review-screens { display: flex; gap: 4px; }
+.review-screens button { min-height: 36px; padding: 5px 10px; white-space: nowrap; border-bottom: 2px solid transparent; }
+.review-screens button.active { border-color: var(--red); font-weight: 700; }
+.shipping-offer, .site-header, .home-hero { font-family: Roboto, Arial, sans-serif; }
+.shipping-offer { color: #fff; background: #000; border-bottom: 3px solid var(--banner-red); }
+.shipping-offer-inner {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline;
+  gap: 3px 12px; padding: 8px 16px; text-align: center;
+}
+.shipping-offer-title { font: 400 1.25rem/1 "Bebas Neue", Impact, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+.shipping-offer-title strong { color: var(--banner-red); font-weight: inherit; }
+.shipping-offer-detail { color: #e6e6e6; font-size: .8125rem; font-weight: 700; }
+.site-header { position: relative; z-index: 20; color: #000; background: #fff; }
+.header-content { display: flex; align-items: center; gap: 20px; width: min(1440px, 100% - 80px); min-height: 64px; }
+.brand-link { display: block; width: 190px; flex: none; margin-inline-end: auto; }
+.primary-nav { display: flex; align-items: center; gap: clamp(16px, 2.25vw, 33px); }
+.primary-nav a { display: inline-flex; align-items: center; min-height: 44px; font-size: .9375rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; text-decoration: none; }
+.primary-nav a:hover, .primary-nav a.current { color: var(--red-dark); }
+.header-actions { display: flex; align-items: center; gap: 12px; }
+.header-phone, .cart-trigger { font-size: .875rem; font-weight: 700; white-space: nowrap; text-decoration: none; }
+.cart-trigger { min-height: 44px; padding: 0; }
+.header-phone:hover, .cart-trigger:hover { text-decoration: underline; }
+.search-trigger { width: 44px; }
+.header-quote { padding-inline: 17px; border-radius: 2px; background: var(--banner-red); border-color: var(--banner-red); text-transform: uppercase; white-space: nowrap; }
+.mobile-menu { display: none; }
+
+.home-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: end;
+  min-height: 85svh;
+  overflow: hidden;
+  color: #fff;
+  background: #000;
+}
+.hero-media, .home-hero::before { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero-media { z-index: -2; object-fit: cover; }
+.home-hero::before { z-index: -1; content: ""; background: linear-gradient(180deg, transparent 20%, #0009 100%); }
+.hero-copy {
+  width: min(100%, 90rem);
+  margin-inline: auto;
+  padding: clamp(5rem, 14vh, 9rem) clamp(1.25rem, 4vw, 3rem) clamp(2.5rem, 7vh, 4.5rem);
+}
+.hero-copy h1 {
+  max-width: 12ch; font: 400 clamp(3.75rem, 12.5vw, 10.5rem)/.92 "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+  letter-spacing: .005em; text-transform: uppercase; text-wrap: balance;
+}
+.hero-copy p { max-width: 38rem; margin-top: clamp(1.25rem, 3vw, 2rem); font-size: clamp(1.0625rem, 1.6vw, 1.25rem); text-wrap: pretty; }
+.hero-rating {
+  display: inline-flex; align-items: center; gap: .5rem; margin-bottom: 1.25rem; padding: .375rem .875rem;
+  border-radius: 2px; color: #fff; background: #0009; font-size: .9375rem; font-weight: 600; text-decoration: none;
+}
+.hero-rating span { color: #f5b301; letter-spacing: .08em; }
+.hero-rating:hover { background: #000c; }
+.hero-buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: clamp(1.5rem, 3.5vw, 2.5rem); }
+.hero-buttons :is(.red-button, .outline-button) {
+  min-height: 3rem; padding: .75rem 1.5rem; border-width: 2px; border-radius: 2px;
+  font-size: .9375rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; text-decoration: none;
+}
+.hero-buttons .red-button { background: var(--banner-red); border-color: var(--banner-red); }
+.hero-buttons :is(.red-button, .outline-button):hover { color: #000; background: #fff; border-color: #fff; }
+.hero-playback {
+  position: absolute; inset: auto clamp(.75rem, 2vw, 2rem) clamp(.75rem, 2vw, 2rem) auto;
+  display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #fffb; border-radius: 50%;
+  color: #fff; background: #0009;
+}
+.home-hero :focus-visible { outline-color: #fff; }
+.vehicle-section { background: #eee8dd; margin-top: 26px; border-block: 1px solid var(--line); }
+.vehicle-section-inner { display: grid; grid-template-columns: 230px 1fr; align-items: center; gap: 32px; padding-block: 24px; }
+.finder-intro { display: flex; align-items: center; gap: 13px; }
+.finder-intro .ex-icon { width: 29px; height: 29px; color: var(--red); }
+.finder-intro h2 { font-size: 1.28rem; font-weight: 800; letter-spacing: -.035em; }
+.vehicle-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 10px; width: 100%; }
+.vehicle-picker label { min-width: 0; font-size: .875rem; font-weight: 700; }
+.vehicle-picker label span { display: block; margin-bottom: 5px; }
+.vehicle-picker select, .results-toolbar select { width: 100%; min-height: 44px; padding-block: 7px; padding-inline-start: 10px; color: var(--ink); background-color: var(--white); border: 1px solid #bfb4a4; border-radius: 0; font-size: .875rem; }
+.vehicle-picker select:disabled { color: var(--muted); background-color: #f8f5ee; }
+.vehicle-error { grid-column: 1/-1; color: var(--red-dark); font-size: .875rem; }
+.work-section, .services-section, .interior-section { padding-block: 56px; }
+.services-section { padding-top: 8px; }
+.section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+.section-heading h2, .interior-intro h1 { font-size: clamp(2.1rem, 4vw, 3.4rem); font-weight: 800; letter-spacing: -.065em; line-height: 1.08; }
+.section-heading .text-button { color: var(--red-dark); }
+.shop-feature { display: grid; grid-template-columns: 1.75fr 1fr; background: #eae1d2; }
+.shop-feature img { width: 100%; height: 100%; max-height: 420px; aspect-ratio: 1.75; object-fit: cover; }
+.shop-feature-copy { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: clamp(23px, 4vw, 56px); }
+.shop-feature-copy h3 { font-size: clamp(1.5rem, 3vw, 2.5rem); font-weight: 800; letter-spacing: -.05em; }
+.shop-feature-copy p { margin: 10px 0 22px; max-width: 320px; }
+.service-index { display: grid; grid-template-columns: 1fr 1fr; column-gap: 35px; }
+.service-index button { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; padding: 15px 0; text-align: left; border-top: 1px solid var(--line); }
+.service-index button:hover strong { color: var(--red-dark); }
+.service-index button strong { font-size: 1.0625rem; }
+.service-index button span:not(.service-plus) { grid-row: 2; color: var(--muted); font-size: .875rem; }
+.service-plus { grid-row: 1/3; grid-column: 2; align-self: center; color: var(--red); font-size: 1.5rem; }
+.home-reference-section { padding-block: 34px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+.home-reference-content { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px 24px; }
+.home-reference-content h2 { font-size: clamp(1.8rem, 3vw, 2.5rem); font-weight: 800; letter-spacing: -.04em; line-height: 1.15; }
+.home-reference-content p { margin-top: 7px; color: var(--muted); }
+.home-reference-content .dark-button { text-decoration: none; }
+.customer-reviews {
+  border-block: 1px solid #d8cbb4; background: #efe7d8;
+  font-family: Roboto, Arial, sans-serif; scroll-margin-top: 16px;
+}
+.reviews-inner { padding-block: clamp(2.75rem, 6vw, 6rem); }
+.reviews-heading {
+  display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap;
+  gap: 1rem 2rem; margin-bottom: clamp(1.5rem, 4vw, 3rem);
+}
+.reviews-heading h2 {
+  margin: 0; color: var(--red-dark); text-transform: uppercase;
+  font: 400 clamp(3rem, 7vw, 6rem)/.92 "Bebas Neue", Impact, sans-serif;
+}
+.reviews-rating { display: inline-flex; align-items: center; gap: .75rem; text-decoration: none; }
+.reviews-score { font: 400 3.25rem/.9 "Bebas Neue", Impact, sans-serif; }
+.reviews-rating-details { display: grid; gap: 3px; }
+.reviews-stars { color: #865709; font-size: 1.0625rem; line-height: 1; letter-spacing: .09em; }
+.reviews-count { font-size: .875rem; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.reviews-rating:hover .reviews-count { color: var(--red-dark); }
+.reviews-editorial {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(1.75rem, 4.5vw, 4.5rem);
+}
+.review-feature {
+  display: flex; flex-direction: column; justify-content: center;
+  padding: clamp(1.5rem, 4vw, 3.75rem);
+  border-top: 4px solid var(--gold); background: var(--ink); color: #fff8ea;
+}
+.review-mark { height: .67em; color: var(--gold); font: 4.75rem/1 Georgia, serif; }
+.review-quote { margin: 0; padding: 0; border: 0; color: inherit; font-size: 1.0625rem; line-height: 1.55; text-wrap: pretty; }
+.review-feature .review-quote { font-size: clamp(1.5rem, 2.4vw, 2.25rem); line-height: 1.3; }
+.review-credit { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .625rem; }
+.review-credit strong { color: var(--red-dark); font: 400 1.25rem/1.2 "Bebas Neue", Impact, sans-serif; letter-spacing: .04em; }
+.review-credit span { color: var(--muted); font-size: .8125rem; }
+.review-feature .review-credit { margin-top: 1.5rem; }
+.review-feature .review-credit strong { color: var(--gold); }
+.review-feature .review-credit span { color: #e0d4be; }
+.review-list { display: grid; align-content: center; }
+.review-list .review-entry { padding: 1rem 0; }
+.review-list .review-entry:first-child { padding-top: 0; }
+.review-list .review-entry:last-child { padding-bottom: 0; }
+.review-list .review-entry + .review-entry { border-top: 1px solid #cbbfa9; }
+.reviews-more { margin-top: 1.75rem; padding-top: .875rem; border-top: 1px solid #cbbfa9; }
+.reviews-more summary {
+  width: fit-content; padding-block: .5rem; color: var(--red-dark);
+  font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+}
+.reviews-more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem 2rem; margin-top: 1rem; }
+.reviews-more-grid .review-entry { padding-top: .875rem; border-top: 1px solid #cbbfa9; }
+.interior-intro { margin-bottom: 26px; }
+.interior-intro p { margin-top: 10px; color: var(--muted); }
+.editorial-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 24px; }
+.editorial-grid article img { width: 100%; aspect-ratio: 1.55; object-fit: cover; }
+.editorial-grid article .metadata { margin-top: 11px; }
+.editorial-grid h2 { margin: 12px 0 5px; font-size: 1.45rem; }
+.editorial-grid .text-button { margin-top: 14px; }
+.site-footer { color: #fbf5e9; background: var(--ink); border-top: 4px solid var(--gold); }
+.footer-content { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 25px; padding-block: 34px; }
+.footer-content img { width: 168px; margin-bottom: 12px; }
+.footer-content h2 { margin: 0 0 10px; font-size: 1rem; }
+.footer-content a, .footer-content button, .footer-content p { display: block; padding: 0; color: #dfd4c1; font-size: .875rem; text-align: left; line-height: 1.7; }
+.footer-content a:hover, .footer-content button:hover { color: var(--gold); }
+
+@media (max-width: 1120px) {
+  .mobile-menu { display: inline-flex; }
+  .primary-nav { display: none; position: absolute; inset: 100% 0 auto; padding: 12px 25px; background: #fff; border-top: 1px solid var(--line); }
+  .primary-nav.is-open { display: flex; flex-wrap: wrap; }
+}
+@media (max-width: 1060px) {
+  .content-width, .section-wrap { width: calc(100% - 54px); }
+  .header-content { gap: 12px; }
+  .brand-link { width: 155px; }
+  .vehicle-section-inner { grid-template-columns: 190px 1fr; gap: 16px; }
+}
+@media (max-width: 825px) {
+  .header-phone { display: none; }
+  .vehicle-section-inner { grid-template-columns: 1fr; }
+  .editorial-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reviews-editorial { grid-template-columns: 1fr; }
+  .reviews-more-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .content-width, .section-wrap { width: calc(100% - 32px); }
+  .design-review { display: block; padding-inline: 12px; }
+  .review-screens { justify-content: flex-start; gap: 2px; }
+  .review-screens button { padding-inline: 7px; }
+  .shipping-offer-detail { font-size: .75rem; }
+  .brand-link { width: 145px; }
+  .header-actions { gap: 3px; }
+  .header-quote { display: none; }
+  .hero-copy { padding-bottom: 4.25rem; }
+  .vehicle-section { margin-top: 16px; }
+  .vehicle-section-inner { padding-block: 17px; }
+  .vehicle-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-section, .interior-section { padding-block: 30px; }
+  .services-section { padding-block: 8px 30px; }
+  .section-heading { flex-wrap: wrap; align-items: center; }
+  .shop-feature { grid-template-columns: 1fr; }
+  .service-index, .editorial-grid { grid-template-columns: 1fr; }
+  .reviews-more-grid { grid-template-columns: 1fr; }
+  .home-reference-section { padding-block: 24px; }
+  .footer-content { grid-template-columns: 1fr 1fr; gap: 22px; }
+  .footer-content > div:first-child { grid-column: 1/-1; }
+}

@@ -130,7 +130,7 @@ async function decodeVinDetails(vin) {
   }
   const url = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${encodeURIComponent(cleanVin)}?format=json`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return { vehicleYear: "", vehicleMake: "", vehicleModel: "", vehicleTrim: "" };
     const payload = await res.json();
     const row = payload && Array.isArray(payload.Results) ? payload.Results[0] : null;
@@ -338,7 +338,7 @@ async function getTableClient(table) {
   return client;
 }
 
-async function ensureLeadsLane(lanesClient, tenantId) {
+async function ensureLeadsLane(lanesClient, tenantId, fallbackId) {
   const safeTenant = escapedFilterValue(tenantId);
   const iter = lanesClient.listEntities({ queryOptions: { filter: `PartitionKey eq '${safeTenant}'` } });
   let maxSort = 0;
@@ -354,7 +354,7 @@ async function ensureLeadsLane(lanesClient, tenantId) {
 
   if (existing && existing.id) return existing;
 
-  const id = randomUUID();
+  const id = fallbackId || randomUUID();
   await lanesClient.upsertEntity(
     {
       partitionKey: tenantId,
@@ -519,7 +519,7 @@ function applyConsentFields(entity, inbound, now, status) {
 
 async function createCustomer(customersClient, inbound, tenantId) {
   const now = new Date().toISOString();
-  const id = randomUUID();
+  const id = inbound.storefrontRequestId || randomUUID();
   const names = splitName(inbound.name, inbound.email);
   const fullName = asString(inbound.name) || names.fullName || asString(inbound.email) || "Website Lead";
   const entity = {
@@ -546,7 +546,18 @@ async function createCustomer(customersClient, inbound, tenantId) {
   Object.assign(entity, added.patch);
   inbound.vehicleId = added.vehicle?.id || "";
 
-  await customersClient.upsertEntity(entity, "Merge");
+  if (inbound.storefrontRequestId) {
+    try {
+      await customersClient.createEntity(entity);
+    } catch (error) {
+      if (error?.statusCode !== 409) throw error;
+      const existing = await customersClient.getEntity(tenantId, id);
+      inbound.vehicleId = asString(existing.primaryVehicleId);
+      return customerFromEntity(existing);
+    }
+  } else {
+    await customersClient.upsertEntity(entity, "Merge");
+  }
 
   return {
     ...entity,
@@ -810,45 +821,45 @@ function buildLeadTitle(customer, inbound) {
 }
 
 async function createLead(workItemsClient, laneId, inbound, customer, tenantId) {
-  const id = randomUUID();
+  const id = inbound.storefrontRequestId || randomUUID();
   const now = new Date().toISOString();
   const sort = await nextLaneSort(workItemsClient, laneId, tenantId);
   const sourceName = intakeSourceName(inbound.raw);
-  await workItemsClient.upsertEntity(
-    {
-      partitionKey: tenantId,
-      rowKey: id,
-      laneId,
-      title: buildLeadTitle(customer, inbound),
-      customerId: customer.id,
-      vehicleId: asString(inbound.vehicleId),
-      customerName: customer.name,
-      sort,
-      source: "web",
-      leadSource: "web",
-      intakeSource: sourceName,
-      origin: sourceName,
-      channel: "website",
-      contactEmail: customer.email || "",
-      contactPhone: customer.phone || "",
-      vin: asString(inbound.vin),
-      vehicleYear: asString(inbound.vehicleYear),
-      vehicleMake: asString(inbound.vehicleMake),
-      vehicleModel: asString(inbound.vehicleModel),
-      vehicleTrim: asString(inbound.vehicleTrim),
-      message: asString(inbound.message),
-      duplicateReviewStatus: asString(customer.duplicateReviewStatus),
-      duplicateReviewCandidateId: asString(customer.duplicateReviewCandidateId),
-      duplicateReviewCandidateName: asString(customer.duplicateReviewCandidateName),
-      duplicateReviewConfidence: Number(customer.duplicateReviewConfidence) || 0,
-      duplicateReviewScore: Number(customer.duplicateReviewScore) || 0,
-      duplicateReviewReasons: asString(customer.duplicateReviewReasons),
-      duplicateReviewUpdatedAt: asString(customer.duplicateReviewUpdatedAt),
-      createdAt: now,
-      updatedAt: now
-    },
-    "Merge"
-  );
+  const entity = {
+    partitionKey: tenantId,
+    rowKey: id,
+    laneId,
+    title: buildLeadTitle(customer, inbound),
+    customerId: customer.id,
+    vehicleId: asString(inbound.vehicleId),
+    customerName: customer.name,
+    sort,
+    source: "web",
+    leadSource: "web",
+    intakeSource: sourceName,
+    origin: sourceName,
+    channel: "website",
+    contactEmail: customer.email || "",
+    contactPhone: customer.phone || "",
+    vin: asString(inbound.vin),
+    vehicleYear: asString(inbound.vehicleYear),
+    vehicleMake: asString(inbound.vehicleMake),
+    vehicleModel: asString(inbound.vehicleModel),
+    vehicleTrim: asString(inbound.vehicleTrim),
+    message: asString(inbound.message),
+    ...(inbound.storefrontInventoryItemId ? { storefrontInventoryItemId: inbound.storefrontInventoryItemId } : {}),
+    duplicateReviewStatus: asString(customer.duplicateReviewStatus),
+    duplicateReviewCandidateId: asString(customer.duplicateReviewCandidateId),
+    duplicateReviewCandidateName: asString(customer.duplicateReviewCandidateName),
+    duplicateReviewConfidence: Number(customer.duplicateReviewConfidence) || 0,
+    duplicateReviewScore: Number(customer.duplicateReviewScore) || 0,
+    duplicateReviewReasons: asString(customer.duplicateReviewReasons),
+    duplicateReviewUpdatedAt: asString(customer.duplicateReviewUpdatedAt),
+    createdAt: now,
+    updatedAt: now
+  };
+  if (inbound.storefrontRequestId) await workItemsClient.createEntity(entity);
+  else await workItemsClient.upsertEntity(entity, "Merge");
   return id;
 }
 
@@ -1122,10 +1133,10 @@ function inboundFromBody(req, body) {
   };
 }
 
-module.exports = async function (context, req) {
+async function handleLead(context, req, storefront) {
   const method = asString(req.method || "GET").toUpperCase();
   const body = parseRequestBody(req);
-  const requestedTenantId = resolveTenantId(req, body);
+  const requestedTenantId = storefront ? storefront.tenantId : resolveTenantId(req, body);
   const tenantId = requestedTenantId;
 
   if (method === "OPTIONS") {
@@ -1133,7 +1144,7 @@ module.exports = async function (context, req) {
     return;
   }
 
-  if (!isOriginAllowed(req)) {
+  if (!storefront && !isOriginAllowed(req)) {
     context.res = json(req, 403, { error: "Origin is not allowed for widget intake." });
     return;
   }
@@ -1156,12 +1167,16 @@ module.exports = async function (context, req) {
     return;
   }
 
-  if (!isWidgetAuthorized(req, body)) {
+  if (!storefront && !isWidgetAuthorized(req, body)) {
     context.res = json(req, 401, { error: "Unauthorized widget request." });
     return;
   }
 
   const inbound = inboundFromBody(req, body);
+  if (storefront) {
+    inbound.storefrontInventoryItemId = storefront.inventoryItemId;
+    inbound.storefrontRequestId = `exodus-${storefront.requestId}`;
+  }
   if (!inbound.email && !inbound.phone) {
     context.res = json(req, 400, { error: "At least one contact field is required (`email` or `phone`)." });
     return;
@@ -1179,18 +1194,26 @@ module.exports = async function (context, req) {
     return;
   }
 
-  if (inbound.vin) {
-    const vinDetails = await decodeVinDetails(inbound.vin);
-    inbound.vehicleYear = vinDetails.vehicleYear || inbound.vehicleYear;
-    inbound.vehicleMake = vinDetails.vehicleMake || inbound.vehicleMake;
-    inbound.vehicleModel = vinDetails.vehicleModel || inbound.vehicleModel;
-    inbound.vehicleTrim = vinDetails.vehicleTrim || inbound.vehicleTrim;
-  }
-
   try {
+    const workItemsClient = await getTableClient(WORKITEMS_TABLE);
+    if (inbound.storefrontRequestId) {
+      try {
+        await workItemsClient.getEntity(tenantId, inbound.storefrontRequestId);
+        context.res = json(req, 200, { ok: true });
+        return;
+      } catch (error) {
+        if (error?.statusCode !== 404) throw error;
+      }
+    }
+    if (inbound.vin) {
+      const vinDetails = await decodeVinDetails(inbound.vin);
+      inbound.vehicleYear = vinDetails.vehicleYear || inbound.vehicleYear;
+      inbound.vehicleMake = vinDetails.vehicleMake || inbound.vehicleMake;
+      inbound.vehicleModel = vinDetails.vehicleModel || inbound.vehicleModel;
+      inbound.vehicleTrim = vinDetails.vehicleTrim || inbound.vehicleTrim;
+    }
     const customersClient = await getTableClient(CUSTOMERS_TABLE);
     const lanesClient = await getTableClient(LANES_TABLE);
-    const workItemsClient = await getTableClient(WORKITEMS_TABLE);
     const notificationsClient = await getTableClient(NOTIFICATIONS_TABLE);
     const usersClient = await getTableClient(USERS_TABLE);
     const smsConsentsClient = await getTableClient(SMS_CONSENTS_TABLE);
@@ -1239,12 +1262,12 @@ module.exports = async function (context, req) {
       });
     }
 
-    const leadsLane = await ensureLeadsLane(lanesClient, tenantId);
+    const leadsLane = await ensureLeadsLane(lanesClient, tenantId, storefront ? "exodus-leads" : undefined);
     const allowDuplicates = asString(process.env.WIDGET_CREATE_DUPLICATE_LEADS).toLowerCase() === "true";
     let leadId = "";
     let leadCreated = false;
 
-    if (!allowDuplicates && customer && customer.id) {
+    if (!storefront && !allowDuplicates && customer && customer.id) {
       const existing = await findExistingLeadForCustomer(workItemsClient, leadsLane.id, customer.id, tenantId, inbound);
       if (existing && existing.id) {
         leadId = existing.id;
@@ -1253,7 +1276,13 @@ module.exports = async function (context, req) {
     }
 
     if (!leadId) {
-      leadId = await createLead(workItemsClient, leadsLane.id, inbound, customer, tenantId);
+      try {
+        leadId = await createLead(workItemsClient, leadsLane.id, inbound, customer, tenantId);
+      } catch (error) {
+        if (!inbound.storefrontRequestId || error?.statusCode !== 409) throw error;
+        context.res = json(req, 200, { ok: true });
+        return;
+      }
       leadCreated = true;
       try {
         await createLeadNotifications(notificationsClient, usersClient, tenantId, leadId, customer);
@@ -1377,4 +1406,12 @@ module.exports = async function (context, req) {
       detail: String((err && err.message) || err)
     });
   }
+}
+
+module.exports = (context, req) => handleLead(context, req);
+module.exports.normalizeVin = normalizeVin;
+module.exports.captureStorefrontLead = async (context, req, body, tenantId, inventoryItemId, requestId) => {
+  const intakeContext = { log: context.log };
+  await handleLead(intakeContext, { ...req, body }, { tenantId, inventoryItemId, requestId });
+  return intakeContext.res.status === 200;
 };

@@ -114,6 +114,13 @@
   gap: 8px;
 }
 
+.nav-divider {
+  margin: .25rem .5rem;
+  border: 0;
+  border-top: 1px solid var(--app-border-subtle);
+  opacity: 1;
+}
+
 .utility-nav {
   margin-top: 2px;
 }
@@ -406,10 +413,12 @@
 .page-pane {
   min-width: 0;
   min-height: 0;
+  margin-block-end: 1.5rem;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .page-pane > router-outlet {

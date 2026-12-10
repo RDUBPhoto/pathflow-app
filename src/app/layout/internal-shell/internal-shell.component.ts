@@ -17,6 +17,7 @@ import { JobTask, JobTaskOrderPart, JobTasksApiService } from '../../services/jo
 import { UserScopedSettingsService } from '../../services/user-scoped-settings.service';
 import { AdminSetupItem, AdminSetupProgressService } from '../../services/admin-setup-progress.service';
 import { AuthService } from '../../auth/auth.service';
+import { ExodusOrdersService } from '../../services/exodus-orders.service';
 import { environment } from '../../../environments/environment';
 
 const NAV_COLLAPSED_SETTING_KEY = 'ui.navCollapsed';
@@ -80,6 +81,13 @@ export class InternalShellComponent implements OnInit, OnDestroy {
   private readonly toastController = inject(ToastController);
   private readonly userSettings = inject(UserScopedSettingsService);
   readonly auth = inject(AuthService);
+  private readonly websiteOrders = inject(ExodusOrdersService);
+  readonly websiteStoreAvailable = this.websiteOrders.available;
+  readonly websiteOrderCount = this.websiteOrders.unreadCount;
+  readonly websiteStoreLabel = computed(() => {
+    const count = this.websiteOrderCount();
+    return count ? `Website & Store, ${count} new ${count === 1 ? 'order' : 'orders'}` : 'Website & Store';
+  });
   readonly setupProgress = inject(AdminSetupProgressService);
   private readonly router = inject(Router);
   readonly collapsed = signal(false);

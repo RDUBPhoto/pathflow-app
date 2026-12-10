@@ -36,7 +36,12 @@ if (!outputRoot) {
   }
 }
 
-for (const functionName of ['access', 'ping', 'ready', 'telemetry', 'widget-lead', 'service-documents', 'customer-portal', 'payment-charge']) {
+const requiredFunctions = [
+  'access', 'ping', 'ready', 'telemetry', 'widget-lead', 'service-documents',
+  'customer-portal', 'payment-charge', 'exodus-storefront', 'exodus-storefront-admin',
+  'exodus-storefront-checkout'
+];
+for (const functionName of requiredFunctions) {
   for (const fileName of ['function.json', 'index.js']) {
     const target = path.join(root, 'api', functionName, fileName);
     if (!fs.existsSync(target)) fail(`Required API artifact is missing: api/${functionName}/${fileName}`);

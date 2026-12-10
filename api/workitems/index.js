@@ -70,6 +70,7 @@ module.exports = async function (context, req) {
           contactEmail: pick(e.contactEmail),
           contactPhone: pick(e.contactPhone),
           message: pick(e.message),
+          ...(e.storefrontInventoryItemId ? { storefrontInventoryItemId: pick(e.storefrontInventoryItemId) } : {}),
           notes: pick(e.notes),
           customerNote: pick(e.customerNote),
           vin: pick(e.vin),

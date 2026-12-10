@@ -1,0 +1,37 @@
+import { Component, inject } from '@angular/core';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ExodusOrdersService } from '../../services/exodus-orders.service';
+
+@Component({
+  selector: 'app-exodus-storefront-shell',
+  standalone: true,
+  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  template: `
+    <header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <h1 class="mb-0">Website &amp; Store</h1>
+      <a class="btn btn-outline-primary" [href]="ownerPreviewUrl() || '/exodus'" target="_blank" rel="noopener">
+        {{ ownerPreviewUrl() ? 'View owner preview' : 'View website' }}
+      </a>
+    </header>
+    <nav class="nav nav-tabs mb-3" aria-label="Website and store sections">
+      <a class="nav-link" routerLink="website" routerLinkActive="active" ariaCurrentWhenActive="page">Overview</a>
+      <a class="nav-link" routerLink="orders" routerLinkActive="active" ariaCurrentWhenActive="page"
+        [attr.aria-label]="unreadCount() ? 'Orders, ' + unreadCount() + ' new' : 'Orders'">
+        Orders
+        @if (unreadCount()) { <span class="badge bg-red text-white ms-2" aria-hidden="true">{{ unreadCount() }}</span> }
+      </a>
+      <a class="nav-link" routerLink="products" routerLinkActive="active" ariaCurrentWhenActive="page">Products</a>
+      <a class="nav-link" routerLink="shipping" routerLinkActive="active" ariaCurrentWhenActive="page">Shipping</a>
+      <a class="nav-link" routerLink="promotions" routerLinkActive="active" ariaCurrentWhenActive="page">Promotions</a>
+    </nav>
+    <router-outlet></router-outlet>
+  `,
+  styles: [`
+    :host { display: block; padding: 1.25rem; }
+  `]
+})
+export default class ExodusStorefrontShellComponent {
+  private readonly orders = inject(ExodusOrdersService);
+  readonly unreadCount = this.orders.unreadCount;
+  readonly ownerPreviewUrl = this.orders.ownerPreviewUrl;
+}

@@ -50,6 +50,7 @@ import {
 } from '../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
+import { WebsiteQuoteFormSettingsComponent } from './website-quote-form-settings.component';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
 import { BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY, DocumentTemplate, normalizeDocumentTemplates } from '../../utils/document-templates';
 import { BUSINESS_LABOR_RATES_SETTING_KEY, LaborRate, normalizeLaborRates } from '../../utils/labor-rates';
@@ -398,7 +399,8 @@ const INVENTORY_IMPORT_HEADER_MAP: Record<string, keyof InventoryImportRow> = {
     UiModal,
     UserMenuComponent,
     PageBackButtonComponent,
-    CompanySwitcherComponent
+    CompanySwitcherComponent,
+    WebsiteQuoteFormSettingsComponent
   ],
   templateUrl: './admin-settings.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -478,7 +480,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     {
       key: 'widget',
       label: 'Web Widget',
-      description: 'Embed code + lead submit testing',
+      description: 'Website quote settings, widget embed, and lead testing',
       icon: 'code'
     },
     {

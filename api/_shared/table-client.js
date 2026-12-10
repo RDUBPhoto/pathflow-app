@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { TableClient: AzureTableClient } = require("@azure/data-tables");
 
 let sql = null;
@@ -590,6 +591,25 @@ function entityWriteTimestamp(entity) {
   return entity[SQL_WRITE_TIMESTAMP] || entity.timestamp;
 }
 
+async function updateEntityIfCurrent(client, current, fields) {
+  const { partitionKey, rowKey } = current;
+  const patch = { ...fields, partitionKey, rowKey, revision: randomUUID() };
+  const next = { ...current, ...patch };
+  if (typeof client.replaceIfRevision === "function") {
+    const saved = await client.replaceIfRevision(next, current.revision, entityWriteTimestamp(current));
+    // Read the new timestamp so a follow-up conditional write uses the saved row's version.
+    return saved ? client.getEntity(partitionKey, rowKey) : null;
+  }
+  if (!current.etag) throw new Error("Missing entity revision.");
+  try {
+    const result = await client.updateEntity(patch, "Merge", { etag: current.etag });
+    return result?.etag ? { ...next, etag: result.etag } : client.getEntity(partitionKey, rowKey);
+  } catch (error) {
+    if (error?.statusCode === 412) return null;
+    throw error;
+  }
+}
+
 function tokenizeFilter(input) {
   const source = asString(input);
   const tokens = [];
@@ -1162,6 +1182,7 @@ module.exports = {
   },
   TableClient: TableClientProxy,
   entityWriteTimestamp,
+  updateEntityIfCurrent,
   isSqlBackendEnabled: shouldUseSqlBackend,
   ensureTenantSqlDatabase,
   getTenantSqlDatabase: getTenantMappedDatabaseName,

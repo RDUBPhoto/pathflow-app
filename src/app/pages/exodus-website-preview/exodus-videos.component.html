@@ -1,0 +1,30 @@
+<div class="video-gallery" [attr.aria-busy]="loading()">
+  @if (active(); as video) {
+    <article class="featured-video" #player tabindex="-1" aria-label="YouTube video player">
+      <iframe id="exodus-video-player" [src]="playerUrl()" [title]="video.title" loading="lazy"
+        referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; web-share" allowfullscreen></iframe>
+      <div class="video-caption">
+        <h3>{{ video.title }}</h3>
+        <a [href]="'https://www.youtube.com/watch?v=' + video.id" target="_blank" rel="noopener noreferrer">Watch this video on YouTube</a>
+      </div>
+    </article>
+    @if (recent().length) {
+      <div class="recent-videos" role="group" aria-label="Previous uploads">
+        @for (upload of recent(); track upload.id) {
+          <button type="button" class="video-choice" [attr.aria-pressed]="upload.id === video.id"
+            aria-controls="exodus-video-player" (click)="selectVideo(upload.id, player)">
+            <img [src]="'https://i.ytimg.com/vi/' + upload.id + '/mqdefault.jpg'" width="320" height="180" alt="" loading="lazy">
+            <span>{{ upload.title }}</span>
+          </button>
+        }
+        @if (video.id !== featured()?.id) {
+          <button type="button" class="return-to-latest" aria-controls="exodus-video-player" (click)="selectVideo('', player)">Back to latest video</button>
+        }
+      </div>
+    }
+  } @else if (loading()) {
+    <div class="video-placeholder" aria-hidden="true"></div>
+  } @else {
+    <p class="video-unavailable" role="status">The latest uploads are temporarily unavailable here.</p>
+  }
+</div>

@@ -1585,6 +1585,10 @@ module.exports = async function (context, req) {
       }
 
       if (anonymousOp === "password-signup") {
+        if (readAuthEnvBool("AUTH_PASSWORD_SIGNUP_DISABLED")) {
+          context.res = json(403, { ok: false, error: "This workspace uses provisioned accounts." });
+          return;
+        }
         const authConfig = getAuthRuntimeConfig();
         if (!authConfig.localPasswordEnabled && !isLocalDevelopmentRequest(req)) {
           context.res = json(403, { ok: false, error: "Email/password authentication is disabled." });

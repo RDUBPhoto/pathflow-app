@@ -1,0 +1,136 @@
+<ng-container [trailBlock]="(loading() && !order()) || checkingRates()"
+  [trailLabel]="checkingRates() ? 'Checking shipping rates…' : 'Loading checkout…'"></ng-container>
+
+<header class="checkout-header">
+  <div class="checkout-width">
+    <a routerLink="/exodus" aria-label="Exodus 4x4 home"><img src="/exodus-logo.png" alt="Exodus 4x4" width="190" height="57"></a>
+    <a routerLink="/exodus" [queryParams]="{ screen: 'shop' }">Shop parts</a>
+  </div>
+</header>
+
+<main class="checkout-width checkout-main">
+  @if (order(); as placed) {
+    <section class="checkout-panel confirmation" aria-labelledby="confirmation">
+      <span class="checkout-label">PayLynx sandbox</span>
+      <h1 id="confirmation">Test order placed</h1>
+      <p role="status">Order <strong>{{ placed.number }}</strong> · {{ (placed.totalMinor ?? 0) / 100 | currency:placed.currency }}</p>
+      @if (placed.deliveryMethod === 'ship-to-customer') {
+        <p>Shipping · {{ placed.shippingRateName || 'Selected rate' }}</p>
+      } @else { <p>Delivery method · Pickup in New Braunfels</p> }
+      @if (placed.receiptRecorded) { <p>A test receipt is recorded in Pathflow.</p> }
+      <a class="gold-action" routerLink="/exodus" [queryParams]="{ screen: 'shop' }" (click)="clearReference()">Continue shopping</a>
+    </section>
+  } @else {
+    <h1>Test checkout</h1>
+    <p class="checkout-intro">Use a PayLynx sandbox card. Orders use test totals.</p>
+    @if (!loading() && pending()) {
+      <section class="checkout-panel confirmation" aria-labelledby="pending-title">
+        <h2 id="pending-title">Payment awaiting confirmation</h2>
+        @if (error()) { <p class="checkout-error" role="alert">{{ error() }}</p> }
+        <button type="button" class="gold-action" [disabled]="saving()" (click)="checkStatus()">Check status</button>
+      </section>
+    } @else if (!loading() && !available()) {
+      <p role="status">{{ error() || 'Test checkout is unavailable.' }}</p>
+      <a class="gold-action" routerLink="/exodus" [queryParams]="{ screen: 'shop' }">Back to the shop</a>
+    } @else if (!loading() && !cart().length) {
+      <p>Your cart is empty.</p>
+      <a class="gold-action" routerLink="/exodus" [queryParams]="{ screen: 'shop' }">Browse parts</a>
+    } @else if (!loading()) {
+      <div class="checkout-layout">
+        <form class="checkout-panel" #checkoutForm="ngForm" (ngSubmit)="checkoutForm.valid && pay(name.value, email.value)" ngNativeValidate>
+          <fieldset>
+            <legend>Contact</legend>
+            <label>Name<input name="name" ngModel #name="ngModel" autocomplete="name" maxlength="120" required></label>
+            <label>Email address<input type="email" name="email" ngModel #email="ngModel" autocomplete="email" maxlength="254" required></label>
+          </fieldset>
+          <fieldset [disabled]="saving() || checkingRates() || applyingPromo()">
+            <legend>Delivery</legend>
+            <label class="delivery-option">
+              <input type="radio" name="delivery" value="pickup" [ngModel]="delivery()" (ngModelChange)="chooseDelivery($event)">
+              <span>Shop pickup · Free</span>
+            </label>
+            <label class="delivery-option">
+              <input type="radio" name="delivery" value="ship" [ngModel]="delivery()" (ngModelChange)="chooseDelivery($event)" [disabled]="!shippingEligible()">
+              <span>Ship to me</span>
+            </label>
+            @if (!shippingEligible()) { <p class="delivery-hint">One or more items are available for pickup only.</p> }
+            @if (delivery() === 'ship') {
+              <div class="zip-entry">
+                <label>Shipping ZIP code<input name="postalCode" #zip="ngModel" [ngModel]="shippingZip" (ngModelChange)="setShippingZip($event)"
+                  (keydown.enter)="$event.preventDefault(); lookupShippingRates()" autocomplete="shipping postal-code"
+                  inputmode="numeric" maxlength="5" pattern="[0-9]{5}" required></label>
+                <button class="gold-action" type="button" [disabled]="zip.invalid" (click)="lookupShippingRates()">Get rates</button>
+              </div>
+              @if (shippingRatesLoaded()) {
+                @if (shippingRates().length) {
+                  <fieldset class="shipping-options">
+                    <legend>Shipping options</legend>
+                    @for (rate of shippingRates(); track rate.id) {
+                      <label class="delivery-option">
+                        <input type="radio" name="shippingRate" [value]="rate.id" [ngModel]="shippingRateId()"
+                          (ngModelChange)="shippingRateId.set($event); shippingError.set('')" required>
+                        <span>{{ rate.name }} · {{ rate.amount / 100 | currency }}</span>
+                      </label>
+                    }
+                  </fieldset>
+                } @else {
+                  <p role="status">No shipping rates are available for this ZIP code. Try a different ZIP code or choose pickup.</p>
+                }
+              }
+              @if (shippingError()) { <p class="checkout-error" role="alert">{{ shippingError() }}</p> }
+              @if (selectedShippingRate()) {
+                <label>Street address<input name="shipLine1" [(ngModel)]="shippingAddress.line1" autocomplete="shipping address-line1" maxlength="160" required></label>
+                <label>Apartment or suite (optional)<input name="shipLine2" [(ngModel)]="shippingAddress.line2" autocomplete="shipping address-line2" maxlength="80"></label>
+                <div class="address-fields">
+                  <label>City<input name="shipCity" [(ngModel)]="shippingAddress.city" autocomplete="shipping address-level2" maxlength="100" required></label>
+                  <label>State abbreviation<input name="shipRegion" [(ngModel)]="shippingAddress.region" autocomplete="shipping address-level1" maxlength="2" pattern="[a-zA-Z]{2}" required></label>
+                </div>
+              }
+            }
+          </fieldset>
+          @if (deliveryReady() && total() > 0) {
+          <fieldset>
+            <legend>Payment</legend>
+            @if (showCard()) {
+              <div #cardFields class="hosted-card" aria-label="PayLynx secure card fields"></div>
+              @if (!cardReady() && !cardError()) { <p role="status">Preparing secure card fields…</p> }
+            }
+            @if (cardError()) { <p class="checkout-error" role="alert">{{ cardError() }}</p> }
+          </fieldset>
+          } @else if (deliveryReady()) { <p>This discount covers the order total.</p> }
+          @if (error()) { <p class="checkout-error" role="alert">{{ error() }}</p> }
+          <button type="submit" class="gold-action" [disabled]="saving() || applyingPromo() || checkingRates() || !deliveryReady() || hasUnappliedCode || (total() > 0 && !cardReady())">{{ saving() ? 'Processing…' : 'Place test order' }}</button>
+        </form>
+
+        <aside class="checkout-panel" aria-labelledby="review-title">
+          <h2 id="review-title">Order summary</h2>
+          @if (priceNotice()) { <p role="status">{{ priceNotice() }}</p> }
+          <ul class="order-items">
+            @for (item of cart(); track item.id) {
+              <li><div><strong>{{ item.name }}</strong><small>{{ item.quantity }} × {{ item.price / 100 | currency }}</small>
+                @if (item.vehicle) { <small>{{ item.vehicle.year }} {{ item.vehicle.make }} {{ item.vehicle.model }}</small> }
+              </div><b>{{ item.price * item.quantity / 100 | currency }}</b></li>
+            }
+          </ul>
+          <form class="promo-entry" (ngSubmit)="applyPromo()">
+            <label>Promo code<input name="promo" [(ngModel)]="promoInput" [disabled]="saving() || applyingPromo() || checkingRates()" maxlength="32" autocomplete="off"></label>
+            <button type="submit" class="gold-action" [disabled]="saving() || applyingPromo() || checkingRates() || !promoInput.trim()">Apply</button>
+          </form>
+          @if (appliedPromo()) {
+            <p class="promo-applied">Applied {{ appliedPromo() }} <button type="button" class="promo-remove" [disabled]="saving() || applyingPromo() || checkingRates()" (click)="applyPromo('')">Remove</button></p>
+          }
+          @if (promoError()) { <p class="checkout-error" role="alert">{{ promoError() }}</p> }
+          <dl class="review-totals">
+            <dt>Subtotal</dt><dd>{{ subtotal() / 100 | currency }}</dd>
+            @if (discount()) { <dt>Discount</dt><dd>−{{ discount() / 100 | currency }}</dd> }
+            @if (delivery() === 'ship') {
+              <dt>{{ selectedShippingRate()?.name || 'Shipping' }}</dt><dd>{{ deliveryReady() ? (shippingMinor() / 100 | currency) : 'Choose a rate' }}</dd>
+            } @else { <dt>Pickup</dt><dd>Free</dd> }
+            <dt>Tax</dt><dd>Omitted in sandbox</dd>
+            <dt>Test total</dt><dd>{{ deliveryReady() ? (total() / 100 | currency) : 'Awaiting rate' }}</dd>
+          </dl>
+        </aside>
+      </div>
+    }
+  }
+</main>

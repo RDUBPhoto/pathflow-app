@@ -1,0 +1,61 @@
+<ng-container [trailBlock]="loading()" trailLabel="Loading shipping rates…"></ng-container>
+
+@if (loadError()) {
+  <p class="alert alert-warning" role="alert">{{ loadError() }}</p>
+  <button type="button" class="btn btn-outline-primary" (click)="load()">Try again</button>
+} @else if (!loading()) {
+  <div class="shipping-layout">
+    <section class="card" aria-labelledby="shipping-rates-heading">
+      <header class="card-header justify-content-between flex-wrap gap-2">
+        <h2 class="card-title" id="shipping-rates-heading">Shipping rates</h2>
+        <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="create()">Add rate</button>
+      </header>
+      <p class="card-body mb-0">Enabled rates apply once per order when all items are eligible and the destination ZIP code matches.</p>
+      @if (rates().length) {
+        <div class="table-responsive">
+          <table class="table card-table table-vcenter">
+            <thead><tr><th scope="col">Rate</th><th scope="col">ZIP codes</th><th scope="col">Price</th><th scope="col">Status</th><th scope="col" class="text-end">Action</th></tr></thead>
+            <tbody>
+              @for (rate of rates(); track rate.id) {
+                <tr>
+                  <th scope="row">{{ rate.name }}</th>
+                  <td class="zip-prefixes">{{ rate.prefixes.join(', ') }}</td>
+                  <td>{{ rate.amount / 100 | currency }}</td>
+                  <td>{{ rate.enabled ? 'Enabled' : 'Disabled' }}</td>
+                  <td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary" [disabled]="saving()"
+                    [attr.aria-label]="'Edit ' + rate.name" (click)="edit(rate)">Edit</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="card-body pt-0 mb-0 text-secondary">No rates have been configured.</p>
+      }
+    </section>
+
+    @if (draft; as rate) {
+      <section class="card" aria-labelledby="shipping-rate-editor">
+        <header class="card-header"><h2 class="card-title" id="shipping-rate-editor">{{ rate.revision ? 'Edit shipping rate' : 'Add shipping rate' }}</h2></header>
+        <form class="card-body d-grid gap-3" #rateForm="ngForm" (ngSubmit)="rateForm.valid && save()">
+          <label>Rate name<input class="form-control" name="name" maxlength="80" [(ngModel)]="rate.name" required></label>
+          <label>Price per order (USD)<input class="form-control" type="number" name="amount" min="0" max="1000000" step="0.01" [(ngModel)]="amount" required></label>
+          <label>ZIP codes or prefixes
+            <textarea class="form-control" name="prefixes" rows="3" maxlength="2000" [(ngModel)]="prefixes" aria-describedby="zip-prefix-help" required></textarea>
+            <span class="form-hint" id="zip-prefix-help">Use three to five digits per entry. Separate entries with commas or new lines. For example, 781 covers ZIP codes beginning with 781.</span>
+          </label>
+          <label class="form-check mb-0">
+            <input class="form-check-input" name="enabled" type="checkbox" [(ngModel)]="rate.enabled">
+            <span class="form-check-label">Enable at checkout</span>
+          </label>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-primary" type="submit" [disabled]="rateForm.invalid || saving()">Save rate</button>
+            <button class="btn btn-link" type="button" [disabled]="saving()" (click)="draft = undefined">Close editor</button>
+          </div>
+          @if (error()) { <p class="alert alert-danger mb-0" role="alert">{{ error() }}</p> }
+          @if (notice()) { <p class="text-success mb-0" role="status">{{ notice() }}</p> }
+        </form>
+      </section>
+    }
+  </div>
+}

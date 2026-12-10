@@ -8,7 +8,11 @@ export function canResizeJobPhoto(file: File): boolean {
       ((!file.type || file.type === 'application/octet-stream') && /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)));
 }
 
-export async function compactJobPhoto(file: File): Promise<File> {
+export function compactJobPhoto(file: File): Promise<File> {
+  return compactPhoto(file, 'image/webp');
+}
+
+export async function compactPhoto(file: File, type: 'image/webp' | 'image/jpeg'): Promise<File> {
   if (!canResizeJobPhoto(file)) throw new Error('Choose a JPEG, PNG, WebP, or HEIC photo under 25 MB.');
   const original = URL.createObjectURL(file);
   const image = new Image();
@@ -27,10 +31,13 @@ export async function compactJobPhoto(file: File): Promise<File> {
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', attempt === 0 ? .8 : .68));
-      if (!blob || blob.type !== 'image/webp') throw new Error('This browser could not save WebP. Try an updated browser.');
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, attempt === 0 ? .8 : .68));
+      if (!blob || blob.type !== type) {
+        throw new Error(`This browser could not save ${type === 'image/webp' ? 'WebP' : 'JPEG'}. Try an updated browser.`);
+      }
       if (blob.size <= TARGET_BYTES) {
-        return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.webp', { type: 'image/webp' });
+        const extension = type === 'image/webp' ? '.webp' : '.jpg';
+        return new File([blob], file.name.replace(/\.[^.]+$/, '') + extension, { type });
       }
       scale *= .75;
     }

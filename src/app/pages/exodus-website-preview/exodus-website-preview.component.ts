@@ -1,23 +1,31 @@
 import { CommonModule, DOCUMENT, Location } from '@angular/common';
 import { A11yModule } from '@angular/cdk/a11y';
-import { ChangeDetectorRef, Component, DestroyRef, HostListener, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TrailBlock } from '../../ui/trail-loader';
 import { checkoutCart, saveCheckoutCart } from './exodus-checkout-cart';
-import type { FitmentApplication, StorefrontForm, StorefrontProduct, Vehicle } from './exodus-storefront.models';
+import { productFilterAttributes, type FitmentApplication, type StorefrontForm, type StorefrontProduct, type Vehicle } from './exodus-storefront.models';
 import { recordStorefrontView } from './exodus-traffic';
 import { storefrontPhotoSrc } from './exodus-product-photo';
 import { ExodusProductCardOverflow } from './exodus-product-card-overflow.directive';
 import { ExodusVideosComponent } from './exodus-videos.component';
+import { ExodusSocialComponent } from './exodus-social.component';
 
 type Screen = 'home' | 'shop' | 'product' | 'services' | 'builds' | 'operations';
 type Product = {
   id: string; name: string; brand: string; sku: string; category: string;
   price: number | null; regularPrice?: number; unit: string; photo: string; models: string[]; spec: string; applications?: FitmentApplication[];
+  filterAttributes?: StorefrontProduct['filterAttributes']; availability?: StorefrontProduct['availability'];
   universal?: boolean; review?: boolean; description: string; options: string[];
 };
+const catalogFacets = [
+  { key: 'availability', label: 'Availability' }, { key: 'price', label: 'Price' }, { key: 'brand', label: 'Brand' },
+  { key: 'make', label: 'Make' }, { key: 'model', label: 'Model' }, ...productFilterAttributes
+] as const;
+type FacetKey = Exclude<(typeof catalogFacets)[number]['key'], 'price'>;
+type CatalogFacet = (typeof catalogFacets)[number] & { options: string[] };
 type CartLine = { key: string; product: Product; option: string; price: number; qty: number; delivery: string; vehicle?: Vehicle | null };
 
 const storefrontReadTimeoutMs = 15_000;
@@ -25,7 +33,7 @@ const storefrontReadTimeoutMs = 15_000;
 @Component({
   selector: 'app-exodus-website-preview',
   standalone: true,
-  imports: [CommonModule, FormsModule, A11yModule, RouterLink, TrailBlock, ExodusProductCardOverflow, ExodusVideosComponent],
+  imports: [CommonModule, FormsModule, A11yModule, RouterLink, TrailBlock, ExodusProductCardOverflow, ExodusVideosComponent, ExodusSocialComponent],
   templateUrl: './exodus-website-preview.component.html',
   styleUrls: [
     './exodus-website-preview.component.scss',
@@ -48,7 +56,6 @@ export default class ExodusWebsitePreviewComponent {
   readonly sharedPreview = this.route.snapshot.data['sharedPreview'] === true;
   screen: Screen = 'home';
   menuOpen = false;
-  filterOpen = false;
   cartOpen = false;
   checkoutEnabled = false;
   cartError = '';
@@ -61,14 +68,18 @@ export default class ExodusWebsitePreviewComponent {
   private quoteRequestId = '';
   catalogLoading = this.connected;
   catalogError = '';
-  private catalogProducts: Product[] = [];
+  private readonly catalogProducts = signal<Product[]>([]);
   toast = '';
-  category = 'All parts';
-  query = '';
-  brands: string[] = [];
-  maxPrice = 3000;
-  sort = 'featured';
-  vehicle: Vehicle | null = null;
+  readonly category = signal('All parts');
+  readonly query = signal('');
+  readonly sort = signal('featured');
+  readonly minPrice = signal<number | null>(null);
+  readonly maxPrice = signal<number | null>(null);
+  readonly priceInvalid = computed(() => (this.minPrice() ?? 0) > (this.maxPrice() ?? Infinity));
+  readonly selectedFacets = signal<Partial<Record<FacetKey, string[]>>>({});
+  private readonly activeVehicle = signal<Vehicle | null>(null);
+  get vehicle(): Vehicle | null { return this.activeVehicle(); }
+  set vehicle(value: Vehicle | null) { this.activeVehicle.set(value); }
   draftVehicle: Vehicle = { year: '', make: '', model: '' };
   vehicleError = '';
   vehicleOpen = false;
@@ -211,6 +222,7 @@ export default class ExodusWebsitePreviewComponent {
         if (view !== lastView) recordStorefrontView(this.screen);
         lastView = view;
       }
+      this.changeDetector.markForCheck();
     });
     if (this.connected) {
       void this.loadCatalog();
@@ -232,16 +244,15 @@ export default class ExodusWebsitePreviewComponent {
       });
       if (!response.ok) throw new Error();
       const data = await response.json() as { form: StorefrontForm; products: StorefrontProduct[] };
-      this.catalogProducts = data.products.map(product => ({ ...product, models: [], options: [] }));
+      this.catalogProducts.set(data.products.map(product => ({ ...product, models: [], options: [] })));
       this.cart = checkoutCart().flatMap(item => {
-        const product = this.catalogProducts.find(product => product.id === item.id);
+        const product = this.catalogProducts().find(product => product.id === item.id);
         return product && product.price !== null ? [{
           key: product.id, product, price: product.price, option: '', qty: item.quantity,
           delivery: 'pickup', vehicle: item.vehicle
         }] : [];
       });
       this.saveCart();
-      this.maxPrice = this.priceCeiling;
       this.leadButtonLabel = data.form.buttonLabel;
       this.leadSuccessCopy = data.form.confirmation;
       this.includeBudget = data.form.includeBudget;
@@ -266,18 +277,12 @@ export default class ExodusWebsitePreviewComponent {
     }
   }
 
-  get products(): Product[] { return this.connected ? this.catalogProducts : this.previewProducts; }
+  get products(): Product[] { return this.connected ? this.catalogProducts() : this.previewProducts; }
   get categories(): string[] {
     return this.connected ? ['All parts', ...this.unique(this.products.map(product => product.category).filter(value => value !== 'All parts'))] : this.previewCategories;
   }
-  get brandOptions(): string[] { return this.unique(this.products.map(product => product.brand)); }
-  get priceCeiling(): number {
-    if (!this.connected) return 3000;
-    const highestPrice = this.products.reduce((highest, product) => Math.max(highest, product.price ?? 0), 300000);
-    return Math.ceil(highestPrice / 10000) * 100;
-  }
   private get applications(): FitmentApplication[] {
-    return this.catalogProducts.flatMap(product => product.applications ?? []);
+    return this.catalogProducts().flatMap(product => product.applications ?? []);
   }
   private get yearApplications(): FitmentApplication[] {
     const year = Number(this.draftVehicle.year);
@@ -315,23 +320,72 @@ export default class ExodusWebsitePreviewComponent {
   }
   get cartCount(): number { return this.cart.reduce((n, l) => n + l.qty, 0); }
   get subtotal(): number { return this.cart.reduce((n, l) => n + l.qty * l.price, 0); }
-  get filteredProducts(): Product[] {
-    const search = this.query.trim().toLowerCase();
-    const category = this.category.toLowerCase();
-    const usePriceFilter = this.maxPrice !== this.priceCeiling;
-    const rows = this.products.filter(p =>
-      (category === 'all parts' || p.category.toLowerCase() === category) &&
-      (!this.brands.length || this.brands.some(brand => brand.toLowerCase() === p.brand.toLowerCase())) &&
-      (!usePriceFilter || (p.price !== null && p.price <= this.maxPrice * 100)) &&
-      (!search || `${p.name} ${p.brand} ${p.sku}`.toLowerCase().includes(search)) &&
-      (!this.vehicle || p.universal || this.matchesVehicle(p, this.vehicle))
+  private readonly matchingCatalog = computed(() => {
+    const query = this.query().trim().toLowerCase();
+    const category = this.category();
+    const vehicle = this.vehicle;
+    return this.products.filter(product =>
+      (category === 'All parts' || product.category === category) &&
+      (!query || `${product.name} ${product.brand} ${product.sku}`.toLowerCase().includes(query)) &&
+      (!vehicle || product.universal || this.matchesVehicle(product, vehicle))
     );
-    if (this.sort === 'price-low') rows.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
-    if (this.sort === 'price-high') rows.sort((a, b) => (b.price ?? -Infinity) - (a.price ?? -Infinity));
-    if (this.sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
+  });
+  readonly facets = computed(() => catalogFacets.flatMap<CatalogFacet>(facet => {
+    if (facet.key === 'price') return [{ ...facet, options: [] }];
+    const key = facet.key;
+    const options = this.unique([
+      ...this.matchingCatalog().flatMap(product => this.facetValues(product, key)),
+      ...(this.selectedFacets()[key] ?? [])
+    ]);
+    return options.length ? [{ ...facet, options }] : [];
+  }));
+  readonly selectedChips = computed(() => catalogFacets.flatMap(facet => {
+    const key = facet.key;
+    return key === 'price' ? [] : (this.selectedFacets()[key] ?? []).map(value => ({ key, value }));
+  }));
+  readonly usePriceFilter = computed(() => this.minPrice() !== null || this.maxPrice() !== null);
+  readonly filteredProducts = computed(() => {
+    const selected = this.selectedFacets();
+    const oneOf = (value: string, choices: string[] = []) =>
+      !choices.length || choices.some(choice => choice.toLowerCase() === value.toLowerCase());
+    const choices = this.selectedChips().map(chip => chip.key);
+    const keys = [...new Set(choices)].filter(key => key !== 'make' && key !== 'model');
+    const usePrice = this.usePriceFilter() && !this.priceInvalid();
+    const min = this.minPrice() ?? 0;
+    const max = this.maxPrice() ?? Infinity;
+    const rows = this.matchingCatalog().filter(product =>
+      (!usePrice || (product.price !== null && product.price >= Math.round(min * 100) && product.price <= Math.round(max * 100))) &&
+      keys.every(key => this.facetValues(product, key).some(value => oneOf(value, selected[key]))) &&
+      (!(selected.make?.length || selected.model?.length) || this.productFitments(product).some(application =>
+        oneOf(application.make, selected.make) && oneOf(application.model, selected.model)))
+    );
+    switch (this.sort()) {
+      case 'price-low': rows.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)); break;
+      case 'price-high': rows.sort((a, b) => (b.price ?? -Infinity) - (a.price ?? -Infinity)); break;
+      case 'name-asc': rows.sort((a, b) => a.name.localeCompare(b.name)); break;
+      case 'name-desc': rows.sort((a, b) => b.name.localeCompare(a.name)); break;
+    }
     return rows;
+  });
+
+  private productFitments(product: Product): { make: string; model: string }[] {
+    if (!this.connected) return product.models.map(model => ({
+      make: ({ Wrangler: 'Jeep', Gladiator: 'Jeep', Bronco: 'Ford', Tacoma: 'Toyota', '4Runner': 'Toyota' } as Record<string, string>)[model] ?? '',
+      model
+    }));
+    const vehicle = this.vehicle;
+    const applications = product.applications ?? [];
+    return vehicle ? applications.filter(({ from, through, make, model }) =>
+      from <= Number(vehicle.year) && through >= Number(vehicle.year) &&
+      make.toLowerCase() === vehicle.make.toLowerCase() && model.toLowerCase() === vehicle.model.toLowerCase()
+    ) : applications;
   }
-  get activeFilterCount(): number { return this.brands.length + (this.category !== 'All parts' ? 1 : 0) + (this.maxPrice < this.priceCeiling ? 1 : 0) + (this.query ? 1 : 0); }
+
+  private facetValues(product: Product, key: FacetKey): string[] {
+    if (key === 'make' || key === 'model') return this.productFitments(product).map(row => row[key]).filter(Boolean);
+    const value = (key === 'brand' || key === 'availability') ? product[key] : product.filterAttributes?.[key];
+    return value ? [value] : [];
+  }
   private matchesVehicle(product: Product, vehicle: Vehicle): boolean {
     if (!this.connected) return product.models.includes(vehicle.model);
     const year = Number(vehicle.year);
@@ -372,7 +426,7 @@ export default class ExodusWebsitePreviewComponent {
     }
     this.selectedProductId = p.id; this.option = p.options[0] || ''; this.qty = 1; this.cartError = ''; this.delivery = 'ship'; this.show('product');
   }
-  shop(category = 'All parts'): void { this.category = category; this.show('shop'); }
+  shop(category = 'All parts'): void { this.category.set(category); this.show('shop'); }
   changeYear(): void { this.draftVehicle.make = ''; this.draftVehicle.model = ''; }
   changeMake(): void { this.draftVehicle.model = ''; }
   applyVehicle(): void {
@@ -381,8 +435,50 @@ export default class ExodusWebsitePreviewComponent {
     if (this.screen === 'home') this.show('shop');
   }
   clearVehicle(): void { this.vehicle = null; this.draftVehicle = { year: '', make: '', model: '' }; }
-  toggleBrand(brand: string): void { this.brands = this.brands.includes(brand) ? this.brands.filter(b => b !== brand) : [...this.brands, brand]; }
-  clearFilters(): void { this.category = 'All parts'; this.query = ''; this.brands = []; this.maxPrice = this.priceCeiling; }
+  isFacetSelected(key: FacetKey, value: string): boolean {
+    return this.selectedFacets()[key]?.some(choice => choice.toLowerCase() === value.toLowerCase()) ?? false;
+  }
+  facetIsActive(key: FacetKey | 'price'): boolean {
+    return key === 'price' ? this.usePriceFilter() : !!this.selectedFacets()[key]?.length;
+  }
+  toggleFacet(key: FacetKey, value: string): void {
+    const choices = this.selectedFacets()[key] ?? [];
+    const next = this.isFacetSelected(key, value)
+      ? choices.filter(choice => choice.toLowerCase() !== value.toLowerCase()) : [...choices, value];
+    this.selectedFacets.update(selected => ({ ...selected, [key]: next }));
+  }
+  clearFacet(key: FacetKey | 'price'): void {
+    if (key === 'price') { this.minPrice.set(null); this.maxPrice.set(null); }
+    else this.selectedFacets.update(selected => ({ ...selected, [key]: [] }));
+  }
+  setPrice(bound: 'min' | 'max', value: number | null): void {
+    (bound === 'min' ? this.minPrice : this.maxPrice).set(value !== null && Number.isFinite(value) && value >= 0 ? value : null);
+  }
+  clearFilters(): void {
+    this.category.set('All parts');
+    this.query.set('');
+    this.selectedFacets.set({});
+    this.clearFacet('price');
+  }
+
+  closeOtherFacets(event: Event): void {
+    const facet = event.target as HTMLDetailsElement;
+    if (facet.open) this.closeDesktopFacets(facet);
+  }
+
+  closeFilterBackdrop(event: MouseEvent, dialog: HTMLDialogElement): void {
+    if (event.target === dialog) dialog.close();
+  }
+
+  @HostListener('document:click', ['$event'])
+  onOutsideFacetClick(event: MouseEvent): void {
+    if (!(event.target as Element | null)?.closest('.desktop-facets')) this.closeDesktopFacets();
+  }
+
+  private closeDesktopFacets(except?: HTMLDetailsElement): void {
+    const panels = [...this.document.querySelectorAll<HTMLDetailsElement>('.desktop-facets details[open]')].filter(panel => panel !== except);
+    panels.forEach(panel => { panel.open = false; });
+  }
   addToCart(): void {
     const price = this.price;
     const product = this.product;
@@ -471,6 +567,8 @@ export default class ExodusWebsitePreviewComponent {
   previewNotice(message: string): void { this.toast = message; }
   @HostListener('document:keydown.escape') closeOverlays(): void {
     this.closeQuote();
-    this.cartOpen = this.filterOpen = this.vehicleOpen = this.menuOpen = false;
+    this.document.activeElement?.closest('.desktop-facets details[open]')?.querySelector('summary')?.focus();
+    this.closeDesktopFacets();
+    this.cartOpen = this.vehicleOpen = this.menuOpen = false;
   }
 }

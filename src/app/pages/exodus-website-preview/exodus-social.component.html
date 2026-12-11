@@ -1,0 +1,51 @@
+<section id="follow" class="social-section" aria-labelledby="exodus-social-title">
+  <div class="social-inner">
+    <header class="social-header">
+      <div>
+        <h2 id="exodus-social-title">Follow the build</h2>
+        <p>&#64;exodus4x4</p>
+      </div>
+      <nav class="social-links" aria-label="Exodus social channels">
+        <a href="https://www.instagram.com/exodus4x4/" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>
+          Instagram
+        </a>
+        <a href="https://www.facebook.com/exodus4x4" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 22v-9h3l.5-3.5H14V7.3c0-1 .3-1.8 1.8-1.8h1.9V2.3c-.4-.1-1.6-.2-2.8-.2-2.9 0-4.9 1.7-4.9 4.9v2.5H7V13h3v9z"/></svg>
+          Facebook
+        </a>
+        <a href="https://www.youtube.com/@Exodus4x4" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M21.6 7.3c.4 1.5.4 4.7.4 4.7s0 3.2-.4 4.7c-.2.8-.8 1.5-1.7 1.7-1.6.4-7.9.4-7.9.4s-6.3 0-7.9-.4c-.9-.2-1.5-.9-1.7-1.7C2 15.2 2 12 2 12s0-3.2.4-4.7c.2-.8.8-1.5 1.7-1.7 1.6-.4 7.9-.4 7.9-.4s6.3 0 7.9.4c.9.2 1.5.9 1.7 1.7ZM10 15l5.2-3L10 9v6Z"/></svg>
+          YouTube
+        </a>
+      </nav>
+    </header>
+
+    @if (posts().length) {
+      <div class="social-carousel" [class.has-next]="canScrollForward()" role="group" aria-label="Recent Instagram posts">
+        <div class="social-track" #track (scroll)="updateScrollState(track)">
+          @for (post of posts(); track post.code; let index = $index) {
+            <a class="social-tile" [href]="post.url" target="_blank" rel="noopener noreferrer"
+              [attr.aria-label]="post.caption || 'Exodus Instagram post ' + (index + 1)">
+              <img [src]="post.poster" alt="" width="258" height="344" loading="lazy" referrerpolicy="no-referrer">
+              @if (post.video) {
+                <video #reelVideo [attr.data-clip]="post.video" muted [muted]="true" loop playsinline
+                  preload="none" aria-hidden="true" disablepictureinpicture
+                  (playing)="reelVideo.classList.add('playing')" (error)="reelVideo.classList.remove('playing')"></video>
+              }
+            </a>
+          }
+        </div>
+        <button type="button" class="carousel-arrow previous" aria-label="Previous posts"
+          [disabled]="!canScrollBack()" (click)="scrollClips(track, -1)">‹</button>
+        <button type="button" class="carousel-arrow next" aria-label="Next posts"
+          [disabled]="!canScrollForward()" (click)="scrollClips(track, 1)">›</button>
+      </div>
+      @if (hasVideo()) {
+        <button type="button" class="playback-toggle" (click)="paused.set(!paused())">
+          {{ paused() ? 'Play clips' : 'Pause clips' }}
+        </button>
+      }
+    }
+  </div>
+</section>

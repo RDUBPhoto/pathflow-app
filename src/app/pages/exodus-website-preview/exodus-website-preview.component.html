@@ -50,7 +50,7 @@
           <a [routerLink]="[]" [queryParams]="{ screen: 'builds' }" [class.current]="screen === 'builds'" [attr.aria-current]="screen === 'builds' ? 'page' : null" (click)="menuOpen = false">Builds</a>
           <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="videos" (click)="menuOpen = false">Videos</a>
           <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="reviews" (click)="menuOpen = false">Reviews</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'shop' }" [class.current]="screen === 'shop' || screen === 'product'" [attr.aria-current]="screen === 'shop' ? 'page' : null" (click)="menuOpen = false; category = 'All parts'">Shop</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'shop' }" [class.current]="screen === 'shop' || screen === 'product'" [attr.aria-current]="screen === 'shop' ? 'page' : null" (click)="menuOpen = false; category.set('All parts')">Shop</a>
           <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="contact-us-here" (click)="menuOpen = false">Contact</a>
         </nav>
         <div class="header-actions">
@@ -198,6 +198,8 @@
           </div>
         </section>
 
+        <app-exodus-social></app-exodus-social>
+
         <section class="content-width home-reference-section contact-section" id="contact-us-here">
           <div class="home-reference-content">
             <div>
@@ -275,57 +277,112 @@
         </section>
         <div class="content-width">
           <section class="shop-intro">
-            <div><h1>Off-road parts</h1><p>{{ connected ? 'Find parts for your vehicle and request a quote from the shop.' : 'Sample catalog · preview prices and fitment' }}</p></div>
+            <div><h1>Off-road parts</h1><p>{{ connected ? 'Find off-road parts and gear for your vehicle.' : 'Sample catalog · preview prices and fitment' }}</p></div>
             <label class="shop-search">
               <span class="ex-visually-hidden">Search parts by name, brand or part number</span>
               <svg class="ex-icon" aria-hidden="true"><use href="#ex-search"/></svg>
-              <input type="search" [(ngModel)]="query" placeholder="Search parts, brands or part numbers">
+              <input type="search" [ngModel]="query()" (ngModelChange)="query.set($event)" placeholder="Search parts, brands or part numbers">
             </label>
           </section>
           <nav class="category-tabs" aria-label="Shop categories">
             @for (c of categories; track c) {
-              <button type="button" [class.active]="category === c" [attr.aria-pressed]="category === c" (click)="category = c">{{ c }}</button>
+              <button type="button" [class.active]="category() === c" [attr.aria-pressed]="category() === c" (click)="category.set(c)">{{ c }}</button>
             }
           </nav>
-          <section class="catalog-layout" [class.filters-open]="filterOpen" aria-label="Catalog results">
+          <section class="catalog-layout" aria-label="Catalog results">
+            @let results = filteredProducts();
+            @let chips = selectedChips();
+            @let hasFilters = chips.length || query() || category() !== 'All parts' || usePriceFilter();
+
             <div class="results-toolbar">
-              <button type="button" class="filter-toggle outline-button" aria-controls="product-filters" [attr.aria-expanded]="filterOpen" (click)="filterOpen = !filterOpen"><svg class="ex-icon" aria-hidden="true"><use href="#ex-filter"/></svg> Filters</button>
-              <p aria-live="polite">@if (!catalogLoading && !catalogError) { {{ filteredProducts.length }} {{ filteredProducts.length === 1 ? 'part' : 'parts' }} }</p>
-              <label>Sort by
-                <select [(ngModel)]="sort" aria-label="Sort products"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name</option></select>
+              <div class="desktop-facets" aria-label="Filter products">
+                @for (facet of facets(); track facet.key) {
+                  <details (toggle)="closeOtherFacets($event)">
+                    <summary>{{ facet.label }}<svg class="ex-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                    <div class="facet-panel">
+                      <ng-container *ngTemplateOutlet="facetFields; context: { $implicit: facet }"></ng-container>
+                    </div>
+                  </details>
+                }
+              </div>
+              <button type="button" class="filter-toggle outline-button" aria-haspopup="dialog" (click)="mobileFilters.showModal()">
+                <svg class="ex-icon" aria-hidden="true"><use href="#ex-filter"/></svg> Filter
+              </button>
+              <label class="sort-control">Sort by
+                <select [ngModel]="sort()" (ngModelChange)="sort.set($event)" aria-label="Sort products">
+                  <option value="featured">Featured</option>
+                  <option value="name-asc">Alphabetically, A–Z</option>
+                  <option value="name-desc">Alphabetically, Z–A</option>
+                  <option value="price-low">Price, low to high</option>
+                  <option value="price-high">Price, high to low</option>
+                </select>
               </label>
             </div>
 
-            <aside class="filter-rail" id="product-filters" aria-label="Product filters">
-              <div class="filter-title"><h2>Filters</h2><button type="button" class="text-button" (click)="clearFilters()">Clear</button></div>
-              <fieldset>
-                <legend>Brand</legend>
-                @for (brand of brandOptions; track brand) {
-                  <label class="check-row"><input type="checkbox" [checked]="brands.includes(brand)" (change)="toggleBrand(brand)"><span>{{ brand }}</span></label>
+            <dialog class="filter-drawer" #mobileFilters aria-labelledby="mobile-filter-title" (click)="closeFilterBackdrop($event, mobileFilters)">
+              <div class="filter-drawer-content">
+                <header>
+                  <h2 id="mobile-filter-title">Filters</h2>
+                  <button type="button" class="filter-close" aria-label="Close filters" (click)="mobileFilters.close()" autofocus>×</button>
+                </header>
+                <div class="mobile-facets">
+                  @for (facet of facets(); track facet.key) {
+                    <details>
+                      <summary>{{ facet.label }}<svg class="ex-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                      <ng-container *ngTemplateOutlet="facetFields; context: { $implicit: facet }"></ng-container>
+                    </details>
+                  }
+                </div>
+                <footer>
+                  @if (hasFilters) { <button type="button" class="text-button" (click)="clearFilters()">Clear all</button> }
+                  <button type="button" class="dark-button" (click)="mobileFilters.close()">See {{ results.length }} {{ results.length === 1 ? 'item' : 'items' }}</button>
+                </footer>
+              </div>
+            </dialog>
+
+            <ng-template #facetFields let-facet>
+              <fieldset class="facet-fields" [attr.aria-label]="facet.label">
+                @if (facet.key === 'price') {
+                  <div class="facet-prices">
+                    <label>From ($)<input type="number" min="0" step="0.01" placeholder="0" [ngModel]="minPrice()" (ngModelChange)="setPrice('min', $event)" [attr.aria-invalid]="priceInvalid() || null"></label>
+                    <label>To ($)<input type="number" min="0" step="0.01" placeholder="Any" [ngModel]="maxPrice()" (ngModelChange)="setPrice('max', $event)" [attr.aria-invalid]="priceInvalid() || null"></label>
+                  </div>
+                  @if (priceInvalid()) { <p class="facet-error" role="status">Enter a maximum price at or above the minimum.</p> }
+                } @else {
+                  @for (value of facet.options; track value) {
+                    <label class="check-row"><input type="checkbox" [checked]="isFacetSelected(facet.key, value)" (change)="toggleFacet(facet.key, value)"><span>{{ value }}</span></label>
+                  }
+                }
+                @if (facetIsActive(facet.key)) {
+                  <button type="button" class="text-button facet-clear" (click)="clearFacet(facet.key)">Clear {{ facet.label | lowercase }}</button>
                 }
               </fieldset>
-              <fieldset>
-                <legend>Maximum price</legend>
-                <input class="price-range" type="range" [min]="connected ? 0 : 300" [max]="priceCeiling" step="100" [(ngModel)]="maxPrice" aria-label="Maximum product price">
-                <p>{{ maxPrice | currency:'USD':'symbol':'1.0-0' }}</p>
-              </fieldset>
-              <div class="filter-help">
-                <p>Need help with fitment?</p>
-                <button type="button" class="text-button" (click)="openQuote('Parts fitment')">Ask the shop</button>
-              </div>
-            </aside>
+            </ng-template>
 
             <div class="catalog-results">
-              @if (activeFilterCount) {
-                <div class="applied-filters" aria-label="Applied filters">
-                  @if (query) { <button type="button" [attr.aria-label]="'Clear search ' + query" (click)="query = ''">{{ query }} ×</button> }
-                  @if (category !== 'All parts') { <button type="button" [attr.aria-label]="'Remove ' + category + ' filter'" (click)="category = 'All parts'">{{ category }} ×</button> }
-                  @for (brand of brands; track brand) { <button type="button" [attr.aria-label]="'Remove ' + brand + ' filter'" (click)="toggleBrand(brand)">{{ brand }} ×</button> }
-                  @if (maxPrice < priceCeiling) { <button type="button" aria-label="Remove price filter" (click)="maxPrice = priceCeiling">Up to {{ maxPrice | currency:'USD':'symbol':'1.0-0' }} ×</button> }
-                </div>
-              }
+              <div class="catalog-status">
+                <p aria-live="polite">@if (!catalogLoading && !catalogError) { {{ results.length }} {{ results.length === 1 ? 'part' : 'parts' }} }</p>
+                @if (hasFilters) {
+                  <div class="applied-filters" aria-label="Applied filters">
+                    @if (query()) { <button type="button" [attr.aria-label]="'Clear search ' + query()" (click)="query.set('')">{{ query() }} ×</button> }
+                    @if (category() !== 'All parts') { <button type="button" [attr.aria-label]="'Remove ' + category() + ' filter'" (click)="category.set('All parts')">{{ category() }} ×</button> }
+                    @for (chip of chips; track chip.key + ':' + chip.value) {
+                      <button type="button" [attr.aria-label]="'Remove ' + chip.value + ' filter'" (click)="toggleFacet(chip.key, chip.value)">{{ chip.value }} ×</button>
+                    }
+                    @if (usePriceFilter()) {
+                      <button type="button" aria-label="Remove price filter" (click)="clearFacet('price')">
+                        @if (minPrice() !== null && maxPrice() !== null) { {{ minPrice() | currency }} – {{ maxPrice() | currency }} }
+                        @else if (minPrice() !== null) { From {{ minPrice() | currency }} }
+                        @else { Up to {{ maxPrice() | currency }} }
+                        ×
+                      </button>
+                    }
+                    <button type="button" class="text-button clear-all" (click)="clearFilters()">Clear all</button>
+                  </div>
+                }
+              </div>
               <div class="product-grid">
-                @for (p of filteredProducts; track p.id) {
+                @for (p of results; track p.id) {
                   <article class="product-card">
                     <button type="button" class="product-art" [attr.aria-label]="'View ' + p.name" (click)="openProduct(p)">
                       @if (p.photo) { <img [src]="imageUrl(p.photo)" [alt]="p.name" width="480" height="360" loading="lazy" referrerpolicy="no-referrer"> }

@@ -1,6 +1,7 @@
 const { recordPageView } = require("../_shared/exodus-analytics");
 const { productPhotoResponse } = require("../_shared/exodus-product-photo");
 const { readExodusYouTubeFeed } = require("../_shared/exodus-youtube");
+const { readExodusSocialPosts } = require("../_shared/exodus-social");
 const { captureStorefrontLead, normalizeVin } = require("../widget-lead");
 const {
   BUDGETS, STOREFRONT_LEAD_SOURCE, InvalidInput, configuration, json, errorResponse, isJsonRequestFrom, requestBody,
@@ -11,6 +12,10 @@ module.exports = async function (context, req) {
   try {
     if (req.method === "GET" && req.query?.section === "videos") {
       context.res = json(200, { feed: await readExodusYouTubeFeed() });
+      return;
+    }
+    if (req.method === "GET" && req.query?.section === "social") {
+      context.res = json(200, { posts: await readExodusSocialPosts() });
       return;
     }
     const site = configuration();

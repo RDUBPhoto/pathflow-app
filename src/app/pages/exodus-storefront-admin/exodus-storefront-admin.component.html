@@ -93,6 +93,15 @@
             </details>
           </fieldset>
           <label>Specification (optional)<input class="form-control" name="spec" [(ngModel)]="listing.spec" maxlength="200"></label>
+          <details>
+            <summary>Product filters (optional)</summary>
+            <div class="fields mt-2">
+              @for (field of filterFields; track field.key) {
+                <label>{{ field.label }}<input class="form-control" [name]="field.key"
+                  [(ngModel)]="listing.filterAttributes[field.key]" [placeholder]="field.example" maxlength="60"></label>
+              }
+            </div>
+          </details>
           <label>Description (optional)<textarea class="form-control" name="description" [(ngModel)]="listing.description" maxlength="1600" rows="3"></textarea></label>
           <label class="form-check mb-0">
             <input type="checkbox" class="form-check-input" name="shippingEligible" [(ngModel)]="listing.shippingEligible">

@@ -110,6 +110,37 @@ function saleFields(sale, regularPrice) {
   return { price, startsOn, endsOn };
 }
 
+const FILTER_ATTRIBUTES = {
+  liftHeight: "Lift height", lugPattern: "Lug pattern", size: "Size", offset: "Offset"
+};
+
+function filterAttributeFields(raw) {
+  const value = asObject(raw);
+  return Object.fromEntries(Object.entries(FILTER_ATTRIBUTES)
+    .map(([key, label]) => [key, field(value[key], label, 60)])
+    .filter(([, value]) => value));
+}
+
+function catalogAttributes(listing) {
+  const values = {};
+  const category = (listing.category || "").toLowerCase();
+  if (category === "wheels & tires") {
+    const [size, lugPattern, offset] = (listing.spec || "").split(/\s*·\s*/);
+    const dimensions = /^(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:in)?$/i.exec(size);
+    const lugs = /^(\d+)\s*[×x]\s*(\d+(?:\.\d+)?)\s*(?:mm)?$/i.exec(lugPattern);
+    if (dimensions && lugs) {
+      values.size = dimensions[1] + " × " + dimensions[2] + " in";
+      values.lugPattern = lugs[1] + " × " + lugs[2];
+      if (/^[+-]?\d+(?:\.\d+)? mm$/i.test(offset)) values.offset = offset;
+    }
+  }
+  if (category === "suspension" && /\b(?:lift|leveling)\b/i.test(listing.name)) {
+    const lift = /\b(\d+(?:\.\d+)?)(?:-inch|")/i.exec(listing.name);
+    if (lift) values.liftHeight = lift[1] + " in";
+  }
+  return { ...values, ...listing.filterAttributes };
+}
+
 function listingFields(body, managedPhoto = "") {
   const universal = body.universal === true;
   if (!Array.isArray(body.applications) || body.applications.length > 30) {
@@ -130,6 +161,7 @@ function listingFields(body, managedPhoto = "") {
     throw new InvalidInput("Enter a price from $0.01 through $1,000,000.00, or leave it blank.");
   }
   const sale = saleFields(body.sale, price);
+  const filterAttributes = filterAttributeFields(body.filterAttributes);
   let photo = managedPhoto || field(body.photo, "Product photo", 500);
   if (photo && !managedPhoto && !PRODUCT_PHOTOS.has(photo)) {
     try {
@@ -149,6 +181,7 @@ function listingFields(body, managedPhoto = "") {
     description: field(body.description, "Product description", 1600),
     spec: field(body.spec, "Specification", 200),
     photo, price, universal, applications, ...(sale ? { sale } : {}),
+    ...(Object.keys(filterAttributes).length ? { filterAttributes } : {}),
     ...(body.shippingEligible === true ? { shippingEligible: true } : {})
   };
 }
@@ -169,10 +202,11 @@ async function readForm(tenantId) {
 }
 
 function toListing(entity) {
-  const { name, brand, sku, category, unit, description, spec, photo, price, universal, applications, sale, shippingEligible } = JSON.parse(entity.fieldsJson);
+  const { name, brand, sku, category, unit, description, spec, photo, price, universal, applications, sale, shippingEligible, filterAttributes } = JSON.parse(entity.fieldsJson);
   return {
     id: entity.rowKey, name, brand, sku, category, unit, description, spec, photo, price, universal, applications,
-    ...(sale ? { sale } : {}), ...(shippingEligible === true ? { shippingEligible: true } : {})
+    ...(sale ? { sale } : {}), ...(shippingEligible === true ? { shippingEligible: true } : {}),
+    ...(filterAttributes ? { filterAttributes } : {})
   };
 }
 
@@ -201,8 +235,17 @@ async function readPublishedCatalog(tenantId) {
   const inventory = await getTableClient("inventoryitems");
   const products = [];
   for (let start = 0; start < listings.length; start += 12) {
-    const batch = await Promise.all(listings.slice(start, start + 12).map(async listing =>
-      await findEntity(inventory, tenantId, listing.id) ? listing : null));
+    const batch = await Promise.all(listings.slice(start, start + 12).map(async listing => {
+      const part = await findEntity(inventory, tenantId, listing.id);
+      if (!part) return null;
+      const filterAttributes = catalogAttributes(listing);
+      return {
+        ...listing,
+        ...(Object.keys(filterAttributes).length ? { filterAttributes } : {}),
+        ...(listing.price !== null && Number.isFinite(part.onHand) && part.onHand >= 0
+          ? { availability: part.onHand > 0 ? "In stock" : "Out of stock" } : {})
+      };
+    }));
     products.push(...batch.filter(Boolean));
   }
   return products;

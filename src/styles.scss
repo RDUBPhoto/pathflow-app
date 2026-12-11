@@ -1,6 +1,13 @@
 @use 'app/ui/icons';
 @use 'trail-loader';
 
+@font-face {
+  font-family: "Bebas Neue";
+  src: url("/exodus-preview/fonts/bebasneue.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
 // Tabler CSS is bundled by Angular from the pinned npm package.
 :root {
   --brand-primary: var(--tblr-primary);

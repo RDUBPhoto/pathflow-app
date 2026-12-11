@@ -1,10 +1,4 @@
 @font-face {
-  font-family: "Bebas Neue";
-  src: url("/exodus-preview/fonts/bebasneue.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
   font-family: Roboto;
   src: url("/exodus-preview/fonts/roboto.woff2") format("woff2");
   font-weight: 400 700;
@@ -19,6 +13,9 @@
   --red-dark: #862119;
   --gold: #c8ad72;
   --banner-red: #e10600;
+  --display-font: "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+  --section-title-size: clamp(2.75rem, 7vw, 5.5rem);
+  --page-title-size: clamp(2.25rem, 5vw, 3.5rem);
   --muted: #665e52;
   --line: #d9d2c6;
   --select-end-padding: 2.25rem;
@@ -160,7 +157,7 @@ img { display: block; max-width: 100%; height: auto; }
   padding: clamp(5rem, 14vh, 9rem) clamp(1.25rem, 4vw, 3rem) clamp(2.5rem, 7vh, 4.5rem);
 }
 .hero-copy h1 {
-  max-width: 12ch; font: 400 clamp(3.75rem, 12.5vw, 10.5rem)/.92 "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+  max-width: 12ch; font: 400 clamp(3.75rem, 12.5vw, 10.5rem)/.92 var(--display-font);
   letter-spacing: .005em; text-transform: uppercase; text-wrap: balance;
 }
 .hero-copy p { max-width: 38rem; margin-top: clamp(1.25rem, 3vw, 2rem); font-size: clamp(1.0625rem, 1.6vw, 1.25rem); text-wrap: pretty; }
@@ -187,7 +184,7 @@ img { display: block; max-width: 100%; height: auto; }
 .vehicle-section-inner { display: grid; grid-template-columns: 230px 1fr; align-items: center; gap: 32px; padding-block: 24px; }
 .finder-intro { display: flex; align-items: center; gap: 13px; }
 .finder-intro .ex-icon { width: 29px; height: 29px; color: var(--red); }
-.finder-intro h2 { font-size: 1.28rem; font-weight: 800; letter-spacing: -.035em; }
+.finder-intro h2 { font: 400 clamp(2rem, 3.5vw, 3rem)/.95 var(--display-font); text-transform: uppercase; }
 .vehicle-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 10px; width: 100%; }
 .vehicle-picker label { min-width: 0; font-size: .875rem; font-weight: 700; }
 .vehicle-picker label span { display: block; margin-bottom: 5px; }
@@ -197,22 +194,25 @@ img { display: block; max-width: 100%; height: auto; }
 .work-section, .services-section, .interior-section { padding-block: 56px; }
 .services-section { padding-top: 8px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-.section-heading h2, .interior-intro h1 { font-size: clamp(2.1rem, 4vw, 3.4rem); font-weight: 800; letter-spacing: -.065em; line-height: 1.08; }
+.section-heading h2, .interior-intro h1, .home-reference-content h2, .reviews-heading h2 {
+  color: var(--banner-red); font: 400 var(--section-title-size)/.95 var(--display-font); text-transform: uppercase;
+}
 .section-heading .text-button { color: var(--red-dark); }
 .shop-feature { display: grid; grid-template-columns: 1.75fr 1fr; background: #eae1d2; }
 .shop-feature img { width: 100%; height: 100%; max-height: 420px; aspect-ratio: 1.75; object-fit: cover; }
 .shop-feature-copy { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: clamp(23px, 4vw, 56px); }
-.shop-feature-copy h3 { font-size: clamp(1.5rem, 3vw, 2.5rem); font-weight: 800; letter-spacing: -.05em; }
+.shop-feature-copy h3 { font: 400 clamp(2rem, 4vw, 3rem)/1 var(--display-font); text-transform: uppercase; }
 .shop-feature-copy p { margin: 10px 0 22px; max-width: 320px; }
 .service-index { display: grid; grid-template-columns: 1fr 1fr; column-gap: 35px; }
 .service-index button { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; padding: 15px 0; text-align: left; border-top: 1px solid var(--line); }
 .service-index button:hover strong { color: var(--red-dark); }
-.service-index button strong { font-size: 1.0625rem; }
+.service-index button strong, .editorial-grid h2 {
+  color: var(--banner-red); font: 400 clamp(1.875rem, 4vw, 3.25rem)/1 var(--display-font); text-transform: uppercase;
+}
 .service-index button span:not(.service-plus) { grid-row: 2; color: var(--muted); font-size: .875rem; }
 .service-plus { grid-row: 1/3; grid-column: 2; align-self: center; color: var(--red); font-size: 1.5rem; }
 .home-reference-section { padding-block: 34px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
 .home-reference-content { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px 24px; }
-.home-reference-content h2 { font-size: clamp(1.8rem, 3vw, 2.5rem); font-weight: 800; letter-spacing: -.04em; line-height: 1.15; }
 .home-reference-content p { margin-top: 7px; color: var(--muted); }
 .home-reference-content .dark-button { text-decoration: none; }
 .customer-reviews {
@@ -223,10 +223,6 @@ img { display: block; max-width: 100%; height: auto; }
 .reviews-heading {
   display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap;
   gap: 1rem 2rem; margin-bottom: clamp(1.5rem, 4vw, 3rem);
-}
-.reviews-heading h2 {
-  margin: 0; color: var(--red-dark); text-transform: uppercase;
-  font: 400 clamp(3rem, 7vw, 6rem)/.92 "Bebas Neue", Impact, sans-serif;
 }
 .reviews-rating { display: inline-flex; align-items: center; gap: .75rem; text-decoration: none; }
 .reviews-score { font: 400 3.25rem/.9 "Bebas Neue", Impact, sans-serif; }
@@ -269,7 +265,7 @@ img { display: block; max-width: 100%; height: auto; }
 .editorial-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 24px; }
 .editorial-grid article img { width: 100%; aspect-ratio: 1.55; object-fit: cover; }
 .editorial-grid article .metadata { margin-top: 11px; }
-.editorial-grid h2 { margin: 12px 0 5px; font-size: 1.45rem; }
+.editorial-grid h2 { margin: 12px 0 5px; }
 .editorial-grid .text-button { margin-top: 14px; }
 .site-footer { color: #fbf5e9; background: var(--ink); border-top: 4px solid var(--gold); }
 .footer-content { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 25px; padding-block: 34px; }

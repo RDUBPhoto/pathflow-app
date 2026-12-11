@@ -1,10 +1,11 @@
-import { Component, inject } from '@angular/core';
+import { Component, ViewEncapsulation, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ExodusOrdersService } from '../../services/exodus-orders.service';
 
 @Component({
   selector: 'app-exodus-storefront-shell',
   standalone: true,
+  encapsulation: ViewEncapsulation.None,
   imports: [RouterLink, RouterLinkActive, RouterOutlet],
   template: `
     <header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -27,7 +28,13 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
     <router-outlet></router-outlet>
   `,
   styles: [`
-    :host { display: block; padding: 1.25rem; }
+    app-exodus-storefront-shell { display: block; padding: 1.25rem; }
+    app-exodus-storefront-shell :is(h1, h2, h3.card-title) {
+      font: 400 clamp(1.5rem, 2.6vw, 2rem)/1 "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+      text-transform: uppercase;
+    }
+    app-exodus-storefront-shell > header h1 { font-size: clamp(2.25rem, 5vw, 3.5rem); }
+    app-exodus-storefront-shell h3.card-title { font-size: clamp(1.25rem, 2.2vw, 1.5rem); }
   `]
 })
 export default class ExodusStorefrontShellComponent {

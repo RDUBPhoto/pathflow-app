@@ -10,7 +10,7 @@ import type { InventoryItem } from '../../services/inventory-api.service';
 import { TrailBlock } from '../../ui/trail-loader';
 import { compactPhoto } from '../../utils/job-photo';
 import { storefrontPhotoSrc, uploadedPhotoVersion } from '../exodus-website-preview/exodus-product-photo';
-import type { StorefrontListing } from '../exodus-website-preview/exodus-storefront.models';
+import { productFilterAttributes, type ProductFilterAttributes, type StorefrontListing } from '../exodus-website-preview/exodus-storefront.models';
 
 const endpoint = '/api/exodus-storefront/admin';
 
@@ -42,8 +42,9 @@ export default class ExodusStorefrontAdminComponent {
   listings: StorefrontListing[] = [];
   parts: InventoryItem[] = [];
   readonly maxYear = new Date().getFullYear() + 2;
+  readonly filterFields = productFilterAttributes;
 
-  draft?: StorefrontListing;
+  draft?: StorefrontListing & { filterAttributes: ProductFilterAttributes };
   draftIsNew = false;
   startingStock = 0;
   priceDollars: number | null = null;
@@ -119,7 +120,10 @@ export default class ExodusStorefrontAdminComponent {
   edit(listing: StorefrontListing): void {
     this.draftIsNew = false;
     this.catalogError = this.catalogNotice = '';
-    this.draft = { ...listing, applications: listing.applications.map(application => ({ ...application })) };
+    this.draft = {
+      ...listing, filterAttributes: { ...listing.filterAttributes },
+      applications: listing.applications.map(application => ({ ...application }))
+    };
     this.priceDollars = listing.price === null ? null : listing.price / 100;
     this.salePriceDollars = listing.sale ? listing.sale.price / 100 : null;
     this.saleStartsOn = listing.sale?.startsOn ?? '';

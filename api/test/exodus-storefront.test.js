@@ -325,7 +325,7 @@ test("Exodus keeps storefront listings, lead capture, and order notifications sc
 
   const listing = {
     action: "save-listing", id: "lift", name: "Trail Lift", brand: "Brand", sku: "SKU-101", category: "Suspension",
-    spec: "Check trim", price: 159900, applications: [{ from: 2020, through: 2023, make: "Jeep", model: "Wrangler" }]
+    spec: "Check trim", price: 159900, filterAttributes: { liftHeight: "2.5 in" }, applications: [{ from: 2020, through: 2023, make: "Jeep", model: "Wrangler" }]
   };
   assert.equal((await call(adminStorefront, { ...listing, id: "outside" }, adminHeaders)).status, 404);
   assert.equal((await call(adminStorefront, { ...listing, applications: [], published: true }, adminHeaders)).status, 400);
@@ -335,12 +335,13 @@ test("Exodus keeps storefront listings, lead capture, and order notifications sc
     form: { buttonLabel: form.buttonLabel, confirmation: form.confirmation, includeBudget: false }, products: []
   });
 
-  assert.equal((await call(adminStorefront, { ...listing, published: true }, adminHeaders)).status, 200);
+  const { filterAttributes, ...olderEdit } = listing;
+  assert.equal((await call(adminStorefront, { ...olderEdit, published: true }, adminHeaders)).status, 200);
   const catalog = await call(publicStorefront, null, { ...jsonHeaders, "x-tenant-id": "another-shop" });
   assert.deepEqual(catalog.body.products, [{
     id: "lift", name: "Trail Lift", brand: "Brand", sku: "SKU-101", category: "Suspension",
     unit: "", description: "", spec: "Check trim", photo: "", price: 159900, universal: false,
-    applications: listing.applications
+    applications: listing.applications, availability: "In stock", filterAttributes
   }]);
 
   const requestId = randomUUID();

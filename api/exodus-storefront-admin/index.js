@@ -174,7 +174,8 @@ module.exports = async function (context, req) {
     }
     const sale = Object.hasOwn(body, "sale") ? body.sale : savedFields.sale;
     const shippingEligible = body.shippingEligible ?? savedFields.shippingEligible;
-    const listing = listingFields({ ...body, sale, shippingEligible }, managedPhoto);
+    const filterAttributes = Object.hasOwn(body, "filterAttributes") ? body.filterAttributes : savedFields.filterAttributes;
+    const listing = listingFields({ ...body, sale, shippingEligible, filterAttributes }, managedPhoto);
     const inventory = await getTableClient("inventoryitems");
     let part = await findEntity(inventory, site.tenantId, id);
     const newInventory = body.newInventory === true;

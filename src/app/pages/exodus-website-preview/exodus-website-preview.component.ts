@@ -38,6 +38,7 @@ const storefrontReadTimeoutMs = 15_000;
   styleUrls: [
     './exodus-website-preview.component.scss',
     './exodus-website-preview.commerce.scss',
+    './exodus-website-preview.in-house.scss',
     './exodus-website-preview.theme-dialog.scss',
     './exodus-website-preview.operations.scss'
   ]

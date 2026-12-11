@@ -239,6 +239,11 @@ export const routes: Routes = [
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-shipping.component')
           },
           {
+            path: 'owner-preview-editor',
+            title: 'Site Editor | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-owner-preview.component')
+          },
+          {
             path: 'promotions',
             title: 'Store Promotions | Pathflow',
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-promotions.component')

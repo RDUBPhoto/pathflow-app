@@ -6,6 +6,7 @@ const { TableClient } = require("../_shared/table-client");
 const publicStorefront = require("../exodus-storefront");
 const adminStorefront = require("../exodus-storefront-admin");
 const checkout = require("../exodus-storefront-checkout");
+const { AUTH_SESSION_COOKIE, issueSession } = require("../_shared/auth");
 const { discountFor } = require("../_shared/exodus-promotions");
 const { shopDate } = require("../_shared/exodus-shop-date");
 const { readPublishedListing } = require("../_shared/exodus-storefront");
@@ -87,6 +88,9 @@ function configure(t, overrides = {}) {
     PATHFLOW_ENVIRONMENT: "development",
     EXODUS_STOREFRONT_TENANT_ID: tenantId,
     EXODUS_STOREFRONT_ORIGIN: origin,
+    EXODUS_EDITOR_PREVIEW_MODE: undefined,
+    EXODUS_EDITOR_PREVIEW_KEY: undefined,
+    EXODUS_EDITOR_PREVIEW_ORIGIN: undefined,
     WEBSITE_SITE_NAME: undefined,
     WEBSITE_HOSTNAME: undefined,
     EXODUS_CHECKOUT_MODE: undefined,
@@ -137,6 +141,33 @@ test("Public Exodus videos cache YouTube uploads and refresh without accessing s
   assert.equal((await read()).body.feed, feed("New upload"));
   assert.equal((await read()).body.feed, feed("New upload"));
   assert.equal(requests, 3);
+});
+
+test("Only an active Exodus administrator can open the isolated preview editor", async t => {
+  const previewOrigin = "https://editor.example.test";
+  const email = "owner@example.test";
+  configure(t, {
+    EXODUS_EDITOR_PREVIEW_MODE: "issuer",
+    EXODUS_EDITOR_PREVIEW_KEY: "a".repeat(64),
+    EXODUS_EDITOR_PREVIEW_ORIGIN: previewOrigin
+  });
+  memoryTables(t);
+  const users = TableClient.fromConnectionString("", "useraccess");
+  const access = { partitionKey: "v1", rowKey: email, status: "active", locationIdsJson: JSON.stringify([tenantId]) };
+  await users.createEntity({ ...access, rolesJson: '["authenticated"]' });
+  const session = await issueSession({ email, userRoles: ["admin"] });
+  const headers = { ...jsonHeaders, cookie: `${AUTH_SESSION_COOKIE}=${session.token}` };
+  const launch = { action: "open-editor-preview" };
+  assert.equal((await call(adminStorefront, launch, adminHeaders)).status, 403);
+  assert.equal((await call(adminStorefront, launch, headers)).status, 403);
+  await users.upsertEntity({ ...access, rolesJson: '["authenticated","admin"]' }, "Merge");
+  assert.equal((await call(adminStorefront, launch, { ...headers, "x-tenant-id": "another-shop" })).status, 404);
+  assert.equal((await call(adminStorefront, launch, { ...headers, origin: "https://other.example.test" })).status, 403);
+  const issued = await call(adminStorefront, launch, headers);
+  assert.equal(issued.status, 200);
+  const url = new URL(issued.body.url);
+  assert.equal(url.origin + url.pathname, previewOrigin + "/exodus-editor-preview");
+  assert.match(url.hash, /^#[a-f0-9]{64}\.\d{13}\.[a-f0-9]{64}$/);
 });
 
 test("Website overview counts scoped browser sessions, quote requests, and paid sales for the reporting period", async t => {

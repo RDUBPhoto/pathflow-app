@@ -6,7 +6,7 @@ import { AuthService } from '../auth/auth.service';
 import { TenantContextService } from './tenant-context.service';
 
 const endpoint = '/api/exodus-storefront/admin';
-type StorefrontSummary = { unreadCount: number; ownerPreviewUrl?: string };
+type StorefrontSummary = { unreadCount: number; ownerPreviewUrl?: string; editorPreviewAvailable?: boolean };
 
 export type StorefrontOrder = {
   id: string;
@@ -78,6 +78,11 @@ export class ExodusOrdersService {
   readonly available = computed(() => this.summary() !== null);
   readonly unreadCount = computed(() => this.summary()?.unreadCount ?? 0);
   readonly ownerPreviewUrl = computed(() => this.summary()?.ownerPreviewUrl ?? '');
+  readonly editorPreviewAvailable = computed(() => this.summary()?.editorPreviewAvailable === true);
+
+  openEditorPreview(): Promise<{ url: string }> {
+    return firstValueFrom(this.http.post<{ url: string }>(endpoint, { action: 'open-editor-preview' }));
+  }
 
   list(): Promise<{ orders: StorefrontOrder[] }> {
     return firstValueFrom(this.http.get<{ orders: StorefrontOrder[] }>(endpoint, { params: { section: 'orders' } }));

@@ -14,6 +14,7 @@ const {
 } = require("../_shared/exodus-product-photo");
 const { recordSandboxReceipt } = require("../_shared/exodus-receipt");
 const { releaseSandboxReservation } = require("../_shared/exodus-stock");
+const { previewAccessConfiguration, launchPreview } = require("../_shared/exodus-preview-access");
 
 module.exports = async function (context, req) {
   const site = configuration();
@@ -63,6 +64,7 @@ module.exports = async function (context, req) {
         const orders = await readOrders(site.tenantId, staffId);
         context.res = json(200, section === "orders" ? { orders } : {
           unreadCount: orders.filter(order => order.isNew).length,
+          ...(previewAccessConfiguration("issuer") ? { editorPreviewAvailable: true } : {}),
           ...(site.ownerPreviewUrl ? { ownerPreviewUrl: site.ownerPreviewUrl } : {})
         });
         return;
@@ -87,6 +89,16 @@ module.exports = async function (context, req) {
     }
     if (!/^application\/json(?:\s*;|$)/i.test(readHeader(req.headers, "content-type"))) {
       context.res = json(415, { error: "Send a JSON request." });
+      return;
+    }
+
+    if (req.body?.action === "open-editor-preview") {
+      const preview = previewAccessConfiguration("issuer");
+      if (!preview || principal.source !== "session" || origin !== site.origin) {
+        context.res = json(403, { error: "The owner preview editor is unavailable from this session." });
+        return;
+      }
+      context.res = json(200, { url: launchPreview(preview) });
       return;
     }
 

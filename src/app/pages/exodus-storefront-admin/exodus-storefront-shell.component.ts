@@ -11,12 +11,12 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
     <header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
       <h1 class="mb-0">Website &amp; Store</h1>
       <div class="d-flex flex-wrap align-items-center gap-2">
-        @if (editorPreviewAvailable()) {
-          <a class="btn btn-primary" routerLink="owner-preview-editor">Edit owner preview</a>
+        @if (ownerPreviewUrl(); as previewUrl) {
+          <a class="btn btn-outline-secondary" href="https://exodus4x4.com/" target="_blank" rel="noopener">View live site</a>
+          <a class="btn btn-outline-primary" [href]="previewUrl" target="_blank" rel="noopener">View preview</a>
+        } @else {
+          <a class="btn btn-outline-primary" href="/exodus" target="_blank" rel="noopener">View website</a>
         }
-        <a class="btn btn-outline-primary" [href]="ownerPreviewUrl() || '/exodus'" target="_blank" rel="noopener">
-          {{ ownerPreviewUrl() ? 'View owner preview' : 'View website' }}
-        </a>
       </div>
     </header>
     <nav class="nav nav-tabs mb-3" aria-label="Website and store sections">

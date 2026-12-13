@@ -31,6 +31,7 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
       @if (editorPreviewAvailable()) {
         <a class="nav-link" routerLink="owner-preview-editor" routerLinkActive="active" ariaCurrentWhenActive="page">Site editor</a>
       }
+      <a class="nav-link" routerLink="email-domain" routerLinkActive="active" ariaCurrentWhenActive="page">Email domain</a>
       <a class="nav-link" routerLink="promotions" routerLinkActive="active" ariaCurrentWhenActive="page">Promotions</a>
     </nav>
     <router-outlet></router-outlet>

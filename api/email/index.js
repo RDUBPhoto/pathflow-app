@@ -5,6 +5,7 @@ const { EmailClient } = require("@azure/communication-email");
 const { randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
+const { senderDomainConfig, readSenderDomain } = require("../_shared/email-sender-domain");
 const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = require("../_shared/appointment-calendar");
 const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
 
@@ -317,6 +318,12 @@ async function clearSenderConfig(templateClient, tenantId) {
   try {
     await templateClient.deleteEntity(tenantId, SENDER_ROW);
   } catch (_) {}
+}
+
+function requireSenderAdmin(context, principal) {
+  if (principal.userRoles?.some(role => role === "admin" || role === "superadmin")) return true;
+  context.res = json(403, { error: "Admin access is required to manage the email sender." });
+  return false;
 }
 
 function getConfigStatus(sender) {
@@ -1159,12 +1166,18 @@ module.exports = async function (context, req) {
     context.res = { status: 204 };
     return;
   }
-  const principal = await requirePrincipal(context, req);
+  const principal = await requirePrincipal(context, { ...req, body });
   if (!principal) return;
 
   try {
     if (method === "GET") {
       const scope = readQueryParam(req, "scope").toLowerCase();
+      if (scope === "sender-domain") {
+        if (!requireSenderAdmin(context, principal)) return;
+        const domain = await readSenderDomain(senderDomainConfig(tenantId));
+        context.res = json(200, { domain });
+        return;
+      }
       const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
       if (!scope) {
         const sender = await getOutboundSender(templateClient, await getTableClient(APP_SETTINGS_TABLE), tenantId);
@@ -1329,7 +1342,29 @@ module.exports = async function (context, req) {
       return;
     }
 
+    if (op === "check-sender-domain") {
+      if (!requireSenderAdmin(context, principal)) return;
+      const domain = await readSenderDomain(senderDomainConfig(tenantId), true);
+      context.res = json(200, { domain });
+      return;
+    }
+
     if (op === "setsenderconfig" || op === "set-sender-config") {
+      if (!requireSenderAdmin(context, principal)) return;
+      const fromEmail = normalizeEmail(body.fromEmail);
+      if (!isEmailAddress(fromEmail) || (body.replyTo && !isEmailAddress(body.replyTo))) {
+        context.res = json(400, { error: "Enter a valid From and optional Reply-to address." });
+        return;
+      }
+      if (getEmailMode() !== "mock") {
+        const config = senderDomainConfig(tenantId);
+        const verified = getEmailMode() === "sendgrid" && config?.domain === fromEmail.split("@").at(-1)
+          && (await readSenderDomain(config))?.verified;
+        if (!verified) {
+          context.res = json(409, { error: "Verify the workspace email domain before saving an address on that domain." });
+          return;
+        }
+      }
       const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
       await setSenderConfig(templateClient, tenantId, body);
       const sender = await getSenderConfig(templateClient, tenantId);
@@ -1341,6 +1376,7 @@ module.exports = async function (context, req) {
     }
 
     if (op === "clearsenderconfig" || op === "clear-sender-config") {
+      if (!requireSenderAdmin(context, principal)) return;
       const templateClient = await getTableClient(EMAIL_TEMPLATE_TABLE);
       await clearSenderConfig(templateClient, tenantId);
       const sender = await getSenderConfig(templateClient, tenantId);

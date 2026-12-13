@@ -1,7 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TableClient } = require("../_shared/table-client");
-const { sendOutboundEmail } = require("../email");
+const emailHandler = require("../email");
+const { sendOutboundEmail } = emailHandler;
 
 test("customer email uses the current location's business name rather than a personal sender", async t => {
   const env = {
@@ -47,4 +48,55 @@ test("customer email uses the current location's business name rather than a per
     assert.equal(payload.subject, subject);
     assert.equal(payload.content[0].value, "Hi Robert");
   }
+});
+
+test("only admins can activate a sender on their workspace's verified domain", async t => {
+  const env = {
+    PATHFLOW_ENVIRONMENT: "development", EMAIL_MODE: "sendgrid", SENDGRID_API_KEY: "fixture-key",
+    STORAGE_CONNECTION_STRING: "UseDevelopmentStorage=true",
+    EMAIL_SENDER_DOMAINS_JSON: JSON.stringify({
+      "shop-a": { id: 42, domain: "shop-a.example", suggestedFrom: "support@shop-a.example" }
+    })
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  const records = new Map();
+  t.mock.method(TableClient, "fromConnectionString", () => ({
+    async createTable() {},
+    async getEntity(tenantId) { return records.get(tenantId); },
+    async upsertEntity(row) { records.set(row.partitionKey, row); }
+  }));
+  let verified = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.match(url, /^https:\/\/api\.sendgrid\.com\/v3\/whitelabel\/domains\/42(?:\/validate)?$/);
+    return Response.json({
+      id: 42, domain: "shop-a.example", valid: verified,
+      dns: { dkim: { type: "cname", host: "pfw._domainkey.shop-a.example", data: "dkim.sendgrid.example" } }
+    });
+  });
+
+  async function request(op, { role = "admin", tenant = "shop-a", fromEmail = "support@shop-a.example" } = {}) {
+    const context = {};
+    await emailHandler(context, {
+      method: "POST",
+      headers: { host: "localhost", "x-dev-user-email": "test@example.test", "x-dev-user-roles": role, "x-tenant-id": tenant },
+      body: { op, fromEmail }
+    });
+    return context.res;
+  }
+
+  assert.equal((await request("setSenderConfig", { role: "user" })).status, 403);
+  assert.equal((await request("setSenderConfig", { tenant: "shop-b" })).status, 409);
+  assert.equal((await request("setSenderConfig")).status, 409);
+  assert.equal(records.size, 0);
+  assert.equal((await request("check-sender-domain")).body.domain.records.length, 1);
+  verified = true;
+  assert.equal((await request("setSenderConfig", { fromEmail: "support@other.example" })).status, 409);
+  assert.equal((await request("setSenderConfig")).body.sender.fromEmail, "support@shop-a.example");
+  assert.equal(records.size, 1);
 });

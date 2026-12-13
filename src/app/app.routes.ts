@@ -244,6 +244,11 @@ export const routes: Routes = [
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-owner-preview.component')
           },
           {
+            path: 'email-domain',
+            title: 'Email Domain | Pathflow',
+            loadComponent: () => import('./pages/admin-settings/email-sender-settings.component')
+          },
+          {
             path: 'promotions',
             title: 'Store Promotions | Pathflow',
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-promotions.component')

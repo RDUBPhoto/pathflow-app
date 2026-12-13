@@ -18,8 +18,7 @@ import {
   EmailApiService,
   EmailConfigResponse,
   EmailTemplate,
-  EmailTemplatesResponse,
-  EmailSenderConfig
+  EmailTemplatesResponse
 } from '../../services/email-api.service';
 import {
   InventoryApiService,
@@ -50,6 +49,7 @@ import {
 } from '../../services/customers-api.service';
 import { ScheduleApi, ScheduleItem } from '../../services/schedule-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
+import EmailSenderSettingsComponent from './email-sender-settings.component';
 import { WebsiteQuoteFormSettingsComponent } from './website-quote-form-settings.component';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
 import { BUSINESS_DOCUMENT_TEMPLATES_SETTING_KEY, DocumentTemplate, normalizeDocumentTemplates } from '../../utils/document-templates';
@@ -400,7 +400,8 @@ const INVENTORY_IMPORT_HEADER_MAP: Record<string, keyof InventoryImportRow> = {
     UserMenuComponent,
     PageBackButtonComponent,
     CompanySwitcherComponent,
-    WebsiteQuoteFormSettingsComponent
+    WebsiteQuoteFormSettingsComponent,
+    EmailSenderSettingsComponent
   ],
   templateUrl: './admin-settings.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -604,7 +605,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   smsSenderLabel = '';
   smsSenderVerification = 'pending';
   readonly emailConfig = signal<EmailConfigResponse | null>(null);
-  readonly emailSender = signal<EmailSenderConfig | null>(null);
   readonly emailTemplates = signal<EmailTemplate[]>([]);
   readonly emailLoading = signal(false);
   readonly emailSaving = signal(false);
@@ -616,9 +616,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   emailTemplateBody = '';
   emailSignatureDraft = '';
   quoteTermsDraft = '';
-  emailSenderFrom = '';
-  emailSenderName = '';
-  emailSenderReplyTo = '';
   ordersInboxEmail = '';
   ordersInboxDomain = '';
   ordersInboxUpdatedAt = '';
@@ -2514,7 +2511,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     this.emailError = '';
     forkJoin({
       config: this.emailApi.getConfig(),
-      sender: this.emailApi.getSenderConfig().pipe(catchError(() => of(null))),
       templates: this.emailApi.listTemplates(),
       ordersInbox: this.settingsApi
         .getValue<string>(ORDERS_INBOX_EMAIL_SETTING_KEY)
@@ -2524,12 +2520,8 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     })
       .pipe(finalize(() => this.emailLoading.set(false)))
       .subscribe({
-        next: ({ config, sender, templates, ordersInbox, ordersInboxProvider, companyPartsEmail }) => {
+        next: ({ config, templates, ordersInbox, ordersInboxProvider, companyPartsEmail }) => {
           this.emailConfig.set(config);
-          this.emailSender.set(sender?.sender || null);
-          this.emailSenderFrom = (sender?.sender?.fromEmail || config?.fromEmail || '').trim();
-          this.emailSenderName = (sender?.sender?.fromName || '').trim();
-          this.emailSenderReplyTo = (sender?.sender?.replyTo || '').trim();
           this.ordersInboxEmail = String(ordersInbox || '').trim();
           this.ordersInboxDomain = this.ordersInboxEmail.includes('@') ? this.ordersInboxEmail.split('@')[1] : '';
           this.ordersInboxUpdatedAt = '';
@@ -2541,70 +2533,6 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
         },
         error: err => {
           this.emailError = this.extractApiError(err, 'Could not load Email configuration.');
-        }
-      });
-  }
-
-  canSaveEmailSender(): boolean {
-    return this.isValidEmail(this.emailSenderFrom.trim());
-  }
-
-  saveEmailSender(): void {
-    const fromEmail = this.emailSenderFrom.trim();
-    const fromName = this.emailSenderName.trim();
-    const replyTo = this.emailSenderReplyTo.trim();
-    if (!this.isValidEmail(fromEmail)) {
-      this.emailError = 'Sender email must be a valid address.';
-      return;
-    }
-    if (replyTo && !this.isValidEmail(replyTo)) {
-      this.emailError = 'Reply-to must be a valid email address.';
-      return;
-    }
-
-    this.emailSaving.set(true);
-    this.emailError = '';
-    this.emailStatus = '';
-    this.emailApi.setSenderConfig({
-      fromEmail,
-      fromName: fromName || undefined,
-      replyTo: replyTo || undefined
-    })
-      .pipe(finalize(() => this.emailSaving.set(false)))
-      .subscribe({
-        next: res => {
-          const sender = res?.sender || null;
-          this.emailSender.set(sender);
-          this.emailSenderFrom = (sender?.fromEmail || '').trim();
-          this.emailSenderName = (sender?.fromName || '').trim();
-          this.emailSenderReplyTo = (sender?.replyTo || '').trim();
-          this.emailStatus = 'Email sender saved.';
-          void this.setupProgress.refresh();
-        },
-        error: err => {
-          this.emailError = this.extractApiError(err, 'Could not save email sender.');
-        }
-      });
-  }
-
-  resetEmailSender(): void {
-    this.emailSaving.set(true);
-    this.emailError = '';
-    this.emailStatus = '';
-    this.emailApi.clearSenderConfig()
-      .pipe(finalize(() => this.emailSaving.set(false)))
-      .subscribe({
-        next: res => {
-          const sender = res?.sender || null;
-          this.emailSender.set(sender);
-          this.emailSenderFrom = (sender?.fromEmail || '').trim();
-          this.emailSenderName = (sender?.fromName || '').trim();
-          this.emailSenderReplyTo = (sender?.replyTo || '').trim();
-          this.emailStatus = 'Email sender reset to environment default.';
-          void this.setupProgress.refresh();
-        },
-        error: err => {
-          this.emailError = this.extractApiError(err, 'Could not reset email sender.');
         }
       });
   }

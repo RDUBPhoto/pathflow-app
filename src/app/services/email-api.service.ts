@@ -47,6 +47,13 @@ export type EmailSenderConfigResponse = {
   sender: EmailSenderConfig;
 };
 
+export type EmailSenderDomain = {
+  domain: string;
+  suggestedFrom: string;
+  verified: boolean;
+  records: Array<{ host: string; value: string }>;
+};
+
 export type EmailSendResponse = {
   ok: boolean;
   mode: EmailMode;
@@ -127,6 +134,14 @@ export class EmailApiService {
 
   getSenderConfig(): Observable<EmailSenderConfigResponse> {
     return this.http.get<EmailSenderConfigResponse>('/api/email?scope=sender');
+  }
+
+  getSenderDomain(): Observable<{ domain: EmailSenderDomain | null }> {
+    return this.http.get<{ domain: EmailSenderDomain | null }>('/api/email?scope=sender-domain');
+  }
+
+  checkSenderDomain(): Observable<{ domain: EmailSenderDomain | null }> {
+    return this.http.post<{ domain: EmailSenderDomain | null }>('/api/email', { op: 'check-sender-domain' });
   }
 
   setSenderConfig(payload: {

@@ -2403,7 +2403,8 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   async copyWidgetApiUrl(): Promise<void> {
     this.widgetError = '';
-    const endpoint = this.resolveWidgetApiEndpoint(this.widgetApiUrl, false);
+    const endpoint = this.resolveWidgetApiEndpoint(this.widgetApiUrl);
+    this.widgetApiUrl = endpoint;
     const copied = await this.copyText(endpoint);
     this.widgetStatus = copied
       ? 'Widget API URL copied.'
@@ -2923,7 +2924,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   private buildWidgetEmbedCode(): string {
-    const apiUrl = this.resolveWidgetApiEndpoint(this.widgetApiUrl, false);
+    const apiUrl = this.resolveWidgetApiEndpoint(this.widgetApiUrl);
     const tenantId = this.widgetTenantId();
     const apiKey = this.widgetApiKey.trim();
     const source = (this.widgetSource || 'website-widget').trim();
@@ -3057,9 +3058,9 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     return lines.join('\n');
   }
 
-  private resolveWidgetApiEndpoint(rawValue: string, allowLocalProxy = true): string {
+  private resolveWidgetApiEndpoint(rawValue: string): string {
     const raw = String(rawValue || '').trim();
-    const localProxyEndpoint = allowLocalProxy ? this.localProxyWidgetEndpoint() : '';
+    const localProxyEndpoint = this.localProxyWidgetEndpoint();
     if (raw) {
       if (raw === '/api') return localProxyEndpoint || `${this.resolvePublicAppOrigin()}/api/widget/lead`;
       if (raw.startsWith('/api/')) return localProxyEndpoint || `${this.resolvePublicAppOrigin()}${raw}`;

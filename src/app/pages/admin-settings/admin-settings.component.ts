@@ -633,8 +633,8 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   widgetSource = 'website-widget';
   widgetConsentVersion = 'v1';
   widgetConsentText = 'By checking this box, you agree to receive SMS updates about your appointment, vehicle status, service notifications, billing alerts, and support. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
-  widgetPrivacyPolicyUrl = 'https://pathflow.com/privacy';
-  widgetTermsUrl = 'https://pathflow.com/terms';
+  widgetPrivacyPolicyUrl = `${this.resolvePublicAppOrigin()}/privacy-policy`;
+  widgetTermsUrl = `${this.resolvePublicAppOrigin()}/terms-and-conditions`;
   widgetSubmitButtonLabel = 'Send Request';
   widgetSuccessMessage = 'Thanks! Your request was sent.';
   widgetStatus = '';
@@ -2403,8 +2403,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   async copyWidgetApiUrl(): Promise<void> {
     this.widgetError = '';
-    const endpoint = this.resolveWidgetApiEndpoint(this.widgetApiUrl);
-    this.widgetApiUrl = endpoint;
+    const endpoint = this.resolveWidgetApiEndpoint(this.widgetApiUrl, false);
     const copied = await this.copyText(endpoint);
     this.widgetStatus = copied
       ? 'Widget API URL copied.'
@@ -2924,7 +2923,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   private buildWidgetEmbedCode(): string {
-    const apiUrl = this.resolveWidgetApiEndpoint(this.widgetApiUrl);
+    const apiUrl = this.resolveWidgetApiEndpoint(this.widgetApiUrl, false);
     const tenantId = this.widgetTenantId();
     const apiKey = this.widgetApiKey.trim();
     const source = (this.widgetSource || 'website-widget').trim();
@@ -3058,9 +3057,9 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     return lines.join('\n');
   }
 
-  private resolveWidgetApiEndpoint(rawValue: string): string {
+  private resolveWidgetApiEndpoint(rawValue: string, allowLocalProxy = true): string {
     const raw = String(rawValue || '').trim();
-    const localProxyEndpoint = this.localProxyWidgetEndpoint();
+    const localProxyEndpoint = allowLocalProxy ? this.localProxyWidgetEndpoint() : '';
     if (raw) {
       if (raw === '/api') return localProxyEndpoint || `${this.resolvePublicAppOrigin()}/api/widget/lead`;
       if (raw.startsWith('/api/')) return localProxyEndpoint || `${this.resolvePublicAppOrigin()}${raw}`;
@@ -3108,7 +3107,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   private isLoopbackHost(hostname: string): boolean {
     const host = String(hostname || '').trim().toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]' || host.endsWith('.localhost');
   }
 
   private canonicalWidgetOrigin(origin: string): string {

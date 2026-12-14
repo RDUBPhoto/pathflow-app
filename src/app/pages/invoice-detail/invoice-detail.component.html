@@ -852,7 +852,7 @@
             <div class="d-flex flex-column gap-3">
               @if (preview.operation === 'void') {
                 <div class="alert alert-info mb-0">
-                  This payment has yet to settle. PayLynx can void the full {{ preview.originalAmount | currency }}.
+                  This payment has yet to settle. PayLynx can void the full {{ preview.originalAmount + (preview.originalSurcharge || 0) | currency }}.
                 </div>
               }
               <label class="form-label mb-0">
@@ -883,8 +883,12 @@
                   [disabled]="refundingCustomer() || returnNeedsReview()" (input)="returnReason.set($any($event.target).value)" />
               </label>
               <dl class="mb-0">
+                @if (returnSurchargeAmount() > 0) {
+                  <div class="d-flex justify-content-between"><dt>Credit card surcharge returned</dt>
+                    <dd class="mb-0">{{ returnSurchargeAmount() | currency }}</dd></div>
+                }
                 <div class="d-flex justify-content-between"><dt>{{ preview.operation === 'void' ? 'Amount to void' : 'Customer receives' }}</dt>
-                <dd class="mb-0">{{ returnNetAmount() | currency }}</dd></div>
+                <dd class="mb-0">{{ returnNetAmount() + returnSurchargeAmount() | currency }}</dd></div>
                 @if (returnMode() === 'credit') {
                   <div class="d-flex justify-content-between">
                     <dt>Invoice credit</dt><dd class="mb-0">{{ returnNetAmount() | currency }}</dd>

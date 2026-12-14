@@ -23,7 +23,8 @@ function buildPaymentReceipt(payment, { branding = {}, portalUrl = "", baseUrl }
   const business = text(payment.businessName) || text(branding.businessName) || "Your service team";
   const customer = text(payment.customerName) || "there";
   const invoice = text(payment.invoiceNumber) || text(payment.invoiceId);
-  const amount = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(payment.paymentAmount);
+  const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const amount = currency.format(payment.chargedAmount ?? payment.paymentAmount);
   const reference = text(payment.paymentTransactionId);
   const last4 = text(payment.paymentAccountNumber).replace(/\D/g, "").slice(-4);
   const visit = webUrl(portalUrl);
@@ -31,6 +32,11 @@ function buildPaymentReceipt(payment, { branding = {}, portalUrl = "", baseUrl }
   const contact = [branding.businessAddress, branding.businessPhone, branding.businessEmail].map(text).filter(Boolean);
   const details = [
     ["Invoice", invoice],
+    ...(payment.surchargeAmount > 0 ? [
+      ["Invoice payment", currency.format(payment.paymentAmount)],
+      ["Credit card surcharge", currency.format(payment.surchargeAmount)],
+      ["Total charged", amount]
+    ] : []),
     ...(text(payment.vehicle) ? [["Vehicle", text(payment.vehicle)]] : []),
     ...(last4.length === 4 ? [["Payment method", `Card ending in ${last4}`]] : []),
     ...(reference ? [["Transaction reference", reference]] : [])

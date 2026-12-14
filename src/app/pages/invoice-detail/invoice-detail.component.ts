@@ -282,6 +282,14 @@ export default class InvoiceDetailComponent implements OnDestroy {
     const fee = this.returnMode() === 'credit' && this.returnPreview()?.operation === 'refund' ? Number(this.returnFee()) : 0;
     return this.roundCurrency(amount - fee);
   });
+  readonly returnSurchargeAmount = computed(() => {
+    const preview = this.returnPreview();
+    if (!preview?.originalSurcharge || preview.originalAmount <= 0) return 0;
+    const refundedCents = Math.round(preview.alreadyReversed * 100) + Math.round(this.returnNetAmount() * 100);
+    const feeCents = Math.round(preview.originalSurcharge * 100);
+    const proportion = refundedCents / Math.round(preview.originalAmount * 100);
+    return (Math.round(feeCents * proportion) - Math.round((preview.surchargeAlreadyRefunded || 0) * 100)) / 100;
+  });
   readonly canSubmitReturn = computed(() => {
     const preview = this.returnPreview();
     if (!preview || this.refundingCustomer() || this.returnNeedsReview() || this.hasChanges() || this.returnNetAmount() <= 0) return false;
@@ -1582,7 +1590,7 @@ export default class InvoiceDetailComponent implements OnDestroy {
       }
       this.paylynxReturn.set(null);
       const action = response.operation === 'void' ? 'Voided' : 'Refunded';
-      this.returnResult.set(`${action} ${this.formatUsd(amount)} through PayLynx.${creditInvoice ? ' Invoice credited.' : ''}`);
+      this.returnResult.set(`${action} ${this.formatUsd(response.gatewayAmount ?? amount)} through PayLynx.${creditInvoice ? ' Invoice credited.' : ''}`);
     } catch (error) {
       const failure = error as { status?: number; error?: { code?: string } };
       if (failure.error?.code === 'reversal_pending' || failure.status === 0) {

@@ -1114,7 +1114,8 @@ test.describe('shop time zone', () => {
   });
 });
 
-async function stubPaylynxCardFields(page: import('@playwright/test').Page, mode: 'test' | 'live' = 'test') {
+async function stubPaylynxCardFields(page: import('@playwright/test').Page, mode: 'test' | 'live' = 'test',
+  creditCard = true, reportedFee = creditCard) {
   const host = mode === 'live' ? 'tokenization.paylynxgateway.com' : 'tokenization.sandbox.paylynxgateway.com';
   await page.route(`https://${host}/tokenization/v0.3`, route =>
     route.fulfill({ contentType: 'text/javascript', body: `
@@ -1125,6 +1126,9 @@ async function stubPaylynxCardFields(page: import('@playwright/test').Page, mode
         }
         on(event, callback) { if (event === 'ready') setTimeout(callback, 0); }
         setStyles() {}
+        async getSurcharge() {
+          return ${JSON.stringify({ binType: creditCard ? 'C' : 'D', surcharge: reportedFee ? { type: 'percent', value: 3 } : null })};
+        }
         async getNonceToken() {
           return { nonce: 'TestNonce', expiryMonth: 12, expiryYear: 2030, avsZip: '78130' };
         }
@@ -1164,6 +1168,73 @@ test(`PayLynx ${mode} checkout loads matching hosted fields and waits for confir
   await expect(page.getByRole('heading', { name: 'Your invoice is paid' })).toBeVisible();
 });
 }
+
+for (const creditCard of [true, false]) {
+  test(`PayLynx reviews the ${creditCard ? 'credit' : 'debit'} card total before submitting invoice payment`, async ({ page }) => {
+    await stubPaylynxCardFields(page, 'live', creditCard);
+    let submitted = 0;
+    await page.route('**/api/**', route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/invoice-response') return route.fulfill({ json: { ok: true, item: {
+        invoiceNumber: 'INV-PAYLYNX-FEE', amount: '100.00', paidAmount: 0, invoiceData: { total: 100 }, paymentProvider: 'paylynx'
+      } } });
+      if (pathname === '/api/payment-charge') {
+        if (request.method() === 'GET') return route.fulfill({ json: {
+          ok: true, tokenizationKey: 'pk_fixture', mode: 'live', surchargeBasisPoints: 300
+        } });
+        submitted++;
+        expect(request.postDataJSON()).toMatchObject({
+          amount: '100.00', source: 'nonce-TestNonce',
+          surchargeApproval: { basisPoints: 300, feeCents: creditCard ? 300 : 0, mode: 'live', binType: creditCard ? 'C' : 'D' }
+        });
+        return route.fulfill({ json: { ok: true, provider: 'paylynx', transactionId: '83001', paidAmount: 100,
+          ...(creditCard ? { surchargeAmount: 3, chargedAmount: 103 } : {}) } });
+      }
+      return route.fulfill({ json: { ok: true, items: [] } });
+    });
+    await page.goto('/invoice-payment?invoiceId=fixture-invoice&publicToken=fixture-token&tenantId=primary-location');
+    await expect(page.getByText(/credit card surcharge of up to 3%/)).toBeVisible();
+    const review = page.getByRole('button', { name: 'Review payment', exact: true });
+    await review.click();
+    const confirmation = page.getByRole('button', { name: creditCard ? 'Pay $103.00' : 'Pay $100.00', exact: true });
+    await expect(confirmation).toBeVisible();
+    await expect(page.getByLabel('Card payment total')).toContainText(creditCard ? '$3.00' : '$0.00');
+    expect(submitted).toBe(0);
+    await page.getByRole('button', { name: 'Change card', exact: true }).click();
+    await expect(page.getByText('Hosted test card fields')).toBeVisible();
+    await review.click();
+    await confirmation.click();
+    await expect(page.getByRole('heading', { name: 'Your invoice is paid' })).toBeVisible();
+    if (creditCard) {
+      await expect(page.getByText('Total charged to card', { exact: true })).toBeVisible();
+      await expect(page.getByText('$103.00', { exact: true })).toBeVisible();
+    }
+    expect(submitted).toBe(1);
+  });
+}
+
+test('PayLynx stops checkout if its fee quote identifies a surcharged debit card', async ({ page }) => {
+  await stubPaylynxCardFields(page, 'live', false, true);
+  let submitted = false;
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/invoice-response') return route.fulfill({ json: { ok: true, item: {
+      invoiceNumber: 'INV-PAYLYNX-FEE', amount: '100.00', invoiceData: { total: 100 }, paymentProvider: 'paylynx'
+    } } });
+    if (pathname === '/api/payment-charge') {
+      if (request.method() === 'POST') submitted = true;
+      return route.fulfill({ json: { ok: true, tokenizationKey: 'pk_fixture', mode: 'live', surchargeBasisPoints: 300 } });
+    }
+    return route.fulfill({ json: { ok: true, items: [] } });
+  });
+  await page.goto('/invoice-payment?invoiceId=fixture-invoice&publicToken=fixture-token&tenantId=primary-location');
+  await page.getByRole('button', { name: 'Review payment', exact: true }).click();
+  await expect(page.getByText(/PayLynx returned a fee for this debit card/)).toBeVisible();
+  await expect(page.getByLabel('Card payment total')).toHaveCount(0);
+  expect(submitted).toBe(false);
+});
 
 for (const tender of ['cash', 'card'] as const) {
   test(`invoice POS collects ${tender} without leaving the invoice`, async ({ page }) => {

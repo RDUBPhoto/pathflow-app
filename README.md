@@ -148,13 +148,13 @@ Configure `PAYLYNX_ACCOUNTS_JSON` in the server environment with credentials for
 }
 ```
 
-The first deployment uses the `test` account. Select test mode in Admin Settings → Payment Gateways, connect PayLynx, and make it the default. The connection verifies gateway access and card fees. Use a source key with Charge, View Transactions, Void and Refund permissions, and a public Hosted Tokenization key. Configure the gateway with card surcharges disabled. Each reversal uses the mode recorded on the original payment. Keep previous mode credentials available for outstanding payments and returns.
+The first deployment uses the `test` account. Select test mode in Admin Settings → Payment Gateways, connect PayLynx, and make it the default. The connection verifies gateway access and card fees. Use a source key with Charge, View Transactions, Void and Refund permissions, and a public Hosted Tokenization key. Invoice checkout supports PayLynx percentage surcharges up to 3%. The secure card form quotes the fee before confirmation, and PayLynx adds it to the invoice payment. Verify the merchant's card-specific fee quotes and refunds before enabling Live. Each reversal uses the mode recorded on the original payment. Keep previous mode credentials available for outstanding payments and returns.
 
 Local development also accepts the existing `PAYLYNX_SANDBOX_TENANT_ID`, `PAYLYNX_SANDBOX_SOURCE_KEY`, `PAYLYNX_SANDBOX_TOKENIZATION_KEY` and optional `PAYLYNX_SANDBOX_PIN` settings in isolated mock-outbound development. Hosted requests use the explicit location credentials in `PAYLYNX_ACCOUNTS_JSON`. The public API returns only the tokenization key and mode.
 
 Workspace access is complimentary while `SUBSCRIPTION_BILLING_ENABLED` is absent or false. Pathflow subscription charging is deferred. Keep this flag disabled for the current release. Customer invoice payments continue through the shop's PayLynx account.
 
-Use the processor's test card details for sandbox checkout. The local test flow uses mock email and SMS. See the [PayLynx API spec](https://docs.paylynxgateway.com/api/v2/spec) and [Hosted Tokenization guide](https://docs.paylynxgateway.com/tokenization/v0.3).
+Use the processor's test card details for sandbox checkout. The local test flow uses mock email and SMS. See the [PayLynx API spec](https://docs.paylynxgateway.com/api/v2/spec) and [Hosted Tokenization guide](https://docs.paylynxgateway.com/#/tokenization/v0.3).
 
 ## Running unit tests
 

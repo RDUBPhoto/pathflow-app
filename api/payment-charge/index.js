@@ -1,6 +1,6 @@
 const https = require("https");
 const { randomUUID } = require("node:crypto");
-const { gatewayConfig, hasNoCardSurcharge, chargeNonce, invoiceCheckoutProvider } = require("../_shared/paylynx");
+const { gatewayConfig, invoiceCardSurchargeBasisPoints, chargeNonce, invoiceCheckoutProvider } = require("../_shared/paylynx");
 const { acquireInvoicePaymentLock } = require("../_shared/invoice-payment-lock");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId } = require("../_shared/tenant");
@@ -23,6 +23,11 @@ const chargeErrors = {
   rejected: "PayLynx rejected this card payment. Check the card details or try another card.",
   declined: "The card was declined. Try a different card or contact the card issuer."
 };
+
+function surchargeUnavailable() {
+  return json(503, { ok: false, code: "surcharge_unavailable",
+    error: "Card checkout is unavailable because PayLynx card fees could not be verified." });
+}
 
 async function recordPaymentActivity(context, tenantId, invoiceId, rowKey, kind, amount, actor, reason) {
   try {
@@ -534,6 +539,11 @@ module.exports = async function (context, req) {
         ? await getEntityIfExists(await getTableClient(ATTEMPTS_TABLE), tenantId, paymentAttemptKey(invoiceId, invoice))
         : null;
       const paymentPending = Boolean(invoice.pendingReversal || (attempt && attempt.state !== "confirmed"));
+      const surchargeBasisPoints = paymentPending ? 0 : await invoiceCardSurchargeBasisPoints(paylynx);
+      if (surchargeBasisPoints === null) {
+        context.res = surchargeUnavailable();
+        return;
+      }
       const snapshot = staffCharge ? {
         invoiceId, invoiceNumber: invoice.invoiceNumber, invoiceData: parseValue(invoice.invoiceDataJson),
         customerName: invoice.customerName, vehicle: invoice.vehicle, businessName: invoice.businessName,
@@ -541,6 +551,7 @@ module.exports = async function (context, req) {
         paidAmount: invoicePreviouslyPaid(invoice), returnCreditAmount: Number(invoice.returnCreditAmount || 0)
       } : {};
       context.res = json(200, { ok: true, tokenizationKey: paylynx.tokenizationKey, mode: paylynx.mode, ...snapshot,
+        ...(surchargeBasisPoints ? { surchargeBasisPoints } : {}),
         ...(paymentPending ? { paymentPending: true } : {}) });
       return;
     }
@@ -574,11 +585,25 @@ module.exports = async function (context, req) {
     let credentials;
     let endpoint;
     let mode = "test";
+    let surchargeCents;
     if (paylynx) {
       mode = paylynx.mode;
-      if (!await hasNoCardSurcharge(paylynx)) {
-        context.res = json(503, { ok: false, code: "surcharge_unavailable", error: "Card checkout is unavailable because PayLynx card fees could not be verified." });
+      const rate = await invoiceCardSurchargeBasisPoints(paylynx);
+      if (rate === null) {
+        context.res = surchargeUnavailable();
         return;
+      }
+      const approval = body.surchargeApproval;
+      if (rate || approval !== undefined) {
+        const expectedFee = Math.round(Math.round(amount * 100) * rate / 10000);
+        if (approval?.basisPoints !== rate || approval?.mode !== mode ||
+            !["C", "D"].includes(approval?.binType) || (approval.binType === "D" && approval.feeCents !== 0) ||
+            (approval?.feeCents !== 0 && approval?.feeCents !== expectedFee)) {
+          context.res = json(409, { ok: false, code: "surcharge_review",
+            error: "Review the current card fee and total before paying. Refresh the invoice if the fee changed." });
+          return;
+        }
+        if (rate) surchargeCents = approval.feeCents;
       }
     } else {
       const authorizeProvider = resolveAuthorizeProvider(paymentSettings);
@@ -605,7 +630,7 @@ module.exports = async function (context, req) {
     try {
       await attempts.createEntity({
         partitionKey: tenantId, rowKey: attemptKey, invoiceId, state: "processing",
-        amount, createdAt: new Date().toISOString()
+        amount, ...(surchargeCents !== undefined ? { surchargeCents } : {}), createdAt: new Date().toISOString()
       });
     } catch (error) {
       if (error.statusCode !== 409) throw error;
@@ -613,7 +638,7 @@ module.exports = async function (context, req) {
       return;
     }
 
-    const details = { source, amount, cardholderName, expiryMonth, expiryYear, billingZip, invoiceNumber, attemptKey, cardNumber, cardCode };
+    const details = { source, amount, surchargeCents, cardholderName, expiryMonth, expiryYear, billingZip, invoiceNumber, attemptKey, cardNumber, cardCode };
     const activityKey = `activity-${randomUUID()}`;
     pendingActivity = () => recordPaymentActivity(context, tenantId, invoiceId, activityKey, "payment-pending", amount, actor,
       "The processor did not confirm the result. Verify the payment before retrying.");
@@ -633,6 +658,10 @@ module.exports = async function (context, req) {
       return;
     }
     if (outcome.state !== "confirmed") {
+      if (outcome.transactionId) {
+        await attempts.upsertEntity({ partitionKey: tenantId, rowKey: attemptKey,
+          gatewayTransactionId: outcome.transactionId }, "Merge");
+      }
       await pendingActivity();
       context.res = json(409, { ok: false, code: "payment_pending", error: "PayLynx has not confirmed the payment. Check the payment status before charging again." });
       return;
@@ -652,6 +681,10 @@ module.exports = async function (context, req) {
       billingPlan: invoiceData.billingPlan,
       lineItems: Array.isArray(invoiceData.lineItems) ? invoiceData.lineItems : [],
       paymentAmount: amount,
+      ...(surchargeCents > 0 ? {
+        surchargeAmount: surchargeCents / 100,
+        chargedAmount: (Math.round(amount * 100) + surchargeCents) / 100
+      } : {}),
       paidAmount: Math.round((paid + amount) * 100) / 100,
       paymentKind: (invoiceData.billingPlan === "parts-then-labor" ? invoiceData.lineItems?.some(line => line?.type === "labor") : paid > 0) ? "final" : "initial",
       paymentProvider: provider,
@@ -755,6 +788,7 @@ function paymentResult(payment, receiptSent) {
     invoiceId: payment.invoiceId,
     invoiceNumber: payment.invoiceNumber,
     amount: Number(payment.paymentAmount).toFixed(2),
+    ...(payment.surchargeAmount ? { surchargeAmount: payment.surchargeAmount, chargedAmount: payment.chargedAmount } : {}),
     paidAmount: payment.paidAmount,
     receiptSent,
     transactionId: payment.paymentTransactionId,

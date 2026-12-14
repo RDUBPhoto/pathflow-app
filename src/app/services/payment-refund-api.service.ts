@@ -23,6 +23,8 @@ export type PaymentRefundPreview = {
   alreadyReversed: number;
   refundableAmount: number;
   invoiceTotal: number;
+  originalSurcharge?: number;
+  surchargeAlreadyRefunded?: number;
 };
 
 export type PaymentRefundResponse = {
@@ -41,6 +43,7 @@ export type PaymentRefundResponse = {
   operation?: 'void' | 'refund';
   paidAmount?: number;
   returnCreditAmount?: number;
+  gatewayAmount?: number;
   reversal?: { id: string; createdAt: string; recordedBy?: string };
 };
 

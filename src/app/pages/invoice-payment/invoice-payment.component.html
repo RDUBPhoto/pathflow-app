@@ -37,6 +37,10 @@
             <span>Amount paid</span>
             <strong>{{ money(confirmedPaidAmount() ?? displayPaid()) }}</strong>
           </div>
+          @if (confirmedCardCharge(); as charge) {
+            <div><span>Credit card surcharge</span><strong>{{ money(charge.surcharge) }}</strong></div>
+            <div><span>Total charged to card</span><strong>{{ money(charge.total) }}</strong></div>
+          }
           @if (returnCredit() > 0) {
             <div><span>Return credit</span><strong>{{ money(returnCredit()) }}</strong></div>
           }
@@ -218,7 +222,10 @@
               </div>
             }
             @if (isPaylynx() && (publicToken() || staffCharge) && displayDue() > 0) {
-              <div class="hosted-card-form">
+              @if (paylynxSurchargeBasisPoints() && !paylynxReview()) {
+                <p class="help-text">The shop may apply a credit card surcharge of up to {{ paylynxSurchargeBasisPoints() / 100 }}%. Review your total before paying.</p>
+              }
+              <div class="hosted-card-form" [hidden]="!!paylynxReview()" [inert]="paylynxReviewBusy() || !!paylynxReview()">
                 <div #paylynxCardFields class="paylynx-fields" [class.fields-ready]="paylynxReady()"></div>
                 @if (!paylynxReady() && !paylynxError() && !gatewayPending()) {
                   <p class="help-text trail-loader" role="status">Loading secure card fields…</p>
@@ -228,13 +235,31 @@
                 }
               </div>
             }
+            @if (paylynxReview(); as review) {
+              <dl class="card-fee-summary" aria-label="Card payment total" aria-live="polite">
+                <div><dt>Invoice payment</dt><dd>{{ money(+review.amount) }}</dd></div>
+                <div><dt>Credit card surcharge</dt><dd>{{ money(review.feeCents / 100) }}</dd></div>
+                <div><dt>Total charged</dt><dd>{{ money(review.total) }}</dd></div>
+              </dl>
+              <button class="btn btn-outline-secondary mb-2" type="button" (click)="changePaylynxCard()"
+                [disabled]="paymentState() === 'processing'">Change card</button>
+            }
             <button
               type="button"
               class="btn btn-primary w-100 pay-button"
               [disabled]="!canCheckout() || paymentState() === 'processing' || paymentState() === 'paid'"
               (click)="checkoutAndPay()">
-              {{ paymentState() === 'processing' ? 'Processing…' : (staffCharge ? 'Charge ' + money(displayDue())
-              : (isAuthorizeNet() || isPaylynx() ? 'Pay Invoice' : 'Checkout & Pay')) }}
+              @if (paymentState() === 'processing') {
+                Processing…
+              } @else if (paylynxReviewBusy()) {
+                Checking card fee…
+              } @else if (paylynxReview(); as review) {
+                {{ (staffCharge ? 'Charge ' : 'Pay ') + money(review.total) }}
+              } @else if (isPaylynx() && paylynxSurchargeBasisPoints()) {
+                Review payment
+              } @else {
+                {{ staffCharge ? 'Charge ' + money(displayDue()) : (isAuthorizeNet() || isPaylynx() ? 'Pay Invoice' : 'Checkout & Pay') }}
+              }
             </button>
             @if (statusMessage()) {
               <p class="status-message" [class.error]="paymentState() === 'error' || gatewayPending()"

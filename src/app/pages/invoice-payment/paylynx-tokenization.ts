@@ -7,6 +7,10 @@ export type PaylynxToken = {
 
 type PaylynxCardForm = {
   on(event: 'ready', callback: () => void): PaylynxCardForm;
+  getSurcharge(): Promise<{
+    surcharge: { type: 'percent' | 'currency'; value: number } | null;
+    binType: 'C' | 'D' | null;
+  }>;
   getNonceToken(): Promise<PaylynxToken>;
   setStyles(styles: PaylynxFieldStyles): PaylynxCardForm;
   destroy(): void;

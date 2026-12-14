@@ -23,7 +23,28 @@ type PaymentChargeResponse = {
   amount?: string;
   transactionId?: string;
   paidAmount?: number;
+  surchargeAmount?: number;
+  chargedAmount?: number;
   receiptSent?: boolean;
+};
+
+type PaylynxCheckoutConfig = {
+  tokenizationKey: string;
+  paymentPending?: boolean;
+  mode?: 'test' | 'live';
+  surchargeBasisPoints?: number;
+};
+
+type PaylynxCardSource = { source: string; expiryMonth: number; expiryYear: number; billingZip?: string };
+type PaylynxPaymentReview = {
+  card: PaylynxCardSource;
+  amount: string;
+  feeCents: number;
+  total: number;
+  basisPoints: number;
+  mode: 'test' | 'live';
+  binType: 'C' | 'D';
+  expiresAt: number;
 };
 
 type InvoicePaymentPayload = {
@@ -51,6 +72,10 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
   private readonly theme = inject(ThemeService);
   private readonly remoteSnapshot = signal<Record<string, unknown> | null>(null);
   readonly paylynxMode = signal<'test' | 'live'>('test');
+  readonly paylynxSurchargeBasisPoints = signal(0);
+  readonly paylynxReviewBusy = signal(false);
+  readonly paylynxReview = signal<PaylynxPaymentReview | null>(null);
+  readonly confirmedCardCharge = signal<{ surcharge: number; total: number } | null>(null);
   private staffTokenizationKey = '';
   private staffPaymentPending = false;
 
@@ -158,7 +183,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
   }
 
   readonly canCheckout = computed(() => {
-    if (this.gatewayPending() || this.refreshedBalanceNeeded() || this.invoiceLoading()) return false;
+    if (this.gatewayPending() || this.refreshedBalanceNeeded() || this.invoiceLoading() || this.paylynxReviewBusy()) return false;
     if (!this.invoiceId() || !this.remoteSnapshot()) return false;
     if (Number(this.normalizedAmount()) <= 0) return false;
     if (this.isPaylynx()) return this.paylynxReady();
@@ -193,6 +218,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
   }
 
   private clearPaylynxForm(): void {
+    this.paylynxReview.set(null);
     this.paylynxTarget = undefined;
     clearTimeout(this.paylynxReadyTimer);
     this.paylynxResize?.disconnect();
@@ -203,8 +229,11 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
 
   private async mountPaylynxForm(target: HTMLElement): Promise<void> {
     try {
-      const config = this.staffCharge ? { tokenizationKey: this.staffTokenizationKey, paymentPending: this.staffPaymentPending, mode: this.paylynxMode() }
-        : await firstValueFrom(this.http.get<{ tokenizationKey: string; paymentPending?: boolean; mode?: 'test' | 'live' }>('/api/payment-charge', {
+      const config = this.staffCharge ? {
+        tokenizationKey: this.staffTokenizationKey, paymentPending: this.staffPaymentPending,
+        mode: this.paylynxMode(), surchargeBasisPoints: this.paylynxSurchargeBasisPoints()
+      }
+        : await firstValueFrom(this.http.get<PaylynxCheckoutConfig>('/api/payment-charge', {
         params: this.fromCustomerPortal() ? { invoiceId: this.invoiceId() }
           : { invoiceId: this.invoiceId(), publicToken: this.publicToken() },
         headers: { 'x-tenant-id': this.tenantId(), 'x-skip-action-toast': '1',
@@ -216,6 +245,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
         return;
       }
       this.paylynxMode.set(config.mode === 'live' ? 'live' : 'test');
+      this.paylynxSurchargeBasisPoints.set(config.surchargeBasisPoints ?? 0);
       const sdk = await loadPaylynxTokenization(this.paylynxMode());
       if (this.paylynxTarget !== target) return;
       this.paylynxForm = new sdk(config.tokenizationKey, {
@@ -224,7 +254,8 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
       });
       target.querySelector('iframe')?.setAttribute('title', 'PayLynx secure card details');
       this.paylynxResize = new ResizeObserver(() => {
-        if (this.paylynxTarget !== target || this.paylynxCompact === (target.clientWidth < COMPACT_CARD_FIELDS_WIDTH)) return;
+        const width = target.clientWidth;
+        if (this.paylynxTarget !== target || width === 0 || this.paylynxCompact === (width < COMPACT_CARD_FIELDS_WIDTH)) return;
         this.paylynxForm?.setStyles(this.hostedFieldStyles(target, this.theme.mode() === 'dark'));
       });
       this.paylynxResize.observe(target);
@@ -257,7 +288,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
   }
 
   hasPendingAction(): boolean {
-    return this.paymentState() === 'processing';
+    return this.paymentState() === 'processing' || this.paylynxReviewBusy();
   }
 
   @HostListener('window:beforeunload', ['$event'])
@@ -287,6 +318,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
         }
         this.staffTokenizationKey = String(item['tokenizationKey'] || '');
         this.paylynxMode.set(item['mode'] === 'live' ? 'live' : 'test');
+        this.paylynxSurchargeBasisPoints.set(Number(item['surchargeBasisPoints'] || 0));
         this.staffPaymentPending = item['paymentPending'] === true;
       } else {
         const response = await firstValueFrom(this.invoiceResponseApi.getSnapshot(invoiceId, publicToken, tenantId));
@@ -295,6 +327,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
       this.remoteSnapshot.set(item);
       this.refreshedBalanceNeeded.set(false);
       if (this.paymentState() !== 'processing') this.statusMessage.set('');
+      if (this.isPaylynx() && this.paylynxTarget) this.retrySecureFields();
     } catch (error) {
       this.remoteSnapshot.set(null);
       this.invoiceError.set(this.paymentErrorMessage(error, 'The invoice could not load. Refresh to try again.'));
@@ -310,6 +343,18 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
 
   async checkoutAndPay(): Promise<void> {
     if (!this.canCheckout() || this.paymentState() === 'processing') return;
+    const review = this.paylynxReview();
+    if (this.isPaylynx() && this.paylynxSurchargeBasisPoints()) {
+      if (!review) {
+        await this.reviewPaylynxPayment();
+        return;
+      }
+      if (review.amount !== this.normalizedAmount() || Date.now() >= review.expiresAt) {
+        this.paylynxReview.set(null);
+        this.statusMessage.set('Review the card fee and total again before paying.');
+        return;
+      }
+    }
 
     this.paymentState.set('processing');
     this.statusMessage.set('Processing payment...');
@@ -317,7 +362,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
 
     try {
       if (this.isPaylynx() || this.isAuthorizeNet()) {
-        const card = this.isPaylynx() ? await this.paylynxPaymentSource() : {
+        const card = this.isPaylynx() ? review?.card ?? await this.paylynxPaymentSource() : {
           cardholderName: this.cardholderName(),
           cardNumber: this.cardNumber(),
           expiryMonth: this.expiryMonth(),
@@ -331,6 +376,8 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
           tenantId: this.tenantId(),
           ...(this.staffCharge ? { staffCharge: true } : { publicToken: this.publicToken() }),
           amount: this.normalizedAmount(),
+          ...(review ? { surchargeApproval: { basisPoints: review.basisPoints, feeCents: review.feeCents,
+            mode: review.mode, binType: review.binType } } : {}),
           ...card
         }, { headers: { 'x-tenant-id': this.tenantId(), 'x-skip-action-toast': '1' } });
         const charge = await firstValueFrom(this.staffCharge ? request.pipe(timeout(45_000)) : request);
@@ -340,6 +387,9 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
           throw new Error('Payment was not confirmed by the processor.');
         }
         this.confirmedPaidAmount.set(charge.paidAmount ?? this.netTotal());
+        if (this.isPaylynx() && charge.surchargeAmount && charge.chargedAmount) {
+          this.confirmedCardCharge.set({ surcharge: charge.surchargeAmount, total: charge.chargedAmount });
+        }
         this.paymentState.set('paid');
         this.statusMessage.set(charge.receiptSent
           ? 'Payment received. A receipt was emailed to you.'
@@ -361,7 +411,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
       const failure = err as { status?: number; error?: { code?: string } };
       const code = failure?.error?.code;
       const pending = code === 'payment_pending' || (submitted && (failure?.status === 0 || failure?.status === undefined));
-      this.refreshedBalanceNeeded.set(code === 'balance_changed');
+      this.refreshedBalanceNeeded.set(code === 'balance_changed' || code === 'surcharge_review');
       if (pending) this.showPendingPayment();
       else {
         this.paymentState.set('error');
@@ -369,8 +419,47 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
       }
       if (code === 'card_token') this.retrySecureFields();
     } finally {
+      this.paylynxReview.set(null);
       this.cardNumber.set('');
       this.cardCode.set('');
+    }
+  }
+
+  changePaylynxCard(): void {
+    this.paylynxReview.set(null);
+    this.statusMessage.set('');
+  }
+
+  private async reviewPaylynxPayment(): Promise<void> {
+    const form = this.paylynxForm;
+    if (!form) return;
+    const amount = this.normalizedAmount();
+    const amountCents = Math.round(Number(amount) * 100);
+    const basisPoints = this.paylynxSurchargeBasisPoints();
+    this.paylynxReviewBusy.set(true);
+    this.paymentState.set('idle');
+    this.statusMessage.set('');
+    try {
+      const { binType, surcharge } = await firstValueFrom(from(form.getSurcharge()).pipe(timeout(15_000)));
+      if (binType === 'D' && surcharge?.value) {
+        throw new Error('PayLynx returned a fee for this debit card. Try another card or contact the shop.');
+      }
+      if ((binType !== 'C' && binType !== 'D') ||
+          (surcharge !== null && surcharge?.value !== 0 &&
+            (surcharge?.type !== 'percent' || surcharge.value !== basisPoints / 100))) {
+        throw new Error('PayLynx could not verify the fee for this card. Try a different card or contact the shop.');
+      }
+      if (this.paylynxForm !== form) return;
+      const card = await this.paylynxPaymentSource();
+      if (this.paylynxForm !== form) return;
+      const feeCents = surcharge?.value ? Math.round(amountCents * basisPoints / 10000) : 0;
+      this.paylynxReview.set({ card, amount, feeCents, total: (amountCents + feeCents) / 100, basisPoints,
+        mode: this.paylynxMode(), binType, expiresAt: Date.now() + 10 * 60 * 1000 });
+    } catch (error) {
+      this.paymentState.set('error');
+      this.statusMessage.set(this.paymentErrorMessage(error, 'Check the PayLynx card fields and try again.'));
+    } finally {
+      this.paylynxReviewBusy.set(false);
     }
   }
 
@@ -381,7 +470,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
       : 'Payment is awaiting confirmation. Contact the shop before trying again.');
   }
 
-  private async paylynxPaymentSource() {
+  private async paylynxPaymentSource(): Promise<PaylynxCardSource> {
     try {
       if (!this.paylynxForm) throw new Error();
       const card = await firstValueFrom(from(this.paylynxForm.getNonceToken()).pipe(timeout(15_000)));

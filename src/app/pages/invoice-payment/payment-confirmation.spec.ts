@@ -14,6 +14,7 @@ describe('payment confirmation integrity', () => {
     Object.assign(component, {
       canCheckout: () => !component.gatewayPending(), isAuthorizeNet: () => authorize, isPaylynx: () => false,
       paymentState: signal('idle'), statusMessage: signal(''),
+      paylynxReview: signal(null), paylynxReviewBusy: signal(false), paylynxSurchargeBasisPoints: signal(0),
       gatewayPending: signal(false), refreshedBalanceNeeded: signal(false), confirmedPaidAmount: signal(null), netTotal: () => 10,
       paymentUrl: () => 'https://checkout.example.test/invoice',
       invoiceId: () => 'invoice-1', tenantId: () => 'tenant-a', invoiceNumber: () => 'INV-1',

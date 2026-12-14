@@ -77,9 +77,11 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
         (attempt && (attempt.state !== "confirmed" || attempt.amount !== amount))) {
       return fail(409, "A reversal is awaiting reconciliation. Check PayLynx before retrying.", "reversal_pending");
     }
-    const reversedCents = history.filter(row => row.originalTransactionId === originalTransactionId)
-      .reduce((sum, row) => sum + cents(row.amount), 0);
+    const priorReversals = history.filter(row => row.originalTransactionId === originalTransactionId);
+    const reversedCents = priorReversals.reduce((sum, row) => sum + cents(row.amount), 0);
     const originalCents = cents(original.amount);
+    const originalSurchargeCents = cents(original.surchargeAmount || 0);
+    const refundedSurchargeCents = priorReversals.reduce((sum, row) => sum + cents(row.surchargeRefunded || 0), 0);
     const refundableCents = Math.min(paid, originalCents - reversedCents);
     if (!preview && (reversedCents !== priorCents || cents(amount) + cents(retainedFee) > refundableCents ||
         (creditInvoice && cents(amount) > total))) {
@@ -90,7 +92,8 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
     const update = { partitionKey: tenantId, rowKey: invoiceId };
     if (!reversal) {
       const charge = await lookupCharge(config, reference);
-      if (!charge || cents(charge.amount) !== originalCents) {
+      if (!charge || cents(charge.amount) !== originalCents + originalSurchargeCents ||
+          cents(charge.surcharge) !== originalSurchargeCents) {
         return fail(409, "PayLynx could not verify the original invoice charge.");
       }
       const operation = charge.status === "settled" ? "refund" : "void";
@@ -99,6 +102,9 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
       }
       if (preview) return { status: 200, body: {
         ok: true, operation, originalAmount: originalCents / 100, alreadyReversed: reversedCents / 100,
+        ...(originalSurchargeCents ? {
+          originalSurcharge: originalSurchargeCents / 100, surchargeAlreadyRefunded: refundedSurchargeCents / 100
+        } : {}),
         refundableAmount: Math.max(0, refundableCents) / 100, invoiceTotal: total / 100
       } };
       if (req.body?.expectedOperation && req.body.expectedOperation !== operation) {
@@ -112,7 +118,11 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
       await invoices.upsertEntity({ ...update, pendingReversal: attemptKey }, "Merge");
       await attempts.createEntity({ partitionKey: tenantId, rowKey: attemptKey, invoiceId, amount,
         state: "processing", createdAt: new Date().toISOString() });
-      const outcome = await reverseCharge(config, operation, reference, amount);
+      // Round the cumulative fee so a series of partial refunds returns exactly the original surcharge.
+      const surchargeToRefund = Math.round(originalSurchargeCents * ((reversedCents + cents(amount)) / originalCents)) -
+        refundedSurchargeCents;
+      const gatewayAmount = (cents(amount) + surchargeToRefund) / 100;
+      const outcome = await reverseCharge(config, operation, reference, gatewayAmount, originalSurchargeCents > 0);
       if (outcome.state === "declined" || outcome.state === "unauthorized") {
         await attempts.deleteEntity(tenantId, attemptKey);
         await invoices.upsertEntity({ ...update, pendingReversal: "" }, "Merge");
@@ -123,6 +133,7 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
       if (outcome.state !== "confirmed") return fail(409, "A reversal is awaiting reconciliation. Check PayLynx before retrying.", "reversal_pending");
       reversal = {
         id: attemptKey, transactionId: outcome.transactionId, originalTransactionId, amount, operation,
+        ...(originalSurchargeCents ? { surchargeRefunded: surchargeToRefund / 100, gatewayAmount } : {}),
         provider: "paylynx", mode, reason, creditInvoice, retainedFee,
         createdAt: new Date().toISOString(), recordedBy: String(actor.email || actor.userId)
       };
@@ -153,6 +164,7 @@ function reversalResult(invoice, reversal, mode) {
     ok: true, provider: "paylynx", mode, invoiceId: invoice.rowKey,
     originalTransactionId: reversal.originalTransactionId, refundTransactionId: reversal.transactionId,
     amount: reversal.amount.toFixed(2), operation: reversal.operation, paidAmount: invoice.paidAmount,
+    ...(reversal.gatewayAmount !== undefined ? { gatewayAmount: reversal.gatewayAmount } : {}),
     returnCreditAmount: Number(invoice.returnCreditAmount || 0), reversal
   } };
 }

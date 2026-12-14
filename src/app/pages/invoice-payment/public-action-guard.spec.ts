@@ -7,6 +7,7 @@ describe('public invoice action navigation', () => {
   it('blocks route and browser navigation while payment is processing', () => {
     const component = Object.create(InvoicePaymentComponent.prototype) as any;
     component.paymentState = signal('processing');
+    component.paylynxReviewBusy = signal(false);
     expect(component.hasPendingAction()).toBeTrue();
 
     const event = { preventDefault: jasmine.createSpy('preventDefault'), returnValue: undefined } as any;
@@ -23,6 +24,9 @@ describe('public invoice action navigation', () => {
 
     component.paymentState.set('paid');
     expect(component.hasPendingAction()).toBeFalse();
+    component.paylynxReviewBusy.set(true);
+    expect(component.hasPendingAction()).toBeTrue();
+    component.paylynxReviewBusy.set(false);
     expect(event.preventDefault).toHaveBeenCalledTimes(1);
     const invoiceRoute = routes.find(candidate => candidate.path === 'invoice-payment');
     const guard = invoiceRoute?.canDeactivate?.[0] as CanDeactivateFn<{ hasPendingAction(): boolean }>;

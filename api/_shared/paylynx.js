@@ -48,11 +48,23 @@ async function gatewayRequest(config, path, payload) {
   return { ok: response.ok, status: response.status, body };
 }
 
-async function hasNoCardSurcharge(config) {
+async function cardSurchargeSettings(config) {
   const { ok, status, body } = await gatewayRequest(config, "/surcharge");
-  if (status === 404) return true;
-  if (!ok || !body || typeof body !== "object" || Array.isArray(body)) return false;
-  return body.card == null || body.card.value === 0;
+  if (status === 404) return { value: 0 };
+  if (!ok || !body || typeof body !== "object" || Array.isArray(body)) return null;
+  return body.card == null ? { value: 0 } : body.card;
+}
+
+async function hasNoCardSurcharge(config) {
+  return (await cardSurchargeSettings(config))?.value === 0;
+}
+
+async function invoiceCardSurchargeBasisPoints(config) {
+  const card = await cardSurchargeSettings(config);
+  if (card?.value === 0) return 0;
+  if (card?.type !== "percent" || typeof card.value !== "number" || card.value <= 0 || card.value > 3) return null;
+  const basisPoints = Math.round(card.value * 100);
+  return basisPoints / 100 === card.value ? basisPoints : null;
 }
 
 function rejectedPayment({ ok, status, body }) {
@@ -88,11 +100,23 @@ async function chargeNonce(config, details) {
   const reason = rejectedPayment(response);
   if (reason) return { state: "declined", reason };
   if (!ok || body?.status !== "Approved" || body.status_code !== "A" ||
-      !Number.isSafeInteger(body.reference_number) || body.reference_number <= 0 ||
-      body.auth_amount !== details.amount) return { state: "pending" };
+      !Number.isSafeInteger(body.reference_number) || body.reference_number <= 0) return { state: "pending" };
+  const transactionId = String(body.reference_number);
+  const expectedFee = details.surchargeCents ?? 0;
+  const expectedTotal = Math.round(details.amount * 100) + expectedFee;
+  if (typeof body.auth_amount !== "number" || body.auth_amount !== expectedTotal / 100) {
+    return { state: "pending", transactionId };
+  }
+  if (details.surchargeCents !== undefined) {
+    // Confirm the itemized gateway record before treating the invoice as paid.
+    const charge = await lookupCharge(config, body.reference_number).catch(() => null);
+    if (charge?.amount !== expectedTotal / 100 || charge.surcharge !== expectedFee / 100) {
+      return { state: "pending", transactionId };
+    }
+  }
   return {
     state: "confirmed",
-    transactionId: String(body.reference_number),
+    transactionId,
     accountNumber: /^\d{4}$/.test(body.last_4) ? body.last_4 : ""
   };
 }
@@ -107,10 +131,13 @@ function invoiceCheckoutProvider(invoice, paymentSettings, tenantId) {
 async function lookupCharge(config, referenceNumber) {
   const { ok, body } = await gatewayRequest(config, `/transactions/${referenceNumber}`);
   if (!ok || body?.id !== referenceNumber || body.transaction_details?.type !== "charge") return null;
-  return { status: body.status_details?.status, amount: body.amount_details?.amount };
+  return {
+    status: body.status_details?.status, amount: body.amount_details?.amount,
+    surcharge: body.amount_details?.surcharge ?? 0
+  };
 }
 
-async function reverseCharge(config, operation, referenceNumber, amount) {
+async function reverseCharge(config, operation, referenceNumber, amount, verifyRefundAmount = false) {
   const response = await gatewayRequest(config, `/transactions/${operation}`, {
     reference_number: referenceNumber,
     ...(operation === "refund" ? { amount } : {})
@@ -121,7 +148,16 @@ async function reverseCharge(config, operation, referenceNumber, amount) {
   if (!ok || body?.status !== "Approved" || body.status_code !== "A") return { state: "pending" };
   if (operation === "void") return { state: "confirmed", transactionId: `void-${referenceNumber}` };
   if (!Number.isSafeInteger(body.reference_number) || body.reference_number <= 0) return { state: "pending" };
+  if (verifyRefundAmount) {
+    const refund = await gatewayRequest(config, `/transactions/${body.reference_number}`).catch(() => null);
+    if (!refund?.ok || refund.body?.id !== body.reference_number ||
+        !["refund", "credit"].includes(refund.body?.transaction_details?.type) ||
+        refund.body.amount_details?.amount !== amount) {
+      return { state: "pending", transactionId: String(body.reference_number) };
+    }
+  }
   return { state: "confirmed", transactionId: String(body.reference_number) };
 }
 
-module.exports = { gatewayConfig, sandboxConfig, hasNoCardSurcharge, chargeNonce, invoiceCheckoutProvider, lookupCharge, reverseCharge };
+module.exports = { gatewayConfig, sandboxConfig, hasNoCardSurcharge, invoiceCardSurchargeBasisPoints,
+  chargeNonce, invoiceCheckoutProvider, lookupCharge, reverseCharge };

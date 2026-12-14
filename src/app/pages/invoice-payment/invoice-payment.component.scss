@@ -310,6 +310,31 @@
   margin: 0 0 8px;
 }
 
+.hosted-card-form[hidden] {
+  display: none;
+}
+
+.card-fee-summary {
+  margin: 0 0 1rem;
+}
+
+.card-fee-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0;
+}
+
+.card-fee-summary > div:last-child {
+  border-top: 1px solid var(--tblr-border-color);
+  font-weight: 700;
+}
+
+.card-fee-summary dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .paylynx-fields {
   display: flex;
   min-width: 0;

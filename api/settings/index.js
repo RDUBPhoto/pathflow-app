@@ -1,7 +1,7 @@
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
-const { gatewayConfig, hasNoCardSurcharge } = require("../_shared/paylynx");
+const { gatewayConfig, invoiceCardSurchargeBasisPoints } = require("../_shared/paylynx");
 const { validShopTimeZone } = require("../_shared/shop-hours");
 const { BUSINESS_SOCIAL_LINKS_KEY, publicSocialLinks } = require("../_shared/business-social-links");
 let AzureTableClient = null;
@@ -300,7 +300,7 @@ module.exports = async function (context, req) {
           context.res = json(400, { error: "Configure PayLynx server credentials for this location and selected mode before connecting." });
           return;
         }
-        if (!await hasNoCardSurcharge(config)) {
+        if (await invoiceCardSurchargeBasisPoints(config) === null) {
           context.res = json(400, { error: "PayLynx could not verify this account and its card fees. Check the server keys and source permissions." });
           return;
         }

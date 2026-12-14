@@ -72,6 +72,7 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
   });
   const processorCalls = [];
   const outboundEmails = [];
+  const gatewayTransactions = new Map();
   let surcharge = {};
   let chargeStatus = "captured";
   global.fetch = async (url, options) => {
@@ -83,7 +84,7 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
     assert.equal(options.headers.authorization, `Basic ${Buffer.from("synthetic-private:").toString("base64")}`);
     if (url.endsWith("/surcharge")) return Response.json(surcharge);
     const operation = new URL(url).pathname.split("/").pop();
-    if (options.method === "GET") return Response.json({
+    if (options.method === "GET") return Response.json(gatewayTransactions.get(Number(operation)) || {
       id: Number(operation), transaction_details: { type: "charge" },
       amount_details: { amount: 125 }, status_details: { status: chargeStatus }
     });
@@ -150,7 +151,10 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
     return context.res;
   };
   try { await run({ request, rows, processorCalls, outboundEmails, reverse, snapshot, invoice, addSharedInvoice,
-    configureGateway, setChargeStatus: status => { chargeStatus = status; }, setSurcharge: value => { surcharge = value; } }); }
+    configureGateway, setChargeStatus: status => { chargeStatus = status; }, setSurcharge: value => { surcharge = value; },
+    setGatewayTransaction: (id, type, amount, fee = 0, status = "captured") => gatewayTransactions.set(id, {
+      id, transaction_details: { type }, amount_details: { amount, surcharge: fee }, status_details: { status }
+    }) }); }
   finally {
     TableClient.fromConnectionString = originalTable;
     https.request = originalRequest;
@@ -365,10 +369,10 @@ test("older invoices use their own location's branding profile for receipts", ()
   assert.doesNotMatch(saved.html, /Location B|999-555-9999/);
 }, "paylynx"));
 
-test("PayLynx stops before charging when a surcharge applies and shows declines and pending approvals to staff", () => fixture(async ({ request, rows, processorCalls, setSurcharge, addSharedInvoice }) => {
+test("PayLynx requires surcharge review and shows declines and pending approvals to staff", () => fixture(async ({ request, rows, processorCalls, setSurcharge, addSharedInvoice }) => {
   addSharedInvoice({ stage: "sent", paidAmount: 0 });
   setSurcharge({ card: { type: "percent", value: 3 } });
-  assert.equal((await request()).status, 503);
+  assert.equal((await request()).body.code, "surcharge_review");
   assert.equal(processorCalls.length, 0);
   setSurcharge({});
 
@@ -391,6 +395,99 @@ test("PayLynx stops before charging when a surcharge applies and shows declines 
   assert.ok(document.timeline.some(event => event.kind === "payment-pending" && /before retrying/i.test(event.message)));
   assert.doesNotMatch(JSON.stringify(document.timeline), /nonce-synthetic|4111111111111111/);
 }, "paylynx"));
+
+test("PayLynx adds the reviewed surcharge and the invoice, receipt and partial refunds retain both amounts", () => fixture(async ({
+  request, reverse, rows, invoice, processorCalls, setSurcharge, setGatewayTransaction, configureGateway
+}) => {
+  invoice.amount = "100.00";
+  invoice.invoiceDataJson = JSON.stringify({ total: 100, lineItems: [] });
+  setSurcharge({ card: { type: "percent", value: 3 } });
+  assert.equal((await configureGateway("live")).status, 200);
+  assert.equal((await request({}, "GET")).body.surchargeBasisPoints, 300);
+  const payment = { amount: "100.00", surchargeApproval: { basisPoints: 300, feeCents: 300, mode: "live", binType: "C" } };
+  assert.equal((await request({ ...payment, surchargeApproval: { ...payment.surchargeApproval, feeCents: 301 } })).body.code, "surcharge_review");
+  assert.equal((await request({ ...payment, surchargeApproval: { ...payment.surchargeApproval, binType: "D" } })).body.code, "surcharge_review");
+  assert.equal(processorCalls.length, 0);
+  setGatewayTransaction(83001, "charge", 103, 3, "settled");
+  const charge = request(payment);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(processorCalls[0].payload.amount, 100);
+  assert.equal(processorCalls[0].payload.amount_details, undefined);
+  processorCalls[0].respond({ status: "Approved", status_code: "A", reference_number: 83001, auth_amount: 103 });
+  const result = await charge;
+  assert.equal(result.status, 200);
+  assert.equal(result.body.paidAmount, 100);
+  assert.equal(result.body.chargedAmount, 103);
+  assert.equal(result.body.surchargeAmount, 3);
+  const [ledger] = rows("paymentledger").values();
+  assert.equal(ledger.amount, 100);
+  assert.equal(ledger.surchargeAmount, 3);
+  assert.equal(ledger.chargedAmount, 103);
+  const [receipt] = rows("emailmessages").values();
+  assert.match(receipt.html, /Credit card surcharge[\s\S]*\$3\.00/);
+  assert.match(receipt.html, /Total charged[\s\S]*\$103\.00/);
+  const preview = await reverse({}, true, "GET");
+  assert.equal(preview.body.originalSurcharge, 3);
+  for (const [index, [amount, alreadyReversed, gross, fee, remaining]] of [
+    ["33.33", 0, 34.33, 1, 66.67],
+    ["66.67", 33.33, 68.67, 2, 0]
+  ].entries()) {
+    const reference = 93001 + index;
+    setGatewayTransaction(reference, "credit", gross, 0, "settled");
+    const pending = reverse({ amount, alreadyReversed });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(processorCalls[index + 1].payload, { reference_number: 83001, amount: gross });
+    processorCalls[index + 1].respond({ status: "Approved", status_code: "A", reference_number: reference });
+    const refunded = await pending;
+    assert.equal(refunded.body.paidAmount, remaining);
+    assert.equal(refunded.body.gatewayAmount, gross);
+    assert.equal(refunded.body.reversal.surchargeRefunded, fee);
+  }
+}, "paylynx", "live"));
+
+test("PayLynx voids the full card charge and restores only the invoice principal", () => fixture(async ({
+  request, reverse, processorCalls, setSurcharge, setGatewayTransaction
+}) => {
+  setSurcharge({ card: { type: "percent", value: 3 } });
+  setGatewayTransaction(83001, "charge", 128.75, 3.75);
+  const payment = request({ surchargeApproval: { basisPoints: 300, feeCents: 375, mode: "live", binType: "C" } });
+  await new Promise(resolve => setImmediate(resolve));
+  processorCalls[0].respond({ status: "Approved", status_code: "A", reference_number: 83001, auth_amount: 128.75 });
+  assert.equal((await payment).body.paidAmount, 125);
+  const preview = await reverse({}, true, "GET");
+  assert.equal(preview.body.operation, "void");
+  assert.equal(preview.body.originalSurcharge, 3.75);
+  const pending = reverse();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(processorCalls[1].payload, { reference_number: 83001 });
+  processorCalls[1].respond({ status: "Approved", status_code: "A" });
+  const result = await pending;
+  assert.equal(result.body.paidAmount, 0);
+  assert.equal(result.body.gatewayAmount, 128.75);
+  assert.equal(result.body.reversal.amount, 125);
+  assert.equal(result.body.reversal.surchargeRefunded, 3.75);
+}, "paylynx", "live"));
+
+for (const observedFee of [0, 3.75]) {
+  test(`PayLynx handles a zero-fee quote with a recorded surcharge of ${observedFee}`, () => fixture(async ({
+    request, rows, processorCalls, setSurcharge, setGatewayTransaction
+  }) => {
+    setSurcharge({ card: { type: "percent", value: 3 } });
+    setGatewayTransaction(83001, "charge", 125 + observedFee, observedFee);
+    const input = { surchargeApproval: { basisPoints: 300, feeCents: 0, mode: "live", binType: "D" } };
+    const payment = request(input);
+    await new Promise(resolve => setImmediate(resolve));
+    processorCalls[0].respond({ status: "Approved", status_code: "A", reference_number: 83001, auth_amount: 125 + observedFee });
+    const result = await payment;
+    assert.equal(result.status, observedFee ? 409 : 200);
+    assert.equal(rows("paymentledger").size, observedFee ? 0 : 1);
+    if (observedFee) {
+      assert.equal((await request(input)).body.code, "payment_pending");
+      assert.equal(processorCalls.length, 1);
+      assert.ok([...rows("invoicepaymentattempts").values()].some(row => row.gatewayTransactionId === "83001"));
+    }
+  }, "paylynx", "live"));
+}
 
 test("staff timelines use the actual quote decision timestamp and attach it only to the linked customer invoice", () => fixture(async ({ rows, invoice, addSharedInvoice }) => {
   const decidedAt = "2026-12-08T19:00:00.000Z";

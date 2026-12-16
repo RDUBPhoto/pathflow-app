@@ -63,7 +63,8 @@ async function ingestWalkIn(tenantId, mode, transaction) {
     const phone = phoneValue(transaction.billing_info?.phone);
     const firstName = nameValue(transaction.billing_info?.first_name);
     const lastName = nameValue(transaction.billing_info?.last_name);
-    const name = [firstName, lastName].filter(Boolean).join(" ");
+    const billingName = [firstName, lastName].filter(Boolean).join(" ");
+    const name = /^(customer|valued customer|cardholder|guest|unknown|walk.in|n\/a)$/i.test(billingName) ? "" : billingName;
     const providerId = transaction.customer?.customer_id;
     const gatewayCustomerId = Number.isSafeInteger(providerId) && providerId > 0 ? String(providerId) : "";
     const matches = new Set();
@@ -86,12 +87,12 @@ async function ingestWalkIn(tenantId, mode, transaction) {
     }
 
     let customerId = matches.size === 1 ? [...matches][0] : "";
-    if (!matches.size && name && !/^(customer|valued customer|cardholder|guest|unknown|walk.in|n\/a)$/i.test(name) &&
-        (email || phone)) {
+    if (!matches.size && (email || phone)) {
       customerId = randomUUID();
       const now = new Date().toISOString();
       await customers.createEntity({ partitionKey: tenantId, rowKey: customerId,
-        name, firstName, lastName, email, phone, createdAt: now, updatedAt: now, creator: "PayLynx terminal" });
+        name: name || email || phone, firstName: name ? firstName : "", lastName: name ? lastName : "",
+        email, phone, createdAt: now, updatedAt: now, creator: "PayLynx terminal" });
     }
     const date = Date.parse(transaction.created_at);
     await payments.createEntity({ partitionKey: tenantId, rowKey, mode,

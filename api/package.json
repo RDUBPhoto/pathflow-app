@@ -18,7 +18,7 @@
     "@azure/identity": "4.14.1",
     "@azure/storage-blob": "12.34.0",
     "@simplewebauthn/server": "^13.3.2",
-    "mssql": "^11.0.1"
+    "mssql": "12.8.5"
   },
   "overrides": {
     "@azure/communication-sms": {

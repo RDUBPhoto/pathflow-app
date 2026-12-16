@@ -878,10 +878,13 @@ test("walk-in terminal payments match contacts, deduplicate and leave conflicts 
   gatewayTransactions.set(90202, transaction(90202, "walkin@example.test", "830-555-0100"));
   gatewayTransactions.get(90202).billing_info.first_name = "";
   gatewayTransactions.get(90202).billing_info.last_name = "";
+  gatewayTransactions.get(90202).customer.identifier = "Pat Fixture";
   gatewayTransactions.set(90203, transaction(90203, "walkin@example.test", "+18305550100"));
   gatewayTransactions.set(90204, transaction(90204, "existing@example.test", "+18305550100"));
   gatewayTransactions.set(90205, transaction(90205, "", ""));
   gatewayTransactions.set(90206, transaction(90206, "another@example.test", "", "reader-elsewhere"));
+  gatewayTransactions.set(90207, transaction(90207, "name-missing@example.test", ""));
+  gatewayTransactions.get(90207).billing_info = {};
   assert.equal((await hook(90201)).status, 204);
   assert.equal((await hook(90202)).status, 204);
   assert.equal((await hook(90202)).status, 204);
@@ -889,9 +892,11 @@ test("walk-in terminal payments match contacts, deduplicate and leave conflicts 
   assert.equal((await hook(90204)).status, 204);
   assert.equal((await hook(90205)).status, 204);
   assert.equal((await hook(90206)).status, 204);
-  assert.equal(rows("customers").size, 2);
-  assert.ok([...rows("customers").values()].some(customer => customer.name === "walkin@example.test"));
-  assert.equal(rows("paylynxterminalpayments").size, 5);
+  assert.equal((await hook(90207)).status, 204);
+  assert.equal(rows("customers").size, 3);
+  assert.ok([...rows("customers").values()].some(customer => customer.name === "Pat Fixture"));
+  assert.ok([...rows("customers").values()].some(customer => customer.name === "name-missing@example.test"));
+  assert.equal(rows("paylynxterminalpayments").size, 6);
   assert.equal(rows("paymentledger").size, 0);
   assert.equal(rows("paylynxterminalpayments").get(`${tenant}|live-90201`).customerId, "existing");
   assert.equal((await terminalReview(null, false)).status, 401);

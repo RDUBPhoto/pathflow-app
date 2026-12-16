@@ -47,6 +47,10 @@ function nameValue(value) {
   return typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 100) : "";
 }
 
+function customerLabel(value) {
+  return /\p{L}/u.test(value) && !/^(customer|valued customer|cardholder|guest|unknown|walk.in|n\/a)$/i.test(value) ? value : "";
+}
+
 async function ingestWalkIn(tenantId, mode, transaction) {
   const payments = await table(PAYMENTS);
   const rowKey = `${mode}-${transaction.id}`;
@@ -63,8 +67,8 @@ async function ingestWalkIn(tenantId, mode, transaction) {
     const phone = phoneValue(transaction.billing_info?.phone);
     const firstName = nameValue(transaction.billing_info?.first_name);
     const lastName = nameValue(transaction.billing_info?.last_name);
-    const billingName = [firstName, lastName].filter(Boolean).join(" ");
-    const name = /^(customer|valued customer|cardholder|guest|unknown|walk.in|n\/a)$/i.test(billingName) ? "" : billingName;
+    const billingName = customerLabel([firstName, lastName].filter(Boolean).join(" "));
+    const name = billingName || customerLabel(nameValue(transaction.customer?.identifier));
     const providerId = transaction.customer?.customer_id;
     const gatewayCustomerId = Number.isSafeInteger(providerId) && providerId > 0 ? String(providerId) : "";
     const matches = new Set();
@@ -91,7 +95,7 @@ async function ingestWalkIn(tenantId, mode, transaction) {
       customerId = randomUUID();
       const now = new Date().toISOString();
       await customers.createEntity({ partitionKey: tenantId, rowKey: customerId,
-        name: name || email || phone, firstName: name ? firstName : "", lastName: name ? lastName : "",
+        name: name || email || phone, firstName: billingName ? firstName : "", lastName: billingName ? lastName : "",
         email, phone, createdAt: now, updatedAt: now, creator: "PayLynx terminal" });
     }
     const date = Date.parse(transaction.created_at);

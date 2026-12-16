@@ -1445,6 +1445,37 @@ test('manual PayLynx card entry explains declines and blocks retries for an unco
   expect(submissions).toBe(2);
 });
 
+test('staff sends only the saved invoice balance to the PayLynx reader', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'payments-qa@example.test', displayName: 'Payments QA'
+    }));
+  });
+  await stubPaylynxCardFields(page);
+  let submissions = 0;
+  await page.route('**/api/**', route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/payment-charge') {
+      if (request.method() === 'GET') return route.fulfill({ json: {
+        invoiceNumber: 'INV-READER', paymentProvider: 'paylynx', amount: 125, paidAmount: 0,
+        invoiceData: { total: 125 }, tokenizationKey: 'pk_fixture', terminalName: 'Shop card reader', surchargeBasisPoints: 300
+      } });
+      expect(request.postDataJSON()).toEqual({
+        staffCharge: true, invoiceId: 'staff-invoice', tenantId: 'primary-location', amount: '125.00', channel: 'terminal'
+      });
+      submissions++;
+      return route.fulfill({ json: { ok: true, provider: 'paylynx', invoiceId: 'staff-invoice',
+        transactionId: '85201', paidAmount: 125, chargedAmount: 128.75, surchargeAmount: 3.75 } });
+    }
+    return route.fulfill({ json: pathname === '/api/schedule' || pathname === '/api/customers' ? [] : { ok: true, items: [] } });
+  });
+  await page.goto('/invoices/staff-invoice/charge?tenantId=primary-location');
+  await page.getByRole('button', { name: 'Send to terminal' }).click();
+  await expect(page.getByRole('heading', { name: 'Invoice paid' })).toBeVisible();
+  expect(submissions).toBe(1);
+});
+
 test('day and week calendars fill the page, resize, and scroll in a short window', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.addInitScript(() => {

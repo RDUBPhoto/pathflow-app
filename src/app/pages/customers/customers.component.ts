@@ -3,6 +3,8 @@ import { TrailBlock } from '../../ui/trail-loader';
 import { Component, signal, computed, ChangeDetectionStrategy } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { CustomersApi, Customer } from '../../services/customers-api.service';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -12,6 +14,16 @@ import { customerVehicles, vehicleSummary } from '../../utils/customer-vehicles'
 
 type SortKey = 'name' | 'phone' | 'email';
 type SortDir = 'asc' | 'desc';
+type TerminalPayment = {
+  id: string;
+  mode: 'live' | 'test';
+  reference: string;
+  paidAt: string;
+  amount: number;
+  name: string;
+  email: string;
+  phone: string;
+};
 
 type UICustomer = Customer & {
   createdAt?: string;
@@ -27,6 +39,8 @@ type UICustomer = Customer & {
   imports: [
     TrailBlock,
     FormsModule,
+    CurrencyPipe,
+    DatePipe,
     UiInput,
     UserMenuComponent,
     PageBackButtonComponent,
@@ -44,6 +58,20 @@ export default class CustomersComponent {
   duplicateTotal = signal<number>(0);
   duplicateLoading = signal<boolean>(false);
   duplicateError = signal<string>('');
+  terminalPayments = signal<TerminalPayment[]>([]);
+  terminalReviewOpen = signal(false);
+  terminalSelection = signal('');
+  terminalCustomerId = signal('');
+  terminalCustomerSearch = signal('');
+  terminalLinkBusy = signal(false);
+  terminalReviewStatus = signal('');
+  terminalMatches = computed(() => {
+    const query = this.terminalCustomerSearch().trim().toLowerCase();
+    if (query.length < 2) return [];
+    return this.customers().filter(customer =>
+      [customer.name, customer.email, customer.phone, customer.mobile].some(value => value?.toLowerCase().includes(query))
+    ).slice(0, 25);
+  });
 
   sortKey = signal<SortKey>('name');
   sortDir = signal<SortDir>('asc');
@@ -98,7 +126,7 @@ export default class CustomersComponent {
 
   pageEnd = computed(() => this.pageStart() + this.pagedCustomers().length - 1);
 
-  constructor(private api: CustomersApi, private router: Router) {
+  constructor(private api: CustomersApi, private router: Router, private http: HttpClient) {
     this.refresh();
   }
 
@@ -111,11 +139,52 @@ export default class CustomersComponent {
         this.page.set(1);
         this.loading.set(false);
         this.loadDuplicateSummary();
+        this.loadTerminalPayments();
       },
       error: err => {
         this.status.set(`Load error ${err?.status || ''}`);
         this.loading.set(false);
         this.duplicateTotal.set(0);
+      }
+    });
+  }
+
+  private loadTerminalPayments() {
+    this.http.get<{ items: TerminalPayment[] }>('/api/paylynx-terminal', {
+      headers: { 'x-skip-action-toast': '1' }
+    }).subscribe({
+      next: response => this.terminalPayments.set(response.items || []),
+      error: () => {
+        if (this.terminalReviewOpen()) this.terminalReviewStatus.set('Unable to load terminal payments.');
+      }
+    });
+  }
+
+  selectTerminalPayment(id: string) {
+    this.terminalSelection.set(id);
+    this.terminalCustomerSearch.set('');
+    this.terminalCustomerId.set('');
+    this.terminalReviewStatus.set('');
+  }
+
+  linkTerminalPayment() {
+    const id = this.terminalSelection();
+    const customerId = this.terminalCustomerId();
+    if (!id || !customerId || this.terminalLinkBusy()) return;
+    this.terminalLinkBusy.set(true);
+    this.http.patch('/api/paylynx-terminal', { id, customerId }, {
+      headers: { 'x-skip-action-toast': '1' }
+    }).subscribe({
+      next: () => {
+        this.terminalLinkBusy.set(false);
+        this.terminalPayments.update(items => items.filter(item => item.id !== id));
+        this.selectTerminalPayment('');
+        this.terminalReviewStatus.set('Payment linked.');
+        this.loadTerminalPayments();
+      },
+      error: () => {
+        this.terminalLinkBusy.set(false);
+        this.terminalReviewStatus.set('Unable to link this payment. Refresh and try again.');
       }
     });
   }

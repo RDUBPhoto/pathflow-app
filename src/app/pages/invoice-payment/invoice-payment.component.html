@@ -190,6 +190,13 @@
                 <span class="sandbox-label">Sandbox · Test cards only</span>
               }
             </header>
+            @if (terminalName() && displayDue() > 0) {
+              <div class="mb-3">
+                <button class="btn btn-outline-primary" type="button"
+                  [disabled]="!canSendToTerminal()" (click)="checkoutAndPay(true)">Send to terminal</button>
+                <p class="help-text mt-2 mb-0">{{ terminalName() }}. The customer confirms the total on the reader.</p>
+              </div>
+            }
             @if (!staffCharge && isAuthorizeNet()) {
               <div class="card-form">
                 <label>
@@ -271,9 +278,9 @@
             @if (!canCheckout() && checkoutBlockedReason()) {
               <p class="status-message error" role="alert">{{ checkoutBlockedReason() }}</p>
             }
-            @if (invoiceError() || refreshedBalanceNeeded()) {
+            @if (invoiceError() || refreshedBalanceNeeded() || (terminalName() && gatewayPending())) {
               <button class="btn btn-outline-secondary" type="button"
-              (click)="loadRemoteSnapshot()">Refresh Invoice</button>
+                [disabled]="invoiceLoading()" (click)="loadRemoteSnapshot()">{{ gatewayPending() ? 'Check payment status' : 'Refresh Invoice' }}</button>
             }
           </section>
 </ng-template>

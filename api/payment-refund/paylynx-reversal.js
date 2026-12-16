@@ -92,8 +92,10 @@ async function reversePaylynxPayment(req, tenantId, input, table) {
     const update = { partitionKey: tenantId, rowKey: invoiceId };
     if (!reversal) {
       const charge = await lookupCharge(config, reference);
+      const terminalFeeIncluded = original.terminalId && charge?.terminalId === original.terminalId &&
+        charge.surcharge === 0;
       if (!charge || cents(charge.amount) !== originalCents + originalSurchargeCents ||
-          cents(charge.surcharge) !== originalSurchargeCents) {
+          (cents(charge.surcharge) !== originalSurchargeCents && !terminalFeeIncluded)) {
         return fail(409, "PayLynx could not verify the original invoice charge.");
       }
       const operation = charge.status === "settled" ? "refund" : "void";

@@ -19,7 +19,12 @@ function validatedConfig(credentials, mode) {
   const pin = String(credentials.pin || "").trim();
   if (!sourceKey || sourceKey.startsWith("pk_") || sourceKey.includes(":") ||
       !/^pk_[A-Za-z0-9]+$/.test(tokenizationKey)) return null;
-  return { sourceKey, pin, tokenizationKey, mode, ...ENDPOINTS[mode] };
+  const id = String(credentials.terminal?.id || "").trim();
+  const webhookSecret = String(credentials.terminal?.webhookSecret || "").trim();
+  const terminal = id && webhookSecret ? {
+    id, webhookSecret, name: String(credentials.terminal.name || `Reader • ${id.slice(-4)}`).slice(0, 80)
+  } : null;
+  return { sourceKey, pin, tokenizationKey, mode, terminal, ...ENDPOINTS[mode] };
 }
 
 function sandboxConfig(tenantId) {
@@ -31,7 +36,7 @@ function sandboxConfig(tenantId) {
     tokenizationKey: env.PAYLYNX_SANDBOX_TOKENIZATION_KEY, pin: env.PAYLYNX_SANDBOX_PIN }, "test");
 }
 
-async function gatewayRequest(config, path, payload) {
+async function gatewayRequest(config, path, payload, timeoutMs = 15_000) {
   const response = await fetch(`${config.apiBase}${path}`, {
     method: payload ? "POST" : "GET",
     headers: {
@@ -41,11 +46,25 @@ async function gatewayRequest(config, path, payload) {
       "user-agent": "Pathflow PayLynx integration"
     },
     body: payload ? JSON.stringify(payload) : undefined,
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: "error"
   });
   const body = await response.json().catch(() => null);
   return { ok: response.ok, status: response.status, body };
+}
+
+async function chargeTerminal(config, { amount, invoiceNumber, orderNumber }) {
+  const response = await gatewayRequest(config, "/transactions/terminal-charge", {
+    terminal_id: config.terminal.id,
+    amount,
+    capture: true,
+    transaction_flags: { allow_partial_approval: false },
+    transaction_details: { invoice_number: invoiceNumber.slice(0, 255), order_number: orderNumber }
+  }, 27_000);
+  const reason = rejectedPayment(response);
+  if (reason === "declined" || reason === "permission") return { reason };
+  const reference = response.body?.reference_number;
+  return { reference: Number.isSafeInteger(reference) && reference > 0 ? reference : null };
 }
 
 async function cardSurchargeSettings(config) {
@@ -129,12 +148,19 @@ function invoiceCheckoutProvider(invoice, paymentSettings, tenantId) {
 }
 
 async function lookupCharge(config, referenceNumber) {
-  const { ok, body } = await gatewayRequest(config, `/transactions/${referenceNumber}`);
-  if (!ok || body?.id !== referenceNumber || body.transaction_details?.type !== "charge") return null;
+  const body = await readTransaction(config, referenceNumber);
+  if (body?.transaction_details?.type !== "charge") return null;
   return {
     status: body.status_details?.status, amount: body.amount_details?.amount,
-    surcharge: body.amount_details?.surcharge ?? 0
+    surcharge: body.amount_details?.surcharge ?? 0,
+    terminalId: body.transaction_details?.terminal_id
   };
+}
+
+async function readTransaction(config, referenceNumber, timeoutMs) {
+  if (!Number.isSafeInteger(referenceNumber) || referenceNumber <= 0) return null;
+  const { ok, body } = await gatewayRequest(config, `/transactions/${referenceNumber}`, undefined, timeoutMs);
+  return ok && body?.id === referenceNumber ? body : null;
 }
 
 async function reverseCharge(config, operation, referenceNumber, amount, verifyRefundAmount = false) {
@@ -160,4 +186,4 @@ async function reverseCharge(config, operation, referenceNumber, amount, verifyR
 }
 
 module.exports = { gatewayConfig, sandboxConfig, hasNoCardSurcharge, invoiceCardSurchargeBasisPoints,
-  chargeNonce, invoiceCheckoutProvider, lookupCharge, reverseCharge };
+  chargeNonce, chargeTerminal, readTransaction, invoiceCheckoutProvider, lookupCharge, reverseCharge };

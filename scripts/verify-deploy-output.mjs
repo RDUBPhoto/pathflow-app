@@ -38,7 +38,7 @@ if (!outputRoot) {
 
 const requiredFunctions = [
   'access', 'ping', 'ready', 'telemetry', 'widget-lead', 'service-documents',
-  'customer-portal', 'payment-charge', 'exodus-storefront', 'exodus-storefront-admin',
+  'customer-portal', 'payment-charge', 'paylynx-terminal', 'exodus-storefront', 'exodus-storefront-admin',
   'exodus-storefront-checkout'
 ];
 for (const functionName of requiredFunctions) {

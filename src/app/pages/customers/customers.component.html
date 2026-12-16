@@ -24,6 +24,57 @@
     </section>
   }
 
+  @if (terminalPayments().length || terminalReviewOpen()) {
+    <section class="app-surface p-3 mb-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <strong>Unmatched terminal payments ({{ terminalPayments().length }})</strong>
+        <button class="btn ui-button btn-outline-primary btn-sm" type="button"
+          [attr.aria-expanded]="terminalReviewOpen()" (click)="terminalReviewOpen.set(!terminalReviewOpen())">
+          {{ terminalReviewOpen() ? 'Hide payments' : 'Review payments' }}
+        </button>
+      </div>
+      @if (terminalReviewOpen()) {
+        @for (payment of terminalPayments(); track payment.id) {
+          <div class="pt-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <strong>{{ payment.amount | currency:'USD' }}</strong>
+              <span>{{ payment.paidAt | date:'medium' }}</span>
+              <span>PayLynx #{{ payment.reference }}{{ payment.mode === 'test' ? ' · Test' : '' }}</span>
+              <span>{{ payment.name || payment.email || payment.phone || 'No contact details' }}</span>
+              <button class="btn ui-button btn-outline-primary btn-sm" type="button" [disabled]="terminalLinkBusy()"
+                (click)="selectTerminalPayment(payment.id)">Match customer</button>
+            </div>
+            @if (terminalSelection() === payment.id) {
+              <div class="d-flex flex-wrap align-items-end gap-2 mt-2">
+                <label>
+                  Search customers
+                  <input class="form-control" type="search" [ngModel]="terminalCustomerSearch()"
+                    (ngModelChange)="terminalCustomerSearch.set($event); terminalCustomerId.set('')">
+                </label>
+                <label>
+                  Customer
+                  <select class="form-select" [ngModel]="terminalCustomerId()" (ngModelChange)="terminalCustomerId.set($event)">
+                    <option value="">Select customer</option>
+                    @for (customer of terminalMatches(); track customer.id) {
+                      <option [value]="customer.id">{{ customer.name }} · {{ customer.email || customer.phone || customer.id }}</option>
+                    }
+                  </select>
+                </label>
+                <button class="btn ui-button btn-primary" type="button"
+                  [disabled]="!terminalCustomerId() || terminalLinkBusy()" (click)="linkTerminalPayment()">Link payment</button>
+              </div>
+            }
+          </div>
+        } @empty {
+          <p class="mt-2 mb-0">All terminal payments are matched.</p>
+        }
+        @if (terminalReviewStatus()) {
+          <p class="mt-2 mb-0" role="status">{{ terminalReviewStatus() }}</p>
+        }
+      }
+    </section>
+  }
+
   <div class="customers-toolbar">
     <div class="ui-item search-item">
       <span class="ui-label">Search</span>

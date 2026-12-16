@@ -366,6 +366,7 @@ async function recordInvoicePayment(tenantId, payload) {
         chargedAmount: sanitizeAmount(payload.chargedAmount)
       } : {}),
       transactionId: asString(payload.paymentTransactionId), paymentKind: payload.paymentKind,
+      ...(payload.terminalId ? { terminalId: payload.terminalId } : {}),
       ...(payload.paymentMethod ? { paymentMethod: payload.paymentMethod } : {}),
       ...(payload.actor?.email ? { recordedBy: asString(payload.actor.email) } : {}),
       mode: ["live", "test"].includes(payload.mode) ? payload.mode : "",

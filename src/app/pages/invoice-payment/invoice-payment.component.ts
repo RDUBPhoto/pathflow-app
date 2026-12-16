@@ -313,6 +313,12 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
           headers: { 'x-tenant-id': tenantId, 'x-skip-action-toast': '1' }
         }).pipe(timeout(15_000)));
         const expectedBalance = this.embeddedStaffBalance();
+        if (expectedBalance !== null && Number(item['amount']) === 0 && this.gatewayPending()) {
+          this.paymentState.set('paid');
+          this.statusMessage.set('Payment received.');
+          this.staffPaymentConfirmed.emit();
+          return;
+        }
         if (expectedBalance !== null && Number(item['amount']) !== expectedBalance) {
           throw new Error('The balance changed. Close this dialog and refresh the invoice before collecting payment.');
         }
@@ -320,13 +326,18 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
         this.paylynxMode.set(item['mode'] === 'live' ? 'live' : 'test');
         this.paylynxSurchargeBasisPoints.set(Number(item['surchargeBasisPoints'] || 0));
         this.staffPaymentPending = item['paymentPending'] === true;
+        this.gatewayPending.set(this.staffPaymentPending);
       } else {
         const response = await firstValueFrom(this.invoiceResponseApi.getSnapshot(invoiceId, publicToken, tenantId));
         item = response?.item && typeof response.item === 'object' ? response.item as Record<string, unknown> : null;
       }
       this.remoteSnapshot.set(item);
       this.refreshedBalanceNeeded.set(false);
-      if (this.paymentState() !== 'processing') this.statusMessage.set('');
+      if (this.staffCharge && this.staffPaymentPending) this.showPendingPayment();
+      else if (this.paymentState() !== 'processing') {
+        if (this.paymentState() === 'awaiting-confirmation' && this.staffCharge) this.paymentState.set('idle');
+        this.statusMessage.set('');
+      }
       if (this.isPaylynx() && this.paylynxTarget) this.retrySecureFields();
     } catch (error) {
       this.remoteSnapshot.set(null);
@@ -341,10 +352,15 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
     return String(snapshot?.[key] || '').trim();
   }
 
-  async checkoutAndPay(): Promise<void> {
-    if (!this.canCheckout() || this.paymentState() === 'processing') return;
-    const review = this.paylynxReview();
-    if (this.isPaylynx() && this.paylynxSurchargeBasisPoints()) {
+  readonly terminalName = computed(() => this.staffCharge ? this.remoteValue('terminalName') : '');
+  readonly canSendToTerminal = computed(() => !!this.terminalName() && Number(this.normalizedAmount()) > 0 &&
+    !this.gatewayPending() && !this.invoiceLoading() && !this.refreshedBalanceNeeded() &&
+    !this.paylynxReviewBusy() && !['processing', 'paid'].includes(this.paymentState()));
+
+  async checkoutAndPay(terminal = false): Promise<void> {
+    if (this.paymentState() === 'processing' || (terminal ? !this.canSendToTerminal() : !this.canCheckout())) return;
+    const review = terminal ? null : this.paylynxReview();
+    if (!terminal && this.isPaylynx() && this.paylynxSurchargeBasisPoints()) {
       if (!review) {
         await this.reviewPaylynxPayment();
         return;
@@ -357,12 +373,12 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
     }
 
     this.paymentState.set('processing');
-    this.statusMessage.set('Processing payment...');
+    this.statusMessage.set(terminal ? 'Waiting for the customer to pay at the reader…' : 'Processing payment...');
     let submitted = false;
 
     try {
       if (this.isPaylynx() || this.isAuthorizeNet()) {
-        const card = this.isPaylynx() ? review?.card ?? await this.paylynxPaymentSource() : {
+        const card = terminal ? { channel: 'terminal' } : this.isPaylynx() ? review?.card ?? await this.paylynxPaymentSource() : {
           cardholderName: this.cardholderName(),
           cardNumber: this.cardNumber(),
           expiryMonth: this.expiryMonth(),
@@ -392,7 +408,7 @@ export default class InvoicePaymentComponent implements OnInit, OnDestroy {
         }
         this.paymentState.set('paid');
         this.statusMessage.set(charge.receiptSent
-          ? 'Payment received. A receipt was emailed to you.'
+          ? (this.staffCharge ? 'Payment received. The customer was emailed a receipt.' : 'Payment received. A receipt was emailed to you.')
           : 'Payment received.');
         if (this.embeddedStaffInvoiceId()) this.staffPaymentConfirmed.emit();
       } else {

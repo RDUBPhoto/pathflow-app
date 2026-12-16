@@ -2,10 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const https = require("node:https");
 const { EventEmitter } = require("node:events");
+const { createHmac } = require("node:crypto");
 const { TableClient } = require("../_shared/table-client");
 const charge = require("../payment-charge");
 const refund = require("../payment-refund");
 const invoiceResponse = require("../invoice-response");
+const terminal = require("../paylynx-terminal");
 const { listDocuments } = require("../service-documents");
 
 async function fixture(run, provider = "authorize-net", hostedMode = "") {
@@ -21,7 +23,8 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
     PAYLYNX_SANDBOX_SOURCE_KEY: "synthetic-private", PAYLYNX_SANDBOX_TOKENIZATION_KEY: "pk_syntheticPublic",
     PAYLYNX_SANDBOX_PIN: "", WEBSITE_SITE_NAME: hostedMode ? "hosted-fixture" : "",
     PAYLYNX_ACCOUNTS_JSON: hostedMode ? JSON.stringify({ [tenant]: { [hostedMode]: {
-      sourceKey: "synthetic-private", tokenizationKey: "pk_syntheticPublic"
+      sourceKey: "synthetic-private", tokenizationKey: "pk_syntheticPublic",
+      terminal: { id: "reader-3381", name: "Shop card reader", webhookSecret: "synthetic-webhook-secret" }
     } } }) : ""
   };
   const previous = Object.fromEntries(Object.keys(environment).map(key => [key, process.env[key]]));
@@ -88,7 +91,7 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
       id: Number(operation), transaction_details: { type: "charge" },
       amount_details: { amount: 125 }, status_details: { status: chargeStatus }
     });
-    assert.ok(["charge", "void", "refund"].includes(operation));
+    assert.ok(["charge", "terminal-charge", "void", "refund"].includes(operation));
     return new Promise(resolve => processorCalls.push({
       operation,
       payload: JSON.parse(options.body),
@@ -150,7 +153,22 @@ async function fixture(run, provider = "authorize-net", hostedMode = "") {
       } } });
     return context.res;
   };
-  try { await run({ request, rows, processorCalls, outboundEmails, reverse, snapshot, invoice, addSharedInvoice,
+  const hook = async (reference, type = "succeeded", valid = true) => {
+    const rawBody = JSON.stringify({ event: "transaction", type, subType: "charge", data: { reference_number: reference } });
+    const signature = createHmac("sha256", valid ? "synthetic-webhook-secret" : "fake").update(rawBody).digest("hex");
+    const context = { log: { warn() {} } };
+    await terminal(context, { method: "POST", params: { tenantId: tenant, mode: hostedMode },
+      headers: { "x-signature": signature }, rawBody });
+    return context.res;
+  };
+  const terminalReview = async (body, staff = true) => {
+    const context = { log: { warn() {} } };
+    await terminal(context, { method: body ? "PATCH" : "GET", body,
+      headers: { "x-tenant-id": tenant, ...(staff ? staffHeaders : {}) } });
+    return context.res;
+  };
+  try { await run({ request, rows, put, hook, terminalReview, gatewayTransactions, tenant,
+    processorCalls, outboundEmails, reverse, snapshot, invoice, addSharedInvoice,
     configureGateway, setChargeStatus: status => { chargeStatus = status; }, setSurcharge: value => { surcharge = value; },
     setGatewayTransaction: (id, type, amount, fee = 0, status = "captured") => gatewayTransactions.set(id, {
       id, transaction_details: { type }, amount_details: { amount, surcharge: fee }, status_details: { status }
@@ -309,6 +327,7 @@ test("payment receipt embeds the invoice logo, disables link rewriting, and send
       } };
     }
   });
+
   try {
     process.env.EMAIL_MODE = "sendgrid";
     invoice.snapshotUpdatedAt = new Date().toISOString();
@@ -806,3 +825,74 @@ test('POS cash uses the saved draft balance, retains tender type, and records on
   assert.equal(document.stage, 'accepted');
   assert.ok(document.timeline.some(entry => entry.message === '$125.00 cash payment received.'));
 }, 'paylynx'));
+
+
+test("staff terminal payments reconcile once after the reader outlives the HTTP request", () => fixture(async ({
+  request, rows, processorCalls, hook, gatewayTransactions, addSharedInvoice, setSurcharge, reverse
+}) => {
+  addSharedInvoice({ paidAmount: 0, stage: "draft" });
+  setSurcharge({ card: { type: "percent", value: 3 } });
+  const input = { staffCharge: true, channel: "terminal", publicToken: undefined, source: undefined };
+  assert.equal((await request({ channel: "terminal" })).status, 403);
+  assert.equal((await request({ staffCharge: "true" }, "GET", true)).body.terminalName, "Shop card reader");
+  const submission = request(input, "POST", true);
+  await new Promise(resolve => setImmediate(resolve));
+  if (!processorCalls.length) assert.fail(JSON.stringify(await submission));
+  const { operation, payload, respond } = processorCalls[0];
+  assert.equal(operation, "terminal-charge");
+  assert.equal(payload.amount, 125);
+  assert.equal(payload.terminal_id, "reader-3381");
+  assert.equal(Object.hasOwn(payload, "source"), false);
+  respond({ status: "Approved", status_code: "A", reference_number: 85201 });
+  assert.equal((await submission).body.code, "payment_pending");
+  assert.equal((await request(input, "POST", true)).body.code, "payment_pending");
+  assert.equal(processorCalls.length, 1);
+
+  gatewayTransactions.set(85201, {
+    id: 85201, transaction_details: { type: "charge", terminal_id: "reader-3381", ...payload.transaction_details },
+    amount_details: { amount: 128.75, surcharge: 0 }, status_details: { status: "captured" }
+  });
+  assert.equal((await hook(85201, "succeeded", false)).status, 401);
+  assert.equal(rows("paymentledger").size, 0);
+  assert.equal((await hook(85201)).status, 204);
+  assert.equal((await hook(85201)).status, 204);
+  assert.equal(rows("paymentledger").size, 1);
+  const [ledger] = rows("paymentledger").values();
+  assert.equal(ledger.amount, 125);
+  assert.equal(ledger.surchargeAmount, 3.75);
+  assert.equal(ledger.terminalId, "reader-3381");
+  assert.equal((await reverse({ originalTransactionId: "85201" }, true, "GET")).body.originalSurcharge, 3.75);
+  assert.equal((await request({ staffCharge: "true" }, "GET", true)).body.amount, 0);
+}, "paylynx", "live"));
+
+test("walk-in terminal payments match contacts, deduplicate and leave conflicts for review", () => fixture(async ({
+  rows, put, hook, terminalReview, gatewayTransactions, tenant
+}) => {
+  const transaction = (id, email, phone, terminalId = "reader-3381") => ({
+    id, transaction_details: { type: "charge", terminal_id: terminalId },
+    amount_details: { amount: 20 }, status_details: { status: "settled" },
+    customer: { email }, billing_info: { first_name: "Pat", last_name: "Fixture", phone }
+  });
+  put("customers", { partitionKey: tenant, rowKey: "existing", email: "existing@example.test" });
+  gatewayTransactions.set(90201, transaction(90201, "EXISTING@example.test", ""));
+  gatewayTransactions.set(90202, transaction(90202, "walkin@example.test", "830-555-0100"));
+  gatewayTransactions.set(90203, transaction(90203, "walkin@example.test", "+18305550100"));
+  gatewayTransactions.set(90204, transaction(90204, "existing@example.test", "+18305550100"));
+  gatewayTransactions.set(90205, transaction(90205, "", ""));
+  gatewayTransactions.set(90206, transaction(90206, "another@example.test", "", "reader-elsewhere"));
+  assert.equal((await hook(90201)).status, 204);
+  assert.equal((await hook(90202)).status, 204);
+  assert.equal((await hook(90202)).status, 204);
+  assert.equal((await hook(90203)).status, 204);
+  assert.equal((await hook(90204)).status, 204);
+  assert.equal((await hook(90205)).status, 204);
+  assert.equal((await hook(90206)).status, 204);
+  assert.equal(rows("customers").size, 2);
+  assert.equal(rows("paylynxterminalpayments").size, 5);
+  assert.equal(rows("paymentledger").size, 0);
+  assert.equal(rows("paylynxterminalpayments").get(`${tenant}|live-90201`).customerId, "existing");
+  assert.equal((await terminalReview(null, false)).status, 401);
+  assert.deepEqual((await terminalReview()).body.items.map(item => item.reference).sort(), ["90204", "90205"]);
+  assert.equal((await terminalReview({ id: "live-90205", customerId: "existing" })).status, 200);
+  assert.equal((await terminalReview()).body.items.length, 1);
+}, "paylynx", "live"));

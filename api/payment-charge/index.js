@@ -1,6 +1,7 @@
 const https = require("https");
 const { randomUUID } = require("node:crypto");
-const { gatewayConfig, invoiceCardSurchargeBasisPoints, chargeNonce, invoiceCheckoutProvider } = require("../_shared/paylynx");
+const { gatewayConfig, invoiceCardSurchargeBasisPoints, chargeNonce, chargeTerminal,
+  readTransaction, invoiceCheckoutProvider } = require("../_shared/paylynx");
 const { acquireInvoicePaymentLock } = require("../_shared/invoice-payment-lock");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId } = require("../_shared/tenant");
@@ -430,7 +431,12 @@ module.exports = async function (context, req) {
   const publicToken = portalTokenFromHeader(req.headers) || asString(input?.publicToken);
   const portalLink = isPortalToken(publicToken);
   const staffCharge = input?.staffCharge === true || (method === "GET" && input?.staffCharge === "true");
+  const terminalCharge = method === "POST" && body.channel === "terminal";
   const requestedAmount = sanitizeAmount(body.amount);
+  if (terminalCharge && !staffCharge) {
+    context.res = json(403, { ok: false, error: "A staff session is required to use the card reader." });
+    return;
+  }
   if (!invoiceId) {
     context.res = json(400, { ok: false, error: "invoiceId is required." });
     return;
@@ -510,7 +516,7 @@ module.exports = async function (context, req) {
     const billingZip = asString(body.billingZip).slice(0, 10);
     const cardNumber = onlyDigits(body.cardNumber);
     const cardCode = onlyDigits(body.cardCode);
-    if (method === "POST") {
+    if (method === "POST" && !terminalCharge) {
       if (!expiryMonth || !expiryYear) {
         context.res = json(400, { ok: false, error: "Valid expiration month/year are required." });
         return;
@@ -534,6 +540,10 @@ module.exports = async function (context, req) {
       context.res = json(503, { ok: false, error: "PayLynx checkout is unavailable. Contact the shop." });
       return;
     }
+    if (terminalCharge && !paylynx?.terminal) {
+      context.res = json(503, { ok: false, error: "A PayLynx card reader is unavailable in this workspace." });
+      return;
+    }
     if (method === "GET") {
       const attempt = invoiceBalance(invoice) > 0
         ? await getEntityIfExists(await getTableClient(ATTEMPTS_TABLE), tenantId, paymentAttemptKey(invoiceId, invoice))
@@ -551,6 +561,7 @@ module.exports = async function (context, req) {
         paidAmount: invoicePreviouslyPaid(invoice), returnCreditAmount: Number(invoice.returnCreditAmount || 0)
       } : {};
       context.res = json(200, { ok: true, tokenizationKey: paylynx.tokenizationKey, mode: paylynx.mode, ...snapshot,
+        ...(staffCharge && paylynx.terminal ? { terminalName: paylynx.terminal.name } : {}),
         ...(surchargeBasisPoints ? { surchargeBasisPoints } : {}),
         ...(paymentPending ? { paymentPending: true } : {}) });
       return;
@@ -586,6 +597,7 @@ module.exports = async function (context, req) {
     let endpoint;
     let mode = "test";
     let surchargeCents;
+    let surchargeBasisPoints = 0;
     if (paylynx) {
       mode = paylynx.mode;
       const rate = await invoiceCardSurchargeBasisPoints(paylynx);
@@ -594,7 +606,8 @@ module.exports = async function (context, req) {
         return;
       }
       const approval = body.surchargeApproval;
-      if (rate || approval !== undefined) {
+      surchargeBasisPoints = rate;
+      if (!terminalCharge && (rate || approval !== undefined)) {
         const expectedFee = Math.round(Math.round(amount * 100) * rate / 10000);
         if (approval?.basisPoints !== rate || approval?.mode !== mode ||
             !["C", "D"].includes(approval?.binType) || (approval.binType === "D" && approval.feeCents !== 0) ||
@@ -627,10 +640,31 @@ module.exports = async function (context, req) {
         invoiceDataJson, amount: invoice.amount, paidAmount, returnCreditAmount, invoiceNumber, customerId, customerName,
         customerEmail, businessName, vehicle, dueDate, snapshotPaymentProvider: provider }, "Merge");
     }
+    const payment = {
+      mode,
+      ...(staffCharge ? { actor: { email: actor.email } } : {}),
+      invoiceId,
+      invoiceNumber,
+      jobNumber: asString(invoiceData.jobNumber),
+      customerId: asString(invoiceData.customerId),
+      customerName: asString(invoice.customerName),
+      customerEmail: asString(invoice.customerEmail),
+      vehicle: asString(invoice.vehicle),
+      businessName: asString(invoice.businessName),
+      billingPlan: invoiceData.billingPlan,
+      lineItems: Array.isArray(invoiceData.lineItems) ? invoiceData.lineItems : [],
+      paymentAmount: amount,
+      paidAmount: Math.round((paid + amount) * 100) / 100,
+      paymentKind: (invoiceData.billingPlan === "parts-then-labor" ? invoiceData.lineItems?.some(line => line?.type === "labor") : paid > 0) ? "final" : "initial",
+      paymentProvider: provider
+    };
+    const terminalOrderNumber = terminalCharge ? `pf-term-${attemptKey}-${randomUUID()}` : "";
     try {
       await attempts.createEntity({
         partitionKey: tenantId, rowKey: attemptKey, invoiceId, state: "processing",
-        amount, ...(surchargeCents !== undefined ? { surchargeCents } : {}), createdAt: new Date().toISOString()
+        amount, ...(surchargeCents !== undefined ? { surchargeCents } : {}),
+        ...(terminalOrderNumber ? { terminalOrderNumber, terminalId: paylynx.terminal.id, surchargeBasisPoints,
+          paymentJson: JSON.stringify(payment) } : {}), createdAt: new Date().toISOString()
       });
     } catch (error) {
       if (error.statusCode !== 409) throw error;
@@ -643,12 +677,15 @@ module.exports = async function (context, req) {
     pendingActivity = () => recordPaymentActivity(context, tenantId, invoiceId, activityKey, "payment-pending", amount, actor,
       "The processor did not confirm the result. Verify the payment before retrying.");
     chargeAttempted = true;
-    const outcome = paylynx
+    const outcome = terminalCharge
+      ? await sendTerminalPayment(paylynx, { amount, invoiceNumber, terminalOrderNumber, surchargeBasisPoints })
+      : paylynx
       ? await chargeNonce(paylynx, details)
       : await chargeAuthorizeNet(endpoint, credentials, details);
     if (outcome.state === "declined") {
       await attempts.deleteEntity(tenantId, attemptKey);
-      const message = outcome.reason === "permission" && !staffCharge ? "Card checkout is unavailable. Contact the shop." : chargeErrors[outcome.reason];
+      const message = outcome.reason === "permission" && terminalCharge ? "PayLynx rejected access to the card reader."
+        : outcome.reason === "permission" && !staffCharge ? "Card checkout is unavailable. Contact the shop." : chargeErrors[outcome.reason];
       await recordPaymentActivity(context, tenantId, invoiceId, activityKey, "payment-error", amount, actor,
         chargeErrors[outcome.reason] || chargeErrors.declined);
       pendingActivity = null;
@@ -667,30 +704,7 @@ module.exports = async function (context, req) {
       return;
     }
 
-    const payment = {
-      mode,
-      ...(staffCharge ? { actor: { email: actor.email } } : {}),
-      invoiceId,
-      invoiceNumber,
-      jobNumber: asString(invoiceData.jobNumber),
-      customerId: asString(invoiceData.customerId),
-      customerName: asString(invoice.customerName),
-      customerEmail: asString(invoice.customerEmail),
-      vehicle: asString(invoice.vehicle),
-      businessName: asString(invoice.businessName),
-      billingPlan: invoiceData.billingPlan,
-      lineItems: Array.isArray(invoiceData.lineItems) ? invoiceData.lineItems : [],
-      paymentAmount: amount,
-      ...(surchargeCents > 0 ? {
-        surchargeAmount: surchargeCents / 100,
-        chargedAmount: (Math.round(amount * 100) + surchargeCents) / 100
-      } : {}),
-      paidAmount: Math.round((paid + amount) * 100) / 100,
-      paymentKind: (invoiceData.billingPlan === "parts-then-labor" ? invoiceData.lineItems?.some(line => line?.type === "labor") : paid > 0) ? "final" : "initial",
-      paymentProvider: provider,
-      paymentTransactionId: outcome.transactionId,
-      paymentAccountNumber: outcome.accountNumber
-    };
+    applyChargeOutcome(payment, outcome, terminalCharge ? outcome.surchargeCents : surchargeCents);
     await attempts.upsertEntity({ partitionKey: tenantId, rowKey: attemptKey, state: "confirmed",
       paymentJson: JSON.stringify(payment) }, "Merge");
     pendingActivity = null;
@@ -708,6 +722,97 @@ module.exports = async function (context, req) {
     if (releasePaymentLock) await releasePaymentLock();
   }
 };
+
+function applyChargeOutcome(payment, outcome, surchargeCents) {
+  payment.paymentTransactionId = outcome.transactionId;
+  payment.paymentAccountNumber = outcome.accountNumber;
+  if (outcome.terminalId) payment.terminalId = outcome.terminalId;
+  if (surchargeCents > 0) {
+    payment.surchargeAmount = surchargeCents / 100;
+    payment.chargedAmount = (Math.round(payment.paymentAmount * 100) + surchargeCents) / 100;
+  }
+}
+
+function terminalOutcome(transaction, { amount, invoiceNumber, terminalOrderNumber, surchargeBasisPoints }, terminalId) {
+  const details = transaction?.transaction_details;
+  if (details?.type !== "charge" || details.terminal_id !== terminalId ||
+      details.order_number !== terminalOrderNumber || (details.invoice_number && details.invoice_number !== invoiceNumber) ||
+      !["captured", "settled"].includes(transaction.status_details?.status)) return null;
+  const amountCents = Math.round(amount * 100);
+  const gross = Math.round(transaction.amount_details?.amount * 100);
+  const fee = gross - amountCents;
+  const allowedFee = Math.round(amountCents * surchargeBasisPoints / 10000);
+  const reportedFee = transaction.amount_details?.surcharge ?? 0;
+  if (transaction.amount_details?.tip > 0 || (fee !== 0 && fee !== allowedFee) ||
+      (reportedFee !== 0 && reportedFee !== fee / 100) ||
+      (fee > 0 && transaction.card_details?.bin_details?.type === "D")) return null;
+  const last4 = transaction.card_details?.last4;
+  return { state: "confirmed", transactionId: String(transaction.id), terminalId, surchargeCents: fee,
+    accountNumber: /^\d{4}$/.test(last4) ? last4 : "" };
+}
+
+async function sendTerminalPayment(config, details) {
+  const result = await chargeTerminal(config, { ...details, orderNumber: details.terminalOrderNumber });
+  if (result.reason) return { state: "declined", reason: result.reason };
+  if (!result.reference) return { state: "pending" };
+  const transaction = await readTransaction(config, result.reference, 4_000).catch(() => null);
+  return terminalOutcome(transaction, details, config.terminal.id) ||
+    { state: "pending", transactionId: String(result.reference) };
+}
+
+async function reconcileTerminalInvoice(context, tenantId, mode, transaction) {
+  const orderNumber = transaction.transaction_details?.order_number;
+  const attemptKey = /^pf-term-([a-f0-9]{64})-[a-f0-9-]{36}$/.exec(orderNumber)?.[1];
+  if (!attemptKey) return false;
+  const attempts = await getTableClient(ATTEMPTS_TABLE);
+  const initial = await getEntityIfExists(attempts, tenantId, attemptKey);
+  if (initial?.terminalOrderNumber !== orderNumber) {
+    if (transaction.status_details?.status === "declined") return true;
+    throw new Error("Unknown terminal invoice attempt.");
+  }
+  const release = await acquireInvoicePaymentLock(attempts, tenantId, initial.invoiceId);
+  if (!release) throw new Error("Terminal invoice is still locked.");
+  try {
+    const attempt = await getEntityIfExists(attempts, tenantId, attemptKey);
+    if (!attempt || attempt.terminalOrderNumber !== orderNumber) return true;
+    const payment = asObject(parseValue(attempt.paymentJson));
+    const details = transaction.transaction_details;
+    if (payment.mode !== mode || attempt.terminalId !== details.terminal_id) throw new Error("Terminal invoice mismatch.");
+    if (attempt.gatewayTransactionId && attempt.gatewayTransactionId !== String(transaction.id)) {
+      throw new Error("Terminal transaction reference mismatch.");
+    }
+    if (attempt.state !== "confirmed" && transaction.status_details?.status === "declined") {
+      await attempts.deleteEntity(tenantId, attemptKey);
+      return true;
+    }
+    const outcome = terminalOutcome(transaction, { ...attempt, invoiceNumber: payment.invoiceNumber }, attempt.terminalId);
+    if (!outcome) throw new Error("Terminal charge needs verification.");
+    const invoice = await getEntityIfExists(await getTableClient(INVOICES_TABLE), tenantId, payment.invoiceId);
+    const paid = invoicePreviouslyPaid(invoice || {});
+    if (attempt.state === "confirmed") {
+      if (payment.paymentTransactionId !== outcome.transactionId) throw new Error("Terminal invoice was already paid.");
+      if (invoice?.paymentTransactionId === outcome.transactionId || paid >= payment.paidAmount) return true;
+    }
+    const row = await getEntityIfExists(await getTableClient("servicedocuments"), tenantId, payment.invoiceId);
+    const document = asObject(parseValue(row?.documentJson));
+    const snapshot = savedInvoiceSnapshot(document, invoice || {});
+    if (!row || row.deleted || document.documentType !== "invoice" ||
+        ["canceled", "expired", "declined"].includes(document.stage) || invoice?.pendingReversal ||
+        paymentAttemptKey(payment.invoiceId, snapshot) !== attemptKey ||
+        invoiceBalance(snapshot) !== payment.paymentAmount || paid >= payment.paidAmount) {
+      throw new Error("Terminal invoice balance changed.");
+    }
+    applyChargeOutcome(payment, outcome, outcome.surchargeCents);
+    await attempts.upsertEntity({ partitionKey: tenantId, rowKey: attemptKey, state: "confirmed",
+      paymentJson: JSON.stringify(payment) }, "Merge");
+    await finishConfirmedPayment(context, attempts, tenantId, attemptKey, payment, paid, "");
+    return true;
+  } finally {
+    await release();
+  }
+}
+
+module.exports.reconcileTerminalInvoice = reconcileTerminalInvoice;
 
 async function finishConfirmedPayment(context, attempts, tenantId, attemptKey, payment, previouslyPaid, publicToken) {
   if (previouslyPaid <= payment.paidAmount) await recordInvoicePayment(tenantId, payment);

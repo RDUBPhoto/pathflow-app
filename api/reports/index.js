@@ -1,4 +1,5 @@
 const { makeShopCalendar, normalizeScheduleSettings, workClock } = require("../_shared/shop-hours");
+const { reportingStartFor, reportingBoundary } = require("../_shared/reporting-start");
 const { salesPeriods } = require("../_shared/sales-periods");
 const { listDocuments } = require("../service-documents");
 const { resolveStaff } = require("../_shared/staff-access");
@@ -977,19 +978,19 @@ async function seedDemoReportData(tenantId) {
   };
 }
 
-function safeDate(entity) {
-  const explicitCreated = parseDate(entity.createdAt);
+function safeDate(entity, readDate) {
+  const explicitCreated = readDate(entity.createdAt);
   if (explicitCreated) return explicitCreated;
-  const explicitUpdated = parseDate(entity.updatedAt);
+  const explicitUpdated = readDate(entity.updatedAt);
   if (explicitUpdated) return explicitUpdated;
-  const timestamp = parseDate(entity.timestamp);
+  const timestamp = readDate(entity.timestamp);
   if (timestamp) return timestamp;
   return null;
 }
 
-function normalizeEvent(entity, laneById) {
+function normalizeEvent(entity, laneById, readDate) {
   const type = asString(entity.type).toLowerCase();
-  const eventAt = parseDate(entity.at) || safeDate(entity);
+  const eventAt = readDate(entity.at) || safeDate(entity, readDate);
   const fromLaneId = asString(entity.fromLaneId);
   const toLaneId = asString(entity.toLaneId || entity.laneId);
   const fromLaneName = laneById.get(fromLaneId) || "";
@@ -1006,13 +1007,13 @@ function normalizeEvent(entity, laneById) {
   };
 }
 
-function normalizePurchaseOrder(entity) {
+function normalizePurchaseOrder(entity, readDate) {
   const subtotal = firstMoney(entity, ["subtotal", "total", "amount", "lineTotal"]);
   const status = asString(entity.status).toLowerCase() || "draft";
-  const activityDate = parseDate(entity.receivedAt)
-    || parseDate(entity.submittedAt)
-    || parseDate(entity.updatedAt)
-    || parseDate(entity.createdAt);
+  const activityDate = readDate(entity.receivedAt)
+    || readDate(entity.submittedAt)
+    || readDate(entity.updatedAt)
+    || readDate(entity.createdAt);
   return {
     id: asString(entity.rowKey),
     status,
@@ -1021,16 +1022,16 @@ function normalizePurchaseOrder(entity) {
   };
 }
 
-function normalizeInventoryNeed(entity) {
+function normalizeInventoryNeed(entity, readDate) {
   return {
     id: asString(entity.rowKey),
     customerId: asString(entity.customerId),
-    scheduleStart: parseDate(entity.scheduleStart),
+    scheduleStart: readDate(entity.scheduleStart),
     qty: Math.max(1, Math.floor(asNumber(entity.qty, 1))),
     sku: asString(entity.sku),
     status: asString(entity.status).toLowerCase() || "needs-order",
-    createdAt: parseDate(entity.createdAt) || safeDate(entity),
-    updatedAt: parseDate(entity.updatedAt) || safeDate(entity)
+    createdAt: safeDate(entity, readDate),
+    updatedAt: readDate(entity.updatedAt) || safeDate(entity, readDate)
   };
 }
 
@@ -1054,25 +1055,36 @@ function normalizeSchedule(entity, calendar) {
   };
 }
 
-function buildWindow(req) {
+function buildWindow(req, boundary) {
   const now = new Date();
-  const defaultFrom = firstOfMonth(now);
-  const defaultTo = now;
+  const today = boundary ? parseDate(boundary.calendar.dayKey(now.getTime())) : now;
 
   const rawFrom = asString(req && req.query && req.query.from);
   const rawTo = asString(req && req.query && req.query.to);
   const parsedFrom = parseDate(rawFrom);
   const parsedTo = parseDate(rawTo);
-  const from = parsedFrom ? startOfDay(parsedFrom) : defaultFrom;
-  const to = parsedTo ? endOfDay(parsedTo) : defaultTo;
+  let periodStart = isoDate(parsedFrom || firstOfMonth(today));
+  const periodEnd = isoDate(parsedTo || today);
+  if (boundary && periodStart < boundary.start) periodStart = boundary.start;
+  const from = boundary ? boundary.midnight(periodStart) : parseDate(periodStart);
+  const to = !parsedTo ? now : boundary
+    ? boundary.calendar.parseAppointment(periodEnd + "T23:59:59.999")
+    : endOfDay(parsedTo);
   const monthsBack = clamp(Math.floor(asNumber(req && req.query && req.query.monthsBack, 12)), 1, 36);
   const futureDays = clamp(Math.floor(asNumber(req && req.query && req.query.futureDays, 90)), 1, 365);
   const forecastMonths = clamp(Math.floor(asNumber(req && req.query && req.query.forecastMonths, 6)), 1, 24);
   const openingCash = Number(asNumber(req && req.query && req.query.openingCash, 0).toFixed(2));
-  const futureEnd = endOfDay(addDays(now, futureDays));
+  const futureEnd = boundary
+    ? boundary.calendar.parseAppointment(isoDate(addDays(today, futureDays)) + "T23:59:59.999")
+    : endOfDay(addDays(now, futureDays));
 
   return {
     now,
+    today,
+    boundary,
+    periodStart,
+    periodEnd,
+    activityMonth: boundary ? boundary.calendar.appointmentMonth : monthKey,
     from,
     to,
     monthsBack,
@@ -1083,7 +1095,9 @@ function buildWindow(req) {
   };
 }
 
-function buildModel(raw, scheduleSettings) {
+function buildModel(raw, scheduleSettings, boundary) {
+  const readDate = boundary ? boundary.readDate : parseDate;
+  if (boundary) raw = boundary.selectActivity(raw);
   const lanes = raw.lanes.map(entity => ({
     id: asString(entity.rowKey),
     name: asString(entity.name),
@@ -1109,7 +1123,7 @@ function buildModel(raw, scheduleSettings) {
     id: asString(entity.rowKey),
     name: asString(entity.name) || `${asString(entity.firstName)} ${asString(entity.lastName)}`.trim(),
     email: asString(entity.email),
-    createdAt: parseDate(entity.createdAt) || safeDate(entity)
+    createdAt: safeDate(entity, readDate)
   }));
   const customerById = new Map(customers.map(item => [item.id, item]));
 
@@ -1133,17 +1147,17 @@ function buildModel(raw, scheduleSettings) {
       else source = "manual";
     }
 
-    const createdAt = parseDate(entity.createdAt) || safeDate(entity);
-    const updatedAt = parseDate(entity.updatedAt) || createdAt;
-    const closedAt = parseDate(entity.closedAt)
-      || parseDate(entity.invoiceDate)
-      || parseDate(entity.paidAt)
+    const createdAt = safeDate(entity, readDate);
+    const updatedAt = readDate(entity.updatedAt) || createdAt;
+    const closedAt = readDate(entity.closedAt)
+      || readDate(entity.invoiceDate)
+      || readDate(entity.paidAt)
       || updatedAt
       || createdAt;
-    const expectedDate = parseDate(entity.expectedDate)
-      || parseDate(entity.scheduledFor)
-      || parseDate(entity.startDate)
-      || parseDate(entity.targetDate)
+    const expectedDate = readDate(entity.expectedDate)
+      || readDate(entity.scheduledFor)
+      || readDate(entity.startDate)
+      || readDate(entity.targetDate)
       || updatedAt
       || createdAt;
 
@@ -1176,9 +1190,9 @@ function buildModel(raw, scheduleSettings) {
       "value"
     ]);
 
-    const dueAt = parseDate(entity.invoiceDueAt)
-      || parseDate(entity.dueAt)
-      || parseDate(entity.paymentDueAt)
+    const dueAt = readDate(entity.invoiceDueAt)
+      || readDate(entity.dueAt)
+      || readDate(entity.paymentDueAt)
       || (closedAt ? addDays(closedAt, 30) : null);
     const paidAmount = firstMoney(entity, ["paidAmount", "amountPaid", "paymentAmount"]);
     const explicitBalance = firstMoney(entity, ["balanceDue", "outstandingAmount", "amountDue"]);
@@ -1205,21 +1219,21 @@ function buildModel(raw, scheduleSettings) {
       expectedAmount,
       paidAmount,
       outstandingAmount,
-      checkedInAt: parseDate(entity.checkedInAt),
-      completedAt: parseDate(entity.completedAt),
-      pausedAt: parseDate(entity.pausedAt),
-      lastWorkResumedAt: parseDate(entity.lastWorkResumedAt),
+      checkedInAt: readDate(entity.checkedInAt),
+      completedAt: readDate(entity.completedAt),
+      pausedAt: readDate(entity.pausedAt),
+      lastWorkResumedAt: readDate(entity.lastWorkResumedAt),
       isPaused: asBool(entity.isPaused),
       workDurationMs: Math.max(0, asNumber(entity.workDurationMs, 0)),
       workClockVersion: Number(entity.workClockVersion || 0)
     };
   });
 
-  const events = raw.events.map(entity => normalizeEvent(entity, laneById));
-  const purchaseOrders = raw.purchaseOrders.map(normalizePurchaseOrder);
-  const calendar = makeShopCalendar(scheduleSettings);
+  const events = raw.events.map(entity => normalizeEvent(entity, laneById, readDate));
+  const purchaseOrders = raw.purchaseOrders.map(entity => normalizePurchaseOrder(entity, readDate));
+  const calendar = boundary?.calendar || makeShopCalendar(scheduleSettings);
   const schedules = raw.schedule.map(entity => normalizeSchedule(entity, calendar));
-  const inventoryNeeds = raw.inventoryNeeds.map(normalizeInventoryNeed);
+  const inventoryNeeds = raw.inventoryNeeds.map(entity => normalizeInventoryNeed(entity, readDate));
   const inventoryItems = raw.inventoryItems.map(normalizeInventoryItem);
 
   const communications = [];
@@ -1227,14 +1241,14 @@ function buildModel(raw, scheduleSettings) {
     communications.push({
       channel: "email",
       direction: asString(entity.direction).toLowerCase() === "inbound" ? "inbound" : "outbound",
-      createdAt: parseDate(entity.createdAt) || safeDate(entity)
+      createdAt: safeDate(entity, readDate)
     });
   }
   for (const entity of raw.smsMessages) {
     communications.push({
       channel: "sms",
       direction: asString(entity.direction).toLowerCase() === "inbound" ? "inbound" : "outbound",
-      createdAt: parseDate(entity.createdAt) || safeDate(entity)
+      createdAt: safeDate(entity, readDate)
     });
   }
 
@@ -1255,14 +1269,14 @@ function buildModel(raw, scheduleSettings) {
 function monthRowsFromWindow(window) {
   const months = [];
   const monthsMap = new Map();
-  const base = firstOfMonth(window.now);
+  const base = firstOfMonth(window.today);
   for (let i = 0; i < window.forecastMonths; i++) {
     const start = new Date(base.getFullYear(), base.getMonth() + i, 1, 0, 0, 0, 0);
     const end = endOfDay(new Date(start.getFullYear(), start.getMonth() + 1, 0));
     const key = monthKey(start);
     const row = {
       period_key: key,
-      period_start: isoDate(start),
+      period_start: window.boundary && isoDate(start) < window.boundary.start ? window.boundary.start : isoDate(start),
       period_end: isoDate(end)
     };
     months.push(row);
@@ -1374,7 +1388,7 @@ function buildProductionForecast(model, window) {
     if (!["lead", "quote", "scheduled", "inprogress"].includes(item.stage)) continue;
     const target = item.expectedDate || item.updatedAt || item.createdAt;
     if (!target) continue;
-    const key = monthKey(target);
+    const key = window.activityMonth(target);
     const month = monthsMap.get(key);
     if (!month) continue;
     if (item.stage === "scheduled" && item.customerId && scheduledCustomerMonths.has(`${item.customerId}:${key}`)) {
@@ -1389,7 +1403,7 @@ function buildProductionForecast(model, window) {
   for (const po of model.purchaseOrders) {
     const poDate = po.activityDate;
     if (!poDate) continue;
-    const key = monthKey(poDate);
+    const key = window.activityMonth(poDate);
     const month = monthsMap.get(key);
     if (!month) continue;
     if (po.status === "draft" || po.status === "ordered") {
@@ -1401,7 +1415,7 @@ function buildProductionForecast(model, window) {
     if (need.status !== "needs-order" && need.status !== "po-draft") continue;
     const needDate = need.scheduleStart || need.updatedAt || need.createdAt;
     if (!needDate) continue;
-    const key = monthKey(needDate);
+    const key = window.activityMonth(needDate);
     const month = monthsMap.get(key);
     if (!month) continue;
     const needCost = estimateNeedCost(need, inventoryBySku, metrics.avgPoSpend / 4 || 60);
@@ -1450,7 +1464,7 @@ function buildCashflowForecast(model, window, productionForecast) {
     for (const item of model.workItems) {
       if (item.stage !== "invoiced" || item.outstandingAmount <= 0) continue;
       const dueDate = item.dueAt || item.closedAt || item.updatedAt || item.createdAt;
-      if (!dueDate || monthKey(dueDate) !== month.period_key) continue;
+      if (!dueDate || window.activityMonth(dueDate) !== month.period_key) continue;
       invoiceCollectionsDue += item.outstandingAmount;
     }
 
@@ -1554,8 +1568,8 @@ function buildOverview(model, window) {
 
   return [{
     report_generated_at: new Date().toISOString(),
-    period_start: isoDate(from),
-    period_end: isoDate(to),
+    period_start: window.periodStart,
+    period_end: window.periodEnd,
     total_customers: model.customers.length,
     leads_created: leadsPeriod.length,
     quotes_created: quotesPeriod.length,
@@ -1605,7 +1619,8 @@ function buildFunnel(model) {
 }
 
 function buildSalesTrend(model, window) {
-  const { to, monthsBack } = window;
+  const { monthsBack, boundary } = window;
+  const to = parseDate(window.periodEnd);
   const startMonth = firstOfMonth(new Date(to.getFullYear(), to.getMonth() - (monthsBack - 1), 1));
   const monthRows = [];
   const monthMap = new Map();
@@ -1614,10 +1629,11 @@ function buildSalesTrend(model, window) {
     const cursor = new Date(startMonth.getFullYear(), startMonth.getMonth() + i, 1, 0, 0, 0, 0);
     const periodStart = firstOfMonth(cursor);
     const periodEnd = endOfDay(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0));
+    if (boundary && isoDate(periodEnd) < boundary.start) continue;
     const key = monthKey(periodStart);
     const row = {
       period_key: key,
-      period_start: isoDate(periodStart),
+      period_start: boundary && isoDate(periodStart) < boundary.start ? boundary.start : isoDate(periodStart),
       period_end: isoDate(periodEnd),
       leads_count: 0,
       quote_count: 0,
@@ -1634,12 +1650,12 @@ function buildSalesTrend(model, window) {
 
   for (const item of model.workItems) {
     if (item.stage === "lead" && item.createdAt) {
-      const key = monthKey(item.createdAt);
+      const key = window.activityMonth(item.createdAt);
       const row = monthMap.get(key);
       if (row) row.leads_count += 1;
     }
     if (item.stage === "quote" && item.createdAt) {
-      const key = monthKey(item.createdAt);
+      const key = window.activityMonth(item.createdAt);
       const row = monthMap.get(key);
       if (row) {
         row.quote_count += 1;
@@ -1647,7 +1663,7 @@ function buildSalesTrend(model, window) {
       }
     }
     if ((item.stage === "invoiced" || item.stage === "completed") && item.closedAt) {
-      const key = monthKey(item.closedAt);
+      const key = window.activityMonth(item.closedAt);
       const row = monthMap.get(key);
       if (row) {
         row.invoice_count += 1;
@@ -1659,7 +1675,7 @@ function buildSalesTrend(model, window) {
   for (const po of model.purchaseOrders) {
     if (!po.activityDate) continue;
     if (po.status !== "received" && po.status !== "ordered") continue;
-    const key = monthKey(po.activityDate);
+    const key = window.activityMonth(po.activityDate);
     const row = monthMap.get(key);
     if (row) row.cogs_amount += po.subtotal;
   }
@@ -1692,7 +1708,9 @@ function buildInvoiceAging(model, window) {
     if (item.outstandingAmount <= 0) continue;
     const dueAt = item.dueAt || item.closedAt || item.updatedAt || item.createdAt;
     if (!dueAt) continue;
-    const ageDays = Math.floor((startOfDay(now).getTime() - startOfDay(dueAt).getTime()) / DAY_MS);
+    const ageDays = window.boundary
+      ? (Date.parse(isoDate(window.today)) - Date.parse(window.boundary.calendar.dayKey(dueAt.getTime()))) / DAY_MS
+      : Math.floor((startOfDay(now).getTime() - startOfDay(dueAt).getTime()) / DAY_MS);
     const bucket = buckets.find(row => ageDays >= row.min && ageDays <= row.max) || buckets[buckets.length - 1];
     bucket.count += 1;
     bucket.outstanding += item.outstandingAmount;
@@ -1793,8 +1811,12 @@ function buildPayload(model, window) {
   return {
     generatedAt: new Date().toISOString(),
     filters: {
-      periodStart: isoDate(window.from),
-      periodEnd: isoDate(window.to),
+      periodStart: window.periodStart,
+      periodEnd: window.periodEnd,
+      ...(window.boundary && {
+        reportingStart: window.boundary.start,
+        reportingTimeZone: window.boundary.timeZone
+      }),
       monthsBack: window.monthsBack,
       futureDays: window.futureDays,
       forecastMonths: window.forecastMonths,
@@ -1941,7 +1963,14 @@ module.exports = async function (context, req) {
       return;
     }
 
-    const window = buildWindow(req);
+    const reportingStart = reportingStartFor(tenantId);
+    const scheduleSettings = await readScheduleSettings(tenantId);
+    const boundary = reportingStart ? reportingBoundary(reportingStart, scheduleSettings) : null;
+    const window = buildWindow(req, boundary);
+    if (boundary && window.periodEnd < reportingStart) {
+      context.res = json(400, { error: "Reporting starts on " + reportingStart + "." });
+      return;
+    }
 
     const [
       lanesClient,
@@ -1991,8 +2020,6 @@ module.exports = async function (context, req) {
       listPartition(inventoryItemsClient, tenantId)
     ]);
 
-    const scheduleSettings = await readScheduleSettings(tenantId);
-
     const model = buildModel({
       lanes,
       workItems,
@@ -2004,7 +2031,7 @@ module.exports = async function (context, req) {
       schedule,
       inventoryNeeds,
       inventoryItems
-    }, scheduleSettings);
+    }, scheduleSettings, boundary);
 
     const payload = buildPayload(model, window);
     const staff = await resolveStaff(req, await getTableClient("useraccess"), tenantId);
@@ -2014,7 +2041,7 @@ module.exports = async function (context, req) {
         getTableClient("paymentledger").then(client => listPartition(client, tenantId))
       ]);
       payload.tables.salesPeriods = salesPeriods(documents.map(row => row.document), payments,
-        isoDate(window.from), isoDate(window.to), scheduleSettings.timeZone);
+        window.periodStart, window.periodEnd, scheduleSettings.timeZone);
     }
     const scoped = responseByScope(scope, payload);
     if (!scoped) {

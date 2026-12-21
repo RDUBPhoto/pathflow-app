@@ -142,6 +142,8 @@ export type ReportsResponse = {
   filters: {
     periodStart: string;
     periodEnd: string;
+    reportingStart?: string;
+    reportingTimeZone?: string;
     monthsBack: number;
     futureDays: number;
     forecastMonths: number;

@@ -176,11 +176,28 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   private economicsSourcesLoadToken = 0;
 
   readonly kpi = computed<ReportsKpiRow | null>(() => this.data()?.tables?.kpiSummary?.[0] || null);
+  private readonly shopDayFormatter = computed(() => {
+    const timeZone = this.data()?.filters.reportingTimeZone;
+    return timeZone ? new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+    }) : null;
+  });
+  private readonly reportingDocuments = computed(() => {
+    const start = this.data()?.filters.reportingStart;
+    const documents = this.invoicesData.invoiceDetails();
+    return start ? documents.filter(row => this.shopDay(row.issueDate || row.createdAt) >= start) : documents;
+  });
+  private readonly reportingWorkItems = computed(() => {
+    const start = this.data()?.filters.reportingStart;
+    return start ? this.workItems().filter(item => this.shopDay(item.createdAt) >= start
+      && (!item.checkedInAt || this.shopDay(item.checkedInAt) >= start)
+      && (!item.completedAt || this.shopDay(item.completedAt) >= start)) : this.workItems();
+  });
   readonly localInvoices = computed(() =>
-    this.invoicesData.invoiceDetails().filter(item => item.documentType === 'invoice')
+    this.reportingDocuments().filter(item => item.documentType === 'invoice')
   );
   readonly localQuotes = computed(() =>
-    this.invoicesData.invoiceDetails().filter(item => item.documentType === 'quote')
+    this.reportingDocuments().filter(item => item.documentType === 'quote')
   );
   readonly soldInvoicesInPeriod = computed(() => {
     if (this.reportSoldInvoiceCount() <= 0 && this.reportSoldRevenue() <= 0) {
@@ -388,7 +405,7 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
         invoiceNumber: String(invoice.invoiceNumber || ''),
         customerName: String(invoice.customerName || '').trim() || 'Customer',
         soldDateIso: soldDate?.toISOString() || '',
-        soldDateLabel: soldDate ? soldDate.toLocaleDateString() : '-',
+        soldDateLabel: soldDate ? this.formatDate(this.shopDay(invoice.issueDate || invoice.createdAt)) : '-',
         partSold: this.roundAmount(partSold),
         partCost: this.roundAmount(partCost),
         laborSold: this.roundAmount(laborSold),
@@ -747,6 +764,11 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   refresh(): void {
     const from = this.normalizeDateInput(this.periodStart());
     const to = this.normalizeDateInput(this.periodEnd());
+    const start = this.data()?.filters.reportingStart;
+    if (start && to && to < start) {
+      this.error.set(`Reporting starts on ${this.formatDate(start)}. Choose a later end date.`);
+      return;
+    }
     if (from && to && Date.parse(from) > Date.parse(to)) {
       this.error.set('Start date must be on or before end date.');
       return;
@@ -763,7 +785,7 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
     }).subscribe({
       next: res => {
         this.data.set(res);
-        if (!from) this.periodStart.set(this.normalizeDateInput(res?.filters?.periodStart));
+        if (!from || res.filters.reportingStart) this.periodStart.set(this.normalizeDateInput(res?.filters?.periodStart));
         if (!to) this.periodEnd.set(this.normalizeDateInput(res?.filters?.periodEnd));
         this.trendPage.set(1);
         this.productionForecastPage.set(1);
@@ -1103,7 +1125,7 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   }
 
   private matchWorkItemForInvoice(invoice: InvoiceDetail, soldDate: Date | null): WorkItem | null {
-    const allItems = this.workItems();
+    const allItems = this.reportingWorkItems();
     if (!allItems.length) return null;
 
     const customerId = this.normalizeKey(invoice.customerId);
@@ -1184,7 +1206,9 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   formatDate(value: string): string {
     const ts = Date.parse(value);
     if (!Number.isFinite(ts)) return value;
-    return new Date(ts).toLocaleDateString();
+    return /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? new Date(ts).toLocaleDateString(undefined, { timeZone: 'UTC' })
+      : new Date(ts).toLocaleDateString();
   }
 
   formatDateTime(value: string): string {
@@ -1265,7 +1289,19 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
     return totalMs;
   }
 
+  private shopDay(value: string | null | undefined): string {
+    const text = (value || '').trim();
+    if (!text || /^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+    const date = this.parseAsDate(text);
+    if (!date) return '';
+    const formatter = this.shopDayFormatter();
+    return formatter ? formatter.format(date) : date.toISOString().slice(0, 10);
+  }
+
   private invoiceDate(invoice: { issueDate?: string; createdAt?: string }): Date | null {
+    if (this.data()?.filters.reportingStart) {
+      return this.parseAsDate(this.shopDay(invoice.issueDate || invoice.createdAt));
+    }
     const issue = this.parseAsDate(invoice.issueDate || null);
     if (issue) return issue;
     return this.parseAsDate(invoice.createdAt || null);

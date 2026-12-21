@@ -1,6 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { getTableClient } = require("./auth");
 const { field, InvalidInput, STOREFRONT_LEAD_SOURCE } = require("./exodus-storefront");
+const { reportingStartFor } = require("./reporting-start");
 const { readOrders } = require("./exodus-orders");
 
 const TRAFFIC_TABLE = "exoduspageviews";
@@ -25,18 +26,20 @@ async function recordPageView(tenantId, body, now = new Date()) {
   });
 }
 
-function reportDays(days, now) {
+function reportDays(days, now, reportingStart) {
   const today = new Date(shopDate.format(now) + "T00:00:00Z");
   const result = new Map();
   for (let offset = days - 1; offset >= 0; offset--) {
     const date = new Date(today);
     date.setUTCDate(today.getUTCDate() - offset);
-    result.set(date.toISOString().slice(0, 10), 0);
+    const day = date.toISOString().slice(0, 10);
+    if (day >= reportingStart) result.set(day, 0);
   }
   return result;
 }
 
 async function readTraffic(tenantId, dailyViews) {
+  if (!dailyViews.size) return { visitors: 0, pageViews: 0, dailyViews: [], topPages: [] };
   const client = await getTableClient(TRAFFIC_TABLE);
   const months = [...new Set([...dailyViews.keys()].map(day => day.slice(0, 7)))];
   const filter = `PartitionKey eq '${tenantId}' and (${months.map(month => `month eq '${month}'`).join(" or ")})`;
@@ -72,7 +75,7 @@ async function countQuotes(tenantId, includesDate) {
 async function readOverview(tenantId, staffId, range, now = new Date()) {
   const days = Number(range ?? 30);
   if (![7, 30, 90].includes(days)) throw new InvalidInput("Choose a 7-, 30-, or 90-day range.");
-  const dailyViews = reportDays(days, now);
+  const dailyViews = reportDays(days, now, reportingStartFor(tenantId));
   const includesDate = value => {
     const date = Date.parse(value);
     return Number.isFinite(date) && dailyViews.has(shopDate.format(date));

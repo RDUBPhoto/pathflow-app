@@ -15,7 +15,12 @@
   <div class="reports-toolbar">
     <div class="reports-toolbar-line">
       @if (data(); as report) {
-        <div class="reports-meta">Updated {{ formatDateTime(report.generatedAt) }}</div>
+        <div class="reports-meta">
+          @if (report.filters.reportingStart; as start) {
+            <div>Reporting starts {{ formatDate(start) }} ({{ report.filters.reportingTimeZone }})</div>
+          }
+          Updated {{ formatDateTime(report.generatedAt) }}
+        </div>
       }
       @if (loading()) {
         <div class="reports-meta trail-loader" role="status">Loading report...</div>
@@ -24,6 +29,7 @@
         <span>Start</span>
         <input class="form-control"
           type="date"
+          [attr.min]="data()?.filters?.reportingStart || null"
           [value]="periodStart()"
           (change)="periodStart.set($any($event.target).value)"
           aria-label="Report start date">
@@ -32,6 +38,7 @@
         <span>End</span>
         <input class="form-control"
           type="date"
+          [attr.min]="data()?.filters?.reportingStart || null"
           [value]="periodEnd()"
           (change)="periodEnd.set($any($event.target).value)"
           aria-label="Report end date">

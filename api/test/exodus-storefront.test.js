@@ -217,6 +217,29 @@ test("Website overview counts scoped browser sessions, quote requests, and paid 
   assert.equal(report.recentOrders.length, 3);
 });
 
+test("Website overview excludes pre-launch activity even for the longest range", async t => {
+  configure(t, { REPORTING_START_DATES_JSON: JSON.stringify({ [tenantId]: "2026-12-21" }) });
+  memoryTables(t);
+  const before = new Date("2026-12-21T05:59:59Z");
+  const now = new Date("2026-12-21T06:00:00Z");
+  for (const date of [before, now]) {
+    await recordPageView(tenantId, { page: "home", sessionId: randomUUID() }, date);
+    await TableClient.fromConnectionString("", "exodusorders").createEntity({
+      partitionKey: tenantId, rowKey: randomUUID(), placedAt: date.toISOString(), paymentStatus: "paid",
+      totalMinor: 2000, currency: "USD"
+    });
+    await TableClient.fromConnectionString("", "workitems").createEntity({
+      partitionKey: tenantId, rowKey: "exodus-" + randomUUID(), createdAt: date.toISOString(), intakeSource: "Exodus 4x4 website"
+    });
+  }
+  const report = await readOverview(tenantId, "staff", "90", now);
+  assert.deepEqual(report.dailyViews, [{ day: "2026-12-21", views: 1 }]);
+  assert.equal(report.visitors, 1);
+  assert.equal(report.paidSalesMinor, 2000);
+  assert.equal(report.quoteRequests, 1);
+  assert.equal(report.recentOrders.length, 1);
+});
+
 test("manual product photos are private until publishing and follow the current listing", async t => {
   configure(t);
   const tables = memoryTables(t);

@@ -27,6 +27,20 @@
 - `forecastMonths=6` forecast horizon (1-24)
 - `openingCash=0` optional opening cash input for first projected month
 
+## Workspace launch dates
+
+The API setting `REPORTING_START_DATES_JSON` maps workspace IDs to fixed, inclusive
+shop dates, for example `{"example-shop":"2026-12-21"}`. Unlisted workspaces keep
+their full history. For a configured workspace, the API returns `filters.reportingStart`
+and `filters.reportingTimeZone`, clamps earlier starts and rejects an end before launch.
+This applies to reports, exports, trend history, forecast inputs and the Exodus
+website overview. No operational rows are deleted.
+
+For these workspaces, `total_customers` counts distinct customers linked to work,
+appointments, inventory needs or messages since launch. A directory import alone
+does not count. Invoice sales use the issue date. Payments and refunds use their
+own dates so collecting an older balance does not rebook the original sale.
+
 ## Response shape
 
 `/api/reports` and `/api/reports/powerbi` return:

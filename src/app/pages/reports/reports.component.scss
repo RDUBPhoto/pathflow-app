@@ -5,6 +5,7 @@
 
 .reports-content {
   --padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
 }
 
 .report-tabs {
@@ -241,6 +242,7 @@
 }
 
 .kpi-head {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -264,7 +266,6 @@
   color: var(--app-text-muted);
   cursor: help;
   padding: 0;
-  position: relative;
 }
 
 .kpi-info ui-icon {
@@ -279,11 +280,10 @@
 .kpi-info::after {
   content: attr(data-tooltip);
   position: absolute;
-  left: 50%;
+  // The header bounds the tooltip even before it becomes visible.
+  right: 0;
   top: calc(100% + 8px);
-  transform: translateX(-50%);
-  min-width: 220px;
-  max-width: 320px;
+  width: min(100%, 260px);
   background: rgba(10, 18, 32, 0.96);
   color: #e5e7eb;
   border: 1px solid var(--app-border-subtle);
@@ -321,11 +321,16 @@
 
 .reports-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-bottom: 30px;
   padding-bottom: 18px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.section-pipeline-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 550px), 1fr));
+  > :last-child { grid-column: 1 / -1; }
 }
 
 .ui-card {
@@ -362,9 +367,13 @@
   border-radius: 10px;
   padding: 9px 10px;
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(120px, 2fr) minmax(120px, 1fr);
+  grid-template-columns: 1fr 2fr 1fr;
   align-items: center;
   gap: 10px;
+}
+
+.section-profitability-cards .funnel-row {
+  grid-template-columns: 1fr 1fr;
 }
 
 .funnel-left {
@@ -406,7 +415,7 @@
 }
 
 .trend-wrap {
-  overflow: auto;
+  container-type: inline-size;
   border-radius: 10px;
   border: 1px solid var(--app-border-subtle);
 }
@@ -414,11 +423,6 @@
 .trend-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 700px;
-}
-
-.trend-table-tight {
-  min-width: 540px;
 }
 
 .trend-table th {
@@ -426,6 +430,8 @@
   padding: 10px 12px;
   background: var(--app-control-bg);
   font-size: 12px;
+  &:first-child { border-top-left-radius: 9px; }
+  &:last-child { border-top-right-radius: 9px; }
 }
 
 .trend-table td {
@@ -434,9 +440,47 @@
   font-size: 13px;
 }
 
-.economics-table td,
-.economics-table th {
-  white-space: nowrap;
+// Keep every column visible as a labeled value when the table outgrows its card.
+@mixin compact-rows {
+  &, tbody { display: block; }
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tbody tr:first-child td:first-child { border-radius: 9px 9px 0 0; }
+  tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+    padding-bottom: 6px;
+  }
+  td {
+    padding: 5px 10px;
+    border: 0;
+    &::before {
+      display: block;
+      content: attr(data-label) / "";
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--app-text-muted);
+    }
+    &:first-child {
+      grid-column: 1 / -1;
+      background: var(--app-control-bg);
+      font-weight: 600;
+      &::before { display: inline; margin-right: 8px; }
+    }
+  }
+}
+
+@container (max-width: 500px) {
+  .trend-table { @include compact-rows; }
+}
+
+@container (500px < width <= 880px) {
+  .trend-table-wide { @include compact-rows; }
 }
 
 .economics-total-row td {
@@ -526,20 +570,16 @@
   .forecast-insights-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .funnel-row {
-    grid-template-columns: minmax(130px, 1fr) minmax(110px, 2fr) minmax(100px, 1fr);
-  }
 }
 
 @media (max-width: 900px) {
   .kpi-grid,
-  .forecast-insights-grid,
-  .reports-grid {
+  .forecast-insights-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .funnel-row {
+  .funnel-row,
+  .section-profitability-cards .funnel-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

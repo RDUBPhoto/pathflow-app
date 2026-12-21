@@ -236,8 +236,12 @@
                   <tbody>
                     @for (row of salesPeriods(); track row) {
                       <tr>
-                        <td>{{ row.period }}</td><td>{{ row.invoices }}</td><td>{{ formatCurrency(row.invoiced) }}</td>
-                        <td>{{ formatCurrency(row.taxes) }}</td><td>{{ formatCurrency(row.collected) }}</td><td>{{ formatCurrency(row.refunded) }}</td>
+                        <td data-label="Period">{{ row.period }}</td>
+                        <td data-label="Invoices">{{ row.invoices }}</td>
+                        <td data-label="Invoiced">{{ formatCurrency(row.invoiced) }}</td>
+                        <td data-label="Tax included">{{ formatCurrency(row.taxes) }}</td>
+                        <td data-label="Collected">{{ formatCurrency(row.collected) }}</td>
+                        <td data-label="Refunded">{{ formatCurrency(row.refunded) }}</td>
                       </tr>
                     }
                   </tbody>
@@ -388,7 +392,7 @@
               </div>
               <div class="card-body ui-card-content">
                 <div class="trend-wrap">
-                  <table class="trend-table trend-table-tight economics-table">
+                  <table class="trend-table">
                     <thead>
                       <tr>
                         <th>Category</th>
@@ -400,25 +404,25 @@
                     </thead>
                     <tbody>
                       <tr>
-                        <td>Parts</td>
-                        <td>{{ formatCurrency(unitEconomics().partRevenue) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().partCost) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().partGrossProfit) }}</td>
-                        <td>{{ formatPercent(unitEconomics().partMarginPct) }}</td>
+                        <td data-label="Category">Parts</td>
+                        <td data-label="Sold">{{ formatCurrency(unitEconomics().partRevenue) }}</td>
+                        <td data-label="Cost">{{ formatCurrency(unitEconomics().partCost) }}</td>
+                        <td data-label="Gross Profit">{{ formatCurrency(unitEconomics().partGrossProfit) }}</td>
+                        <td data-label="Margin">{{ formatPercent(unitEconomics().partMarginPct) }}</td>
                       </tr>
                       <tr>
-                        <td>Labor</td>
-                        <td>{{ formatCurrency(unitEconomics().laborRevenue) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().laborCost) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().laborGrossProfit) }}</td>
-                        <td>{{ formatPercent(unitEconomics().laborMarginPct) }}</td>
+                        <td data-label="Category">Labor</td>
+                        <td data-label="Sold">{{ formatCurrency(unitEconomics().laborRevenue) }}</td>
+                        <td data-label="Cost">{{ formatCurrency(unitEconomics().laborCost) }}</td>
+                        <td data-label="Gross Profit">{{ formatCurrency(unitEconomics().laborGrossProfit) }}</td>
+                        <td data-label="Margin">{{ formatPercent(unitEconomics().laborMarginPct) }}</td>
                       </tr>
                       <tr class="economics-total-row">
-                        <td>Total</td>
-                        <td>{{ formatCurrency(unitEconomics().totalRevenue) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().totalCost) }}</td>
-                        <td>{{ formatCurrency(unitEconomics().totalGrossProfit) }}</td>
-                        <td>{{ formatPercent(unitEconomics().totalMarginPct) }}</td>
+                        <td data-label="Category">Total</td>
+                        <td data-label="Sold">{{ formatCurrency(unitEconomics().totalRevenue) }}</td>
+                        <td data-label="Cost">{{ formatCurrency(unitEconomics().totalCost) }}</td>
+                        <td data-label="Gross Profit">{{ formatCurrency(unitEconomics().totalGrossProfit) }}</td>
+                        <td data-label="Margin">{{ formatPercent(unitEconomics().totalMarginPct) }}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -464,7 +468,7 @@
               <div class="card-body ui-card-content">
                 @if (nextCashflowRows().length) {
                   <div class="trend-wrap">
-                    <table class="trend-table trend-table-tight">
+                    <table class="trend-table">
                       <thead>
                         <tr>
                           <th>Month</th>
@@ -477,11 +481,11 @@
                       <tbody>
                         @for (row of nextCashflowRows(); track trackCashflowForecast($index, row)) {
                           <tr>
-                            <td>{{ formatDate(row.period_start) }}</td>
-                            <td>{{ formatCurrency(row.projected_inflow) }}</td>
-                            <td>{{ formatCurrency(row.projected_outflow) }}</td>
-                            <td [class.negative]="row.net_cashflow < 0">{{ formatCurrency(row.net_cashflow) }}</td>
-                            <td>{{ formatCurrency(row.ending_cash) }}</td>
+                            <td data-label="Month">{{ formatDate(row.period_start) }}</td>
+                            <td data-label="Inflow">{{ formatCurrency(row.projected_inflow) }}</td>
+                            <td data-label="Outflow">{{ formatCurrency(row.projected_outflow) }}</td>
+                            <td data-label="Net" [class.negative]="row.net_cashflow < 0">{{ formatCurrency(row.net_cashflow) }}</td>
+                            <td data-label="Ending Cash">{{ formatCurrency(row.ending_cash) }}</td>
                           </tr>
                         }
                       </tbody>
@@ -511,7 +515,7 @@
               <div class="card-body ui-card-content">
                 @if (topJobProfitRows().length) {
                   <div class="trend-wrap">
-                    <table class="trend-table">
+                    <table class="trend-table trend-table-wide">
                       <thead>
                         <tr>
                           <th>Invoice</th>
@@ -528,15 +532,15 @@
                       <tbody>
                         @for (row of topJobProfitRows(); track trackJobProfitRow($index, row)) {
                           <tr>
-                            <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
-                            <td>{{ row.customerName }}</td>
-                            <td>{{ row.soldDateLabel }}</td>
-                            <td>{{ formatCurrency(row.partSold) }} / {{ formatCurrency(row.partCost) }}</td>
-                            <td>{{ formatCurrency(row.laborSold) }} / {{ formatCurrency(row.laborCost) }}</td>
-                            <td>{{ formatCurrency(row.totalSold) }}</td>
-                            <td>{{ formatCurrency(row.totalCost) }}</td>
-                            <td>{{ formatCurrency(row.grossProfit) }}</td>
-                            <td>{{ formatPercent(row.marginPct) }}</td>
+                            <td data-label="Invoice">{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
+                            <td data-label="Customer">{{ row.customerName }}</td>
+                            <td data-label="Sold Date">{{ row.soldDateLabel }}</td>
+                            <td data-label="Parts (Sold / Cost)">{{ formatCurrency(row.partSold) }} / {{ formatCurrency(row.partCost) }}</td>
+                            <td data-label="Labor (Sold / Cost)">{{ formatCurrency(row.laborSold) }} / {{ formatCurrency(row.laborCost) }}</td>
+                            <td data-label="Total Sold">{{ formatCurrency(row.totalSold) }}</td>
+                            <td data-label="Total Cost">{{ formatCurrency(row.totalCost) }}</td>
+                            <td data-label="Gross Profit">{{ formatCurrency(row.grossProfit) }}</td>
+                            <td data-label="Margin">{{ formatPercent(row.marginPct) }}</td>
                           </tr>
                         }
                       </tbody>
@@ -629,7 +633,7 @@
 
               @if (laborVarianceRows().length) {
                 <div class="trend-wrap mt-3">
-                  <table class="trend-table trend-table-tight">
+                  <table class="trend-table trend-table-wide">
                     <thead>
                       <tr>
                         <th>Invoice</th>
@@ -644,14 +648,14 @@
                     <tbody>
                       @for (row of laborVarianceRows(); track trackJobProfitRow($index, row)) {
                         <tr>
-                          <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
-                          <td>{{ row.customerName }}</td>
-                          <td>{{ row.billedHours }}</td>
-                          <td>{{ row.actualHours }}</td>
-                          <td [class.negative]="row.hoursVariance > 0">
+                          <td data-label="Invoice">{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
+                          <td data-label="Customer">{{ row.customerName }}</td>
+                          <td data-label="Billed Hours">{{ row.billedHours }}</td>
+                          <td data-label="Actual Hours">{{ row.actualHours }}</td>
+                          <td data-label="Variance" [class.negative]="row.hoursVariance > 0">
                             {{ row.hoursVariance > 0 ? '+' : '' }}{{ row.hoursVariance }}
                           </td>
-                          <td>
+                          <td data-label="Status">
                             <span
                               class="variance-chip"
                               [class.variance-chip-over]="row.varianceDirection === 'over'"
@@ -667,7 +671,7 @@
                               }}
                             </span>
                           </td>
-                          <td>{{ row.matchedWorkItemTitle || row.matchedWorkItemId || '-' }}</td>
+                          <td data-label="Matched Work Item">{{ row.matchedWorkItemTitle || row.matchedWorkItemId || '-' }}</td>
                         </tr>
                       }
                     </tbody>

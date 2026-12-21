@@ -2,6 +2,25 @@
 
 > **Status:** Validated
 
+## Reports width correction · 2026-12-21
+
+Use the same existing GitHub Actions production workflow for the approved Reports layout fix. No infrastructure, permissions, API, website, or customer data changes are planned.
+
+- [x] All validation checks pass
+  - [x] Verify existing Pathflow production target, deployment workflow and unchanged access requirements
+  - [x] Check report widths and hover/focus behavior, including populated tables
+  - [x] Verify production build, release output, Angular and production browser tests and final diff
+
+## 7. Validation Proof · Reports width
+
+| UTC | Check | Result |
+| --- | --- | --- |
+| 20:29 | `az account show --subscription Pathflow`, `az staticwebapp show`, `gh workflow list`, `git diff HEAD -- .github infra api` | Active Pathflow subscription and main deployment match the previous release. No provisioning, role, API or workflow changes. |
+| 20:31 | `npm run build` and `npm run verify:deploy-output` | Production output verified. Existing budget and CommonJS warnings remain. |
+| 20:31 | `npm run test:unit:ci`, `npm run test:api` and web/API dependency audits | 122 Angular and 208 API tests passed. Four shop integration tests are run in CI. Both audits reported no vulnerabilities. |
+| 20:31 | `node scripts/run-production-auth-regression.mjs` in an isolated layout test copy | All seven tabs fit across 24 viewport widths from 320 to 1587 pixels. Checked labels, hover and keyboard focus with disposable data. |
+| 20:32 | `npm run test:auth:production`, `git diff --check` and `git ls-remote origin refs/heads/main` | 44 passed, including the new populated Reports regression. Clean diff and main unchanged. |
+
 ## Report tabs and lead attribution · 2026-12-21
 
 The owner approved releasing the application after verification. Use the existing Pathflow GitHub Actions workflow for the production Static Web App and managed Functions. This release keeps the same tenant boundaries, database schema, staff permissions, Squarespace embed, storefront preview, domains, payment processing and messaging settings.

@@ -1673,3 +1673,58 @@ test('website referrals appear on the customer and in Lead Sources with one row 
   await page.reload();
   await expect(tabs.getByRole('tab', { name: 'Labor' })).toHaveAttribute('aria-selected', 'true');
 });
+
+test('every populated report fits the pane without horizontal scrolling', async ({ page, request }) => {
+  const account = await workspace(request);
+  const headers = { 'x-tenant-id': account.tenant };
+  const post = async (path: string, data: object) => {
+    const response = await request.post('/api/' + path, { headers, data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const { customerId } = await post('widget/lead', {
+    tenantId: account.tenant, name: 'Report Customer', email: 'reports@example.invalid',
+    source: 'website-widget', message: 'Alignment\nHeard about us: Google Search'
+  });
+  // Include an invoice with labor so the two widest tables actually render.
+  const id = randomUUID();
+  await post('service-documents', { id, document: {
+    id, customerId, customerName: 'Report Customer', invoiceNumber: 'INV-WIDTH', documentType: 'invoice',
+    stage: 'completed', issueDate: new Date().toISOString().slice(0, 10), subtotal: 1200, total: 1200,
+    taxTotal: 0, paidAmount: 1200, timeline: [], lineItems: [{ id: 'labor', type: 'labor',
+      description: 'Alignment', quantity: 8, unitPrice: 150, taxRate: 0, lineSubtotal: 1200, taxAmount: 0, lineTotal: 1200 }]
+  } });
+  const lanes = await (await request.get('/api/lanes', { headers })).json();
+  const laneId = lanes.find((lane: { stageKey: string }) => lane.stageKey === 'invoiced').id;
+  await post('workitems', { customerId, laneId, title: `Alignment [doc=${id}]` });
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/reports');
+  await expect(page.getByRole('heading', { name: 'Sales Performance' })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  const pane = page.locator('.reports-content');
+  for (const name of ['Overview', 'Collections', 'Lead Sources', 'Forecast', 'Pipeline', 'Profitability', 'Labor']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    const panel = page.getByRole('tabpanel', { name, exact: true });
+    await expect(panel).toBeVisible();
+    const hasHelp = name === 'Overview' || name === 'Forecast';
+    if (hasHelp) await expect(panel.locator('.kpi-info').first()).toBeVisible();
+    else await expect(panel.locator('tbody td').first()).toBeVisible();
+
+    for (const width of [1587, 1024, 375]) {
+      await page.setViewportSize({ width, height: 838 });
+      const overflow = await pane.evaluate(root =>
+        [root, ...root.querySelectorAll<HTMLElement>('.report-tabs, .trend-wrap, table')]
+          .filter(el => el.scrollWidth > el.clientWidth + 1)
+          .map(el => [el.className, el.scrollWidth - el.clientWidth]));
+      expect(overflow, name + ' at ' + width).toEqual([]);
+      if (hasHelp) {
+        const info = panel.locator('.kpi-info').nth(3);
+        await info.hover();
+        expect(await info.evaluate(el => getComputedStyle(el, '::after').visibility)).toBe('visible');
+        expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      }
+    }
+  }
+});

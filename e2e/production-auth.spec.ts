@@ -817,6 +817,88 @@ test('the password reset view validates matching passwords and sends the single-
   await expect(page).toHaveURL(/\/login$/);
 });
 
+test('Technician signs in to the Job Portal only, including on staff deep links', async ({ page, request, browser, baseURL }) => {
+  const admin = await workspace(request);
+  const email = 'technician-' + randomUUID() + '@example.test';
+  const password = randomUUID();
+  const headers = { 'x-tenant-id': admin.tenant };
+  const tech = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+  try {
+    const signup = await tech.request.post('/api/access', { data: {
+      op: 'password-signup', email, password, displayName: 'Portal Staff', phone: '5125550100'
+    } });
+    expect(signup.ok(), await signup.text()).toBeTruthy();
+    await tech.request.post('/api/access', { data: { op: 'logout' } });
+    await signIn(page, admin.email, admin.password);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto('/admin-settings?section=users');
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Portal Staff');
+    await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+    await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption({ label: 'Technician' });
+    await page.getByRole('button', { name: 'Add User', exact: true }).click();
+    const row = page.getByRole('article', { name: 'Portal Staff' });
+    await expect(row.getByText('Technician', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Edit access' }).click();
+    const editor = row.getByRole('form', { name: 'Edit user access' });
+    await expect(editor.getByRole('combobox', { name: 'Access level' })).toHaveValue('technician');
+    await expect(editor.getByRole('checkbox')).toHaveCount(0);
+
+    const portal = await tech.newPage();
+    const destination = '/job-portal?shop=' + encodeURIComponent(admin.tenant);
+    const staffRequests: string[] = [];
+    portal.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (/^\/api\/(customers|service-documents|workitems|inventory|settings|reports|notifications)$/.test(path)) staffRequests.push(path);
+    });
+    await signIn(portal, email, password);
+    await expect(portal).toHaveURL(destination);
+    await expect(portal.getByRole('heading', { name: 'Job Portal', exact: true })).toBeVisible();
+    await expect(portal.getByRole('button', { name: 'Jobs', exact: true })).toBeVisible();
+    await expect(portal.getByRole('link', { name: 'Dashboard' })).toHaveCount(0);
+    await portal.getByRole('button', { name: 'My Requests' }).click();
+    await expect(portal.getByText('No parts requests yet.')).toBeVisible();
+    for (const path of ['/dashboard', '/customers', '/invoices', '/reports', '/admin-settings?section=users',
+      '/website-store/orders', '/billing', '/register', '/exodus-editor-preview', '/signup', '/', '/job-portal?shop=other-shop']) {
+      await portal.goto(path);
+      await expect(portal).toHaveURL(destination);
+    }
+    expect(staffRequests).toEqual([]);
+    const allowed = await tech.request.get('/api/job-portal', { headers });
+    expect(allowed.status()).toBe(200);
+    expect((await allowed.json()).role).toBe('tech');
+    for (const path of ['customers', 'inventory', 'workitems', 'service-documents', 'reports', 'settings', 'access?scope=users']) {
+      expect((await tech.request.get('/api/' + path, { headers })).status(), path).toBe(403);
+    }
+    expect((await tech.request.get('/api/job-portal', { headers: { 'x-tenant-id': 'other-shop' } })).status()).toBe(403);
+    await portal.getByRole('button', { name: 'Sign Out' }).click();
+    await expect(portal).toHaveURL(/\/login$/);
+    expect((await tech.request.get('/api/job-portal', { headers })).status()).toBe(401);
+    await portal.goto('/reports');
+    await expect(portal).toHaveURL(/\/login\?redirect=/);
+    await portal.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+    await portal.getByLabel('Password', { exact: true }).fill(password);
+    await portal.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(portal).toHaveURL(destination);
+    await expect(portal.getByRole('button', { name: 'Jobs', exact: true })).toBeVisible();
+    expect(staffRequests).toEqual([]);
+
+    await editor.getByRole('combobox', { name: 'Access level' }).selectOption('user');
+    await editor.getByRole('button', { name: 'Save access' }).click();
+    await expect(row.getByText('User', { exact: true })).toBeVisible();
+    expect((await tech.request.get('/api/job-portal', { headers })).status()).toBe(401);
+    await row.getByRole('button', { name: 'Edit access' }).click();
+    await editor.getByRole('combobox', { name: 'Access level' }).selectOption('technician');
+    await expect(editor.getByRole('checkbox')).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Save access' }).click();
+    await expect(row.getByText('Technician', { exact: true })).toBeVisible();
+    await signIn(portal, email, password);
+    await expect(portal).toHaveURL(destination);
+    await expect(portal.getByRole('button', { name: 'Jobs', exact: true })).toBeVisible();
+  } finally {
+    await tech.close();
+  }
+});
+
 test('Admin User Access edits and confirms account changes without leaving the tab', async ({ page, request, playwright, baseURL }) => {
   const admin = await workspace(request);
   const headers = { 'x-tenant-id': admin.tenant };
@@ -851,10 +933,10 @@ test('Admin User Access edits and confirms account changes without leaving the t
     await row.getByRole('button', { name: 'Edit access' }).click();
     await editor.getByRole('combobox', { name: 'Access level' }).selectOption('user');
     await editor.getByRole('checkbox', { name: 'Reports' }).uncheck();
-    await editor.getByRole('checkbox', { name: 'Technician (Job Portal)' }).check();
+    await editor.getByRole('checkbox', { name: 'Also allow Job Portal access' }).check();
     expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
     await editor.getByRole('button', { name: 'Save access' }).click();
-    await expect(row.getByText('Technician', { exact: true })).toBeVisible();
+    await expect(row.getByText('Job Portal access', { exact: true })).toBeVisible();
     let pageLoads = 0;
     page.on('request', request => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pageLoads++;
@@ -886,7 +968,7 @@ test('Admin User Access edits and confirms account changes without leaving the t
     expect(profile.areaAccess.reports).toBe(false);
     await row.getByRole('button', { name: 'Edit access' }).click();
     await expect(editor.getByRole('checkbox', { name: 'Reports' })).not.toBeChecked();
-    await expect(editor.getByRole('checkbox', { name: 'Technician (Job Portal)' })).toBeChecked();
+    await expect(editor.getByRole('checkbox', { name: 'Also allow Job Portal access' })).toBeChecked();
 
     const loadsBeforeDelete = pageLoads;
     const remove = row.getByRole('button', { name: 'Delete user' });

@@ -1,4 +1,5 @@
 const { scopedTenantPartition } = require("../_shared/notification-partition");
+const { workspaceRoles } = require("../_shared/auth");
 const { leadReferral, customerReferral } = require("../_shared/referral-source");
 const { SmsClient } = require("@azure/communication-sms");
 const { TableClient } = require("../_shared/table-client");
@@ -706,7 +707,7 @@ async function listTenantNotificationRecipients(usersClient, tenantId) {
   const out = [];
   const iter = usersClient.listEntities({ queryOptions: { filter } });
   for await (const entity of iter) {
-    if (!userCanAccessTenant(entity, tenantId)) continue;
+    if (!userCanAccessTenant(entity, tenantId) || workspaceRoles(entity).includes("technician")) continue;
     const status = asString(entity.status).toLowerCase();
     if (status === "disabled") continue;
     const email = normalizeEmail(entity.email || entity.rowKey);

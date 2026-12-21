@@ -34,7 +34,7 @@ export class BrandSettingsService {
       const isAuthenticated = this.auth.isAuthenticated();
       if (!initialized) return;
 
-      if (!isAuthenticated) {
+      if (!isAuthenticated || this.auth.isTechnician()) {
         this.loadToken += 1;
         this.hasCustomLogo.set(false);
         this.logoUrl.set('');

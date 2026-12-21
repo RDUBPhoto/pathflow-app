@@ -60,12 +60,13 @@ module.exports = async function (context, req) {
   const tenant = resolveTenantId(req, body);
   const local = isLocalDevelopmentRequest(req);
   try {
-    const actor = await requirePrincipal(context, req, { allowSwa: false, allowDev: local });
+    const actor = await requirePrincipal(context, req, { allowSwa: false, allowDev: local, allowJobPortal: true });
     if (!actor) return;
-    const admin = actor.userRoles.includes("admin");
-    const grant = admin ? null : await readStaff(await getTableClient(STAFF_TABLE), tenant, actor.email);
+    const technician = actor.userRoles.includes("technician");
+    const admin = !technician && actor.userRoles.includes("admin");
+    const grant = admin || technician ? null : await readStaff(await getTableClient(STAFF_TABLE), tenant, actor.email);
     const alerts = req.method === "GET" && req.query?.scope === "part-request-alerts";
-    if (!admin && !(grant?.active === true && grant.role === "tech")) {
+    if (!admin && !technician && !(grant?.active === true && grant.role === "tech")) {
       if (alerts) return respond(context, 200, { approvals: [], denials: [] });
       return respond(context, 403, { error: "Ask a workspace admin to enable Technician access for this location." });
     }

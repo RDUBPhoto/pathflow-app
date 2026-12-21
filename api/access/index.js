@@ -19,6 +19,7 @@ const { STAFF_TABLE, listStaff, setTechnician, workspaceMember } = require("../_
 const {
   hashPassword,
   verifyPassword,
+  workspaceRoles: parseUserRoles,
   resolvePrincipal: resolveAuthPrincipal,
   issueSession,
   revokeSession,
@@ -822,9 +823,26 @@ function accountMailTenant(user) {
   return locations.length === 1 ? locations[0] : "";
 }
 
-function parseUserRoles(userEntity) {
-  const parsed = parseJson(userEntity && userEntity.rolesJson, []);
-  return normalizeRoleList(Array.isArray(parsed) ? parsed : []);
+const WORKSPACE_ROLES = new Map([["user", "User"], ["admin", "Admin"], ["technician", "Technician"]]);
+
+function workspaceRole(user) {
+  const roles = parseUserRoles(user);
+  if (roles.includes("technician")) return "technician";
+  return roles.includes("admin") || asBool(user?.isSuperAdmin) ? "admin" : "user";
+}
+
+function roleAssignment(user, role, tenantId) {
+  if (role === "technician") {
+    // Pin portal access to this shop even if the account previously held wider grants.
+    return {
+      rolesJson: JSON.stringify(["authenticated", "technician"]),
+      defaultLocationId: tenantId,
+      ...(asBool(user?.allLocations) ? { allLocations: false, locationIdsJson: JSON.stringify([tenantId]) } : {})
+    };
+  }
+  const roles = parseUserRoles(user).filter(value => value !== "admin" && value !== "technician");
+  if (role === "admin") roles.push("admin");
+  return { rolesJson: JSON.stringify(roles) };
 }
 
 function normalizeAreaAccessMap(value) {
@@ -848,16 +866,10 @@ function userIsRevoked(userEntity) {
   return status === "disabled" || status === "revoked";
 }
 
-function userHasAdminRole(userEntity) {
-  return parseUserRoles(userEntity).includes("admin");
-}
-
 function userCanManageTenant(userEntity, tenantId) {
   const normalizedTenantId = sanitizeTenantId(tenantId);
-  if (!userEntity || !normalizedTenantId || userIsRevoked(userEntity)) return false;
-  if (asBool(userEntity && userEntity.isSuperAdmin)) return true;
-  if (!userHasAdminRole(userEntity)) return false;
-  if (asBool(userEntity && userEntity.allLocations)) return true;
+  if (!userEntity || !normalizedTenantId || userIsRevoked(userEntity) || workspaceRole(userEntity) !== "admin") return false;
+  if (asBool(userEntity.isSuperAdmin) || asBool(userEntity.allLocations)) return true;
   return parseUserLocationIds(userEntity).includes(normalizedTenantId);
 }
 
@@ -899,7 +911,7 @@ function buildDevUserEntity(principal, tenantIdHint) {
     displayName: asString(principal && principal.displayName) || normalizeEmail(principal && principal.email),
     isSuperAdmin: isAdmin,
     allLocations: isAdmin,
-    rolesJson: JSON.stringify(isAdmin ? ["authenticated", "admin"] : ["authenticated"]),
+    rolesJson: JSON.stringify(roles),
     locationIdsJson: JSON.stringify([safeTenant]),
     defaultLocationId: safeTenant,
     emailVerified: true,
@@ -1082,12 +1094,14 @@ function buildMeResponse(principal, userEntity, allTenants, canBootstrap) {
     };
   }
 
-  const isSuperAdmin = asBool(userEntity.isSuperAdmin) || principalIsConfiguredSuperAdmin(principal);
+  const technician = workspaceRole(userEntity) === "technician";
+  const isSuperAdmin = !technician && (asBool(userEntity.isSuperAdmin) || principalIsConfiguredSuperAdmin(principal));
   const effectiveUserEntity = isSuperAdmin
     ? { ...userEntity, isSuperAdmin: true, allLocations: true }
     : userEntity;
   const roles = parseUserRoles(effectiveUserEntity);
-  const locations = buildUserLocations(effectiveUserEntity, allTenants);
+  const locations = buildUserLocations(effectiveUserEntity, allTenants)
+    .filter(item => !technician || item.id === userEntity.defaultLocationId);
   const defaultLocationId = pickDefaultLocation(effectiveUserEntity, locations);
   const billingTenant = pickBillingTenant(effectiveUserEntity, allTenants, defaultLocationId, locations);
   const billingProfile = isSuperAdmin
@@ -1100,7 +1114,8 @@ function buildMeResponse(principal, userEntity, allTenants, canBootstrap) {
         planCycle: "monthly"
       }
     : buildBillingProfileFromTenant(billingTenant, effectiveUserEntity);
-  const accessRevoked = userIsRevoked(effectiveUserEntity);
+  const accessRevoked = userIsRevoked(effectiveUserEntity) ||
+    (technician && !parseUserLocationIds(userEntity).includes(defaultLocationId));
   const accessLockReason = accessRevoked
     ? "Your account access has been removed. Contact your workspace admin."
     : billingProfile.accessLockReason;
@@ -1113,7 +1128,8 @@ function buildMeResponse(principal, userEntity, allTenants, canBootstrap) {
       displayName: asString(userEntity.displayName || principal.displayName || principal.email),
       isSuperAdmin,
       roles: isSuperAdmin ? normalizeRoleList([...roles, "admin"]) : roles,
-      areaAccess: isSuperAdmin || roles.includes("admin") ? {} : parseUserAreaAccess(effectiveUserEntity),
+      areaAccess: technician ? Object.fromEntries(APP_ACCESS_AREAS.map(area => [area, false]))
+        : isSuperAdmin || roles.includes("admin") ? {} : parseUserAreaAccess(effectiveUserEntity),
       defaultLocationId,
       locations,
       emailVerified: asBool(userEntity.emailVerified) || !!asString(userEntity.emailVerifiedAt),
@@ -1124,7 +1140,7 @@ function buildMeResponse(principal, userEntity, allTenants, canBootstrap) {
       accessLockReason,
       planCycle: billingProfile.planCycle
     },
-    locations: allTenants,
+    locations: technician ? locations : allTenants,
     principal: {
       userId: asString(principal && principal.userId),
       email: asString(principal && principal.email),
@@ -1242,9 +1258,9 @@ function buildInviteLoginUrl(req, payload) {
   const base = buildVerifyBaseUrl(req);
   const tenantId = sanitizeTenantId(asString(payload && payload.tenantId));
   const email = normalizeEmail(payload && payload.email);
-  const redirectTarget = tenantId
-    ? `/register?tenantId=${encodeURIComponent(tenantId)}&invited=1`
-    : "/register?invited=1";
+  const redirectTarget = payload.role === "technician"
+    ? `/job-portal?shop=${encodeURIComponent(tenantId)}`
+    : tenantId ? `/register?tenantId=${encodeURIComponent(tenantId)}&invited=1` : "/register?invited=1";
   const login = new URL("/login", `${base}/`);
   login.searchParams.set("redirect", redirectTarget);
   if (email) login.searchParams.set("email", email);
@@ -1341,7 +1357,7 @@ async function listWorkspaceUsers(userClient, tenantId, connectionString, actor,
     const email = normalizeEmail(entity.email || entity.rowKey);
     if (!email) continue;
     const grant = grants.get(email);
-    const role = userHasAdminRole(entity) || asBool(entity.isSuperAdmin) ? "admin" : "user";
+    const role = workspaceRole(entity);
     out.push({
       id: email,
       name: asString(entity.displayName || email),
@@ -1846,8 +1862,11 @@ module.exports = async function (context, req) {
         userEntity = buildDevUserEntity(principal, tenantHint);
       }
       if (userEntity?.status === "invited") {
-        userEntity = { ...userEntity, status: "active", updatedAt: new Date().toISOString() };
-        await userClient.upsertEntity(userEntity, "Merge");
+        // Only activate the invitation. A concurrent access change must keep its role.
+        const activation = { partitionKey: USERS_PARTITION, rowKey: principal.email,
+          status: "active", updatedAt: new Date().toISOString() };
+        await userClient.upsertEntity(activation, "Merge");
+        userEntity = { ...userEntity, ...activation };
       }
       const canBootstrap = !storedUserEntity && !principalIsConfiguredSuperAdmin(principal);
 
@@ -1915,6 +1934,12 @@ module.exports = async function (context, req) {
     const isDevPrincipal = asString(principal.identityProvider).toLowerCase() === "dev-local";
     if (!userEntity && isDevPrincipal) {
       userEntity = buildDevUserEntity(principal, tenantHint);
+    }
+
+    if (workspaceRole(userEntity) === "technician" &&
+        !["change-my-password", "passkey-registration-options", "passkey-registration-verify"].includes(op)) {
+      context.res = json(403, { ok: false, error: "Technician access is limited to the Job Portal." });
+      return;
     }
 
     if (op === "passkey-registration-options") {
@@ -2059,10 +2084,11 @@ module.exports = async function (context, req) {
         context.res = json(404, { ok: false, error: "User not found at this location." });
         return;
       }
-      const technicianOnly = op === "update-user-access" && Object.hasOwn(body, "technician") &&
+      const grantOnly = op === "update-user-access" && Object.hasOwn(body, "technician") &&
         !Object.hasOwn(body, "role") && !Object.hasOwn(body, "areaAccess");
-      const restriction = targetUser && accountRestriction(userEntity, actorEmail, targetUser, targetEmail);
-      if (restriction && !(technicianOnly && restriction === "other-locations")) {
+      const restriction = principalIsConfiguredSuperAdmin({ email: targetEmail }) ? "super-admin"
+        : targetUser && accountRestriction(userEntity, actorEmail, targetUser, targetEmail);
+      if (restriction && !(grantOnly && restriction === "other-locations")) {
         context.res = json(403, { ok: false, error: restriction === "self" ? "You cannot change your own account access here."
           : restriction === "super-admin" ? "Platform administrator accounts cannot be managed here."
           : "This account also has access to locations you do not manage." });
@@ -2072,21 +2098,18 @@ module.exports = async function (context, req) {
       const now = new Date().toISOString();
       if (op === "invite-user") {
         const targetName = asString(body.name || body.displayName || targetEmail).slice(0, 120) || targetEmail;
-        const requestedRole = asString(body.role).toLowerCase() === "admin" ? "admin" : "user";
+        const requestedRole = asString(body.role ?? "user").toLowerCase();
+        if (!WORKSPACE_ROLES.has(requestedRole)) {
+          context.res = json(400, { ok: false, error: "Choose a valid user role." });
+          return;
+        }
         if (targetUser && (!userCanBeSeenInTenant(targetUser, tenantId) ||
-            userIsRevoked(targetUser) || targetUser.status !== "invited")) {
+            userIsRevoked(targetUser) || targetUser.status !== "invited" || workspaceRole(targetUser) !== requestedRole)) {
           context.res = json(409, { ok: false, error: "This account already exists. Manage its access from the user list." });
           return;
         }
         const existingLocations = parseUserLocationIds(targetUser);
         const mergedLocationIds = Array.from(new Set([...existingLocations, tenantId]));
-        const nextRoles = normalizeRoleList(
-          requestedRole === "admin"
-            ? ["authenticated", "admin"]
-            : parseUserRoles(targetUser).includes("admin")
-              ? ["authenticated", "admin"]
-              : ["authenticated"]
-        );
         await userClient.upsertEntity(
           {
             partitionKey: USERS_PARTITION,
@@ -2094,10 +2117,10 @@ module.exports = async function (context, req) {
             userId: asString((targetUser && targetUser.userId) || targetEmail),
             email: targetEmail,
             displayName: targetName,
-            rolesJson: JSON.stringify(nextRoles),
             allLocations: false,
             locationIdsJson: JSON.stringify(mergedLocationIds.length ? mergedLocationIds : [tenantId]),
             defaultLocationId: asString((targetUser && targetUser.defaultLocationId) || tenantId),
+            ...roleAssignment(null, requestedRole, tenantId),
             status: "invited",
             accessRevoked: false,
             disabled: false,
@@ -2110,13 +2133,13 @@ module.exports = async function (context, req) {
           allTenants.find(item => item.id === tenantId)?.name ||
           humanizeTenantId(tenantId);
         const firstName = targetName.split(/\s+/).filter(Boolean)[0] || "there";
-        const loginUrl = buildInviteLoginUrl(req, { email: targetEmail, tenantId });
+        const loginUrl = buildInviteLoginUrl(req, { email: targetEmail, tenantId, role: requestedRole });
         const resetToken = await issuePasswordSetupInvitation(await getTableClient(connectionString, "authpasswordresets"), targetEmail);
         const signupUrl = buildPasswordResetUrl(req, resetToken);
         const inviteMarkup = inviteEmailMarkup({
           workspaceName,
           tenantId,
-          role: requestedRole === "admin" ? "Admin" : "User",
+          role: WORKSPACE_ROLES.get(requestedRole),
           firstName,
           loginUrl,
           signupUrl
@@ -2144,8 +2167,8 @@ module.exports = async function (context, req) {
         const hasRole = Object.hasOwn(body, "role");
         const hasAreas = Object.hasOwn(body, "areaAccess");
         const hasTechnician = Object.hasOwn(body, "technician");
-        const currentRole = userHasAdminRole(targetUser) ? "admin" : "user";
-        if (hasRole && !["admin", "user"].includes(body.role)) {
+        const currentRole = workspaceRole(targetUser);
+        if (hasRole && !WORKSPACE_ROLES.has(body.role)) {
           context.res = json(400, { ok: false, error: "Choose a valid user role." });
           return;
         }
@@ -2155,6 +2178,10 @@ module.exports = async function (context, req) {
           return;
         }
         const nextRole = hasRole ? body.role : currentRole;
+        if (nextRole === "technician" && (hasAreas || hasTechnician)) {
+          context.res = json(400, { ok: false, error: "Technicians only have access to the Job Portal." });
+          return;
+        }
         if (hasTechnician) {
           if (typeof body.technician !== "boolean") {
             context.res = json(400, { ok: false, error: "Choose whether to enable Technician access." });
@@ -2173,10 +2200,7 @@ module.exports = async function (context, req) {
             {
               partitionKey: USERS_PARTITION,
               rowKey: targetEmail,
-              ...(hasRole ? { rolesJson: JSON.stringify(normalizeRoleList([
-                ...parseUserRoles(targetUser).filter(role => role !== "admin"),
-                ...(nextRole === "admin" ? ["admin"] : [])
-              ])) } : {}),
+              ...(hasRole ? roleAssignment(targetUser, nextRole, tenantId) : {}),
               ...(hasAreas ? { areaAccessJson: JSON.stringify(normalizeAreaAccessMap(body.areaAccess)) } : {}),
               updatedAt: now
             },

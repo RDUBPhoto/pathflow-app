@@ -2,6 +2,24 @@
 
 > **Status:** Validated
 
+## Technician role · 2026-12-21
+
+Release Job Portal-only access through the existing Pathflow main workflow. Keep existing account roles, custom domains, the public website and payment configuration unchanged. Test invitations and sign-in with isolated data and simulated email.
+
+- [x] All validation checks pass
+  - [x] Confirm subscription, target, permissions and release workflow
+  - [x] Check both authorization paths, role transitions and production sign-in
+  - [x] Check build, deploy output, dependency audits, automated tests and upstream revision
+
+## 7. Validation Proof · Technician role
+
+| UTC | Check | Result |
+| --- | --- | --- |
+| 21:54 | `az account show`, `az staticwebapp show`, `gh workflow list`, deployment secret presence | Pathflow enabled, pathflow-app targets main, both release checks active, existing deployment credential present. No infrastructure changes required. |
+| 21:56–21:59 | Dependency audits, `npm run build`, `npm run verify:deploy-output`, `npm run test:unit:ci`, `npm run test:api` | Both audits clean. Build and artifact verification passed. 122 Angular tests and 212 API tests passed. The four shop integration cases run in the isolated CI gate. |
+| 21:58–22:00 | `npm run test:auth:production` and Chromium startup suite on port 14200 | All 45 secure-session checks passed twice, including the extended role-change test on the final run. All five startup checks passed. Verified portal access, staff API denials, shop isolation, role changes and sign-out with disposable accounts. |
+| 22:00 | `git diff --cached --check`, `git ls-remote origin refs/heads/main` | Clean diff against 3d59db9. Existing main workflow tests the release before deployment. |
+
 ## Hosted QA merge · 2026-12-21
 
 Merge the hosted QA branch into main. Keep the current app, customer communications, live sites and Azure configuration unchanged. Use the existing Pathflow GitHub Actions release workflow. Check report delivery with a simulated provider and leave scheduled email dispatch to the hosted QA workflow.

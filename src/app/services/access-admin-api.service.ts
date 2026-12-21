@@ -5,7 +5,7 @@ export interface WorkspaceUser {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'user';
+  role: 'admin' | 'user' | 'technician';
   status: 'active' | 'invited' | 'disabled';
   areaAccess?: Record<string, boolean>;
   technician?: boolean;
@@ -38,7 +38,7 @@ export class AccessAdminApiService {
     return this.http.get<UsersResponse>(`/api/access${query}`);
   }
 
-  inviteUser(payload: { name: string; email: string; role: 'admin' | 'user'; tenantId?: string }) {
+  inviteUser(payload: { name: string; email: string; role: WorkspaceUser['role']; tenantId?: string }) {
     return this.http.post<InvitationResponse>('/api/access', {
       op: 'invite-user',
       ...payload

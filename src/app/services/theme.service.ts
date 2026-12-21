@@ -24,7 +24,8 @@ export class ThemeService {
       const isAuthenticated = this.auth.isAuthenticated();
       if (!initialized) return;
 
-      if (!isAuthenticated) {
+      if (!isAuthenticated || this.auth.isTechnician()) {
+        this.themeLoadToken++;
         const next = this.readLocalMode();
         this.mode.set(next);
         this.applyMode(next);
@@ -51,7 +52,7 @@ export class ThemeService {
     this.mode.set(mode);
     this.writeLocalMode(mode);
     this.applyMode(mode);
-    if (this.auth.isAuthenticated()) {
+    if (this.auth.isAuthenticated() && !this.auth.isTechnician()) {
       this.userSettings.setValue(THEME_SETTING_KEY, mode).subscribe({ error: () => {} });
     }
   }

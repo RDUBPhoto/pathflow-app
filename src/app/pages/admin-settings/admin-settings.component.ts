@@ -547,7 +547,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
 
   newUserName = '';
   newUserEmail = '';
-  newUserRole: 'admin' | 'user' = 'user';
+  newUserRole: WorkspaceUser['role'] = 'user';
   statusMessage = '';
   usersError = '';
   readonly usersLoading = signal(false);
@@ -1246,7 +1246,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     this.sendUserInvitation({ name: user.name, email: user.email, role: user.role }, false);
   }
 
-  private sendUserInvitation(payload: { name: string; email: string; role: 'admin' | 'user' }, clearForm: boolean): void {
+  private sendUserInvitation(payload: { name: string; email: string; role: WorkspaceUser['role'] }, clearForm: boolean): void {
     if (this.invitationEmailSending()) return;
     const email = payload.email.trim().toLowerCase();
     this.usersError = '';

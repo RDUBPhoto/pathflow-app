@@ -59,7 +59,7 @@ export const areaAccessGuard: CanActivateFn = async (route, state) => {
   return router.createUrlTree(['/forbidden']);
 };
 
-export const registeredGuard: CanActivateFn = async (_route, state) => {
+export const registeredGuard: CanActivateFn = async (route, state) => {
   const auth = inject(AuthService);
   const router = inject(Router);
 
@@ -77,7 +77,19 @@ export const registeredGuard: CanActivateFn = async (_route, state) => {
     });
   }
 
+  if (auth.isTechnician() && (!route.data['jobsOnly'] || route.queryParamMap.get('shop') !== auth.defaultLocationId())) {
+    return router.parseUrl(auth.jobPortalUrl());
+  }
+
   return true;
+};
+
+// Entry points that also work for visitors do not use the staff shell guard.
+export const redirectTechnicianGuard: CanActivateFn = async () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  await auth.bootstrap();
+  return auth.isTechnician() ? router.parseUrl(auth.jobPortalUrl()) : true;
 };
 
 export const registrationGuard: CanActivateFn = async (_route, state) => {
@@ -93,7 +105,7 @@ export const registrationGuard: CanActivateFn = async (_route, state) => {
   }
 
   if (!auth.needsRegistration() && !auth.isAccessLocked()) {
-    return router.createUrlTree(['/dashboard']);
+    return router.parseUrl(auth.isTechnician() ? auth.jobPortalUrl() : '/dashboard');
   }
 
   return true;

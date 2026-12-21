@@ -4,7 +4,7 @@ const { BlobServiceClient } = require("@azure/storage-blob");
 const { EmailClient } = require("@azure/communication-email");
 const { randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
-const { requirePrincipal } = require("../_shared/auth");
+const { requirePrincipal, workspaceRoles } = require("../_shared/auth");
 const { senderDomainConfig, readSenderDomain } = require("../_shared/email-sender-domain");
 const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = require("../_shared/appointment-calendar");
 const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
@@ -1062,7 +1062,7 @@ async function listActiveWorkspaceUsers(userClient, tenantId) {
   for await (const entity of iter) {
     const email = normalizeEmail(entity.email || entity.rowKey);
     if (!email) continue;
-    if (asBool(entity.accessRevoked) || asBool(entity.disabled)) continue;
+    if (asBool(entity.accessRevoked) || asBool(entity.disabled) || workspaceRoles(entity).includes("technician")) continue;
 
     const hasGlobalAccess = asBool(entity.allLocations) || asBool(entity.isSuperAdmin);
     if (!hasGlobalAccess) {

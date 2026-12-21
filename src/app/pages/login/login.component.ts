@@ -106,7 +106,8 @@ export default class LoginComponent {
         });
         return;
       }
-      void this.router.navigateByUrl(this.redirectTo(), { replaceUrl: true });
+      const target = this.auth.isTechnician() ? this.auth.jobPortalUrl() : this.redirectTo();
+      void this.router.navigateByUrl(target, { replaceUrl: true });
     });
 
     effect(() => {

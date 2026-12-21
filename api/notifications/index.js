@@ -2,7 +2,7 @@ const { scopedTenantPartition, TENANT_SCOPE_DELIMITER } = require("../_shared/no
 const { TableClient } = require("../_shared/table-client");
 const { randomUUID } = require("crypto");
 const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
-const { requirePrincipal } = require("../_shared/auth");
+const { requirePrincipal, workspaceRoles } = require("../_shared/auth");
 const { notificationContexts, matchesNotificationContext } = require("../_shared/notification-context");
 
 const NOTIFICATIONS_TABLE = "notifications";
@@ -426,7 +426,7 @@ async function listMentionableUsers(userClient, tenantId, search) {
   const iter = userClient.listEntities({ queryOptions: { filter } });
 
   for await (const entity of iter) {
-    if (!userCanAccessTenant(entity, tenantId)) continue;
+    if (!userCanAccessTenant(entity, tenantId) || workspaceRoles(entity).includes("technician")) continue;
     const email = normalizeEmail(entity.email || entity.rowKey);
     if (!email) continue;
     if (seen.has(email)) continue;

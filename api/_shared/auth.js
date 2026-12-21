@@ -333,6 +333,12 @@ async function revokeSession(req) {
   } catch (_) {}
 }
 
+function workspaceRoles(user) {
+  const roles = normalizeRoleList(parseJson(user?.rolesJson, []));
+  // A portal-only assignment must never inherit a stale admin permission.
+  return roles.includes("technician") ? ["authenticated", "technician"] : roles;
+}
+
 async function requirePrincipal(context, req, options = {}) {
   let principal;
   try {
@@ -347,7 +353,11 @@ async function requirePrincipal(context, req, options = {}) {
     return null;
   }
   if (principal) {
-    if (principal.source === "dev") return principal;
+    if (principal.source === "dev") {
+      if (!principal.userRoles.includes("technician") || options.allowJobPortal === true) return principal;
+      context.res = { status: 403, body: { ok: false, error: "Technician access is limited to the Job Portal." } };
+      return null;
+    }
     try {
       const users = await getTableClient("useraccess");
       let user;
@@ -358,9 +368,13 @@ async function requirePrincipal(context, req, options = {}) {
         ["active", ""].includes(asString(user.status).toLowerCase());
       const locations = parseJson(user?.locationIdsJson, []);
       const tenant = resolveTenantId(req, req.body);
-      if (active && (flag(user.isSuperAdmin) || flag(user.allLocations) ||
-          Array.isArray(locations) && locations.some(id => asString(id).toLowerCase() === tenant))) {
-        return { ...principal, userRoles: normalizeRoleList(parseJson(user.rolesJson, [])) };
+      const userRoles = workspaceRoles(user);
+      const member = Array.isArray(locations) && locations.some(id => asString(id).toLowerCase() === tenant);
+      const allowed = userRoles.includes("technician")
+        ? options.allowJobPortal === true && member && asString(user.defaultLocationId).toLowerCase() === tenant
+        : member || flag(user?.isSuperAdmin) || flag(user?.allLocations);
+      if (active && allowed) {
+        return { ...principal, userRoles };
       }
       context.res = {
         status: 403,
@@ -391,6 +405,7 @@ module.exports = {
   asObject,
   normalizeEmail,
   normalizeRoleList,
+  workspaceRoles,
   readHeader,
   parseJson,
   getTableClient,

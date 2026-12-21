@@ -1,5 +1,5 @@
 import { CanDeactivateFn, Routes } from '@angular/router';
-import { areaAccessGuard, registeredGuard, registrationGuard, roleGuard } from './auth/auth.guards';
+import { areaAccessGuard, redirectTechnicianGuard, registeredGuard, registrationGuard, roleGuard } from './auth/auth.guards';
 import { customerProfileUnsavedGuard } from './pages/customer-profile/customer-profile.unsaved.guard';
 import { exodusDomainHome } from './pages/exodus-website-preview/exodus-domain-home.guard';
 import InvoiceDetailComponent from './pages/invoice-detail/invoice-detail.component';
@@ -11,6 +11,7 @@ const pendingPublicActionGuard: CanDeactivateFn<{ hasPendingAction(): boolean }>
 export const routes: Routes = [
   {
     path: 'exodus-editor-preview',
+    canActivate: [redirectTechnicianGuard],
     title: 'Exodus 4x4 | Preview Editor',
     data: { publicStorefront: true, ownerPreviewEditor: true },
     loadComponent: () => import('./pages/exodus-storefront-admin/exodus-site-editor.component')
@@ -48,6 +49,7 @@ export const routes: Routes = [
     path: '',
     pathMatch: 'full',
     title: 'Pathflow | Automotive Shop Management Software',
+    canActivate: [redirectTechnicianGuard],
     loadComponent: () =>
       import('./pages/corp-home/corp-home.component').then(m => m.default)
   },
@@ -105,6 +107,7 @@ export const routes: Routes = [
   },
   {
     path: 'signup',
+    canActivate: [redirectTechnicianGuard],
     loadComponent: () =>
       import('./pages/signup/signup.component').then(m => m.default)
   },
@@ -160,6 +163,7 @@ export const routes: Routes = [
     },
     {
       path: 'parts-requests/sample',
+      canActivate: [redirectTechnicianGuard],
       title: 'Parts Requests Sample | Pathflow',
       loadComponent: () =>
         import('./pages/parts-requests-preview/parts-requests-preview.component').then(m => m.default)

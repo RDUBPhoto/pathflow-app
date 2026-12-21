@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TableClient } = require("../_shared/table-client");
 const { hashPassword, issueSession, requirePrincipal } = require("../_shared/auth");
+const { resolveStaff } = require("../_shared/staff-access");
 const { issuePasswordReset, issuePasswordSetupInvitation, claimPasswordReset } = require("../_shared/password-reset");
 const access = require("../access");
 const jobPortal = require("../job-portal");
@@ -90,6 +91,92 @@ function passwordTokenFromEmail(message) {
   assert.ok(url, "email must contain a usable password setup link");
   return new URL(url).hash.slice("#reset_".length);
 }
+
+test("technician invitations activate only the assigned Job Portal and cannot be broadened by resending", () =>
+  invitationFixture(async ({ request, headers, messages, client, log, put }) => {
+    put("tenants", { partitionKey: "v1", rowKey: "tenant-b", name: "Other Shop" });
+    const email = "tech@example.test";
+    const invite = role => request("POST", { op: "invite-user", name: "Tech", email, role }, headers);
+    assert.equal((await invite("unknown")).status, 400);
+    const response = await invite("technician");
+    assert.equal(response.status, 200);
+    assert.equal(response.body.items.find(user => user.email === email).role, "technician");
+    assert.match(messages[0].content[0].value, /as Technician/);
+    assert.match(messages[0].content[0].value, /%2Fjob-portal%3Fshop%3Dtenant-a/);
+    assert.equal((await invite("user")).status, 409);
+    assert.equal((await invite("admin")).status, 409);
+    assert.equal(messages.length, 1);
+    const password = "InvitedTechPassword-123";
+    const token = passwordTokenFromEmail(messages[0]);
+    assert.equal((await request("POST", { op: "reset-password", token, password })).status, 200);
+    const login = await request("POST", { op: "password-login", email, password });
+    const auth = { cookie: login.headers["set-cookie"].split(";")[0], "x-tenant-id": "tenant-a" };
+    const me = (await request("GET", null, auth, { scope: "me" })).body;
+    assert.deepEqual(me.profile.roles, ["authenticated", "technician"]);
+    assert.deepEqual(me.locations, [{ id: "tenant-a", name: "Test Shop" }]);
+    assert.deepEqual(me.profile.locations, me.locations);
+    assert.equal(me.profile.areaAccess.reports, false);
+    assert.equal((await request("GET", null, auth, { scope: "users" })).status, 403);
+    for (const op of ["update-billing", "bootstrap", "update-user-access", "invite-user"]) {
+      assert.equal((await request("POST", { op, email, role: "admin" }, auth)).status, 403, op);
+    }
+    const req = { headers: auth, method: "GET" };
+    const context = { log };
+    assert.equal(await requirePrincipal(context, req), null);
+    assert.equal(context.res.status, 403);
+    assert.equal((await resolveStaff(req, client("useraccess"), "tenant-a")).authorized, false);
+    put("workitems", { partitionKey: "tenant-a", rowKey: "job-a", jobId: "JOB-01", invoiceId: "invoice-a",
+      customerId: "customer-a", checkedInAt: new Date().toISOString() });
+    put("servicedocuments", { partitionKey: "tenant-a", rowKey: "invoice-a", documentJson: JSON.stringify({
+      id: "invoice-a", documentType: "invoice", customerId: "customer-a", stage: "paid",
+      lineItems: [{ type: "labor", description: "Alignment", quantity: 1, unitPrice: 120 }]
+    }) });
+    await jobPortal(context, req);
+    assert.equal(context.res.status, 200);
+    assert.equal(context.res.body.role, "tech");
+    assert.deepEqual(context.res.body.workOrders.map(job => job.id), ["job-a"]);
+    await jobPortal(context, { ...req, query: { jobId: "job-a" } });
+    assert.deepEqual(context.res.body.labor, [{ description: "Alignment", sku: "", quantity: 1 }]);
+    await jobPortal(context, { ...req, method: "POST", body: { op: "request-parts", jobId: "job-a",
+      id: "a6925565-9dad-4d87-b660-c881fe159dec", urgency: "Today", lines: [{ description: "Bolt", quantity: 2 }] } });
+    assert.equal(context.res.status, 201);
+    await jobPortal(context, { ...req, method: "POST", body: { op: "review-part-request", decision: "approve" } });
+    assert.equal(context.res.status, 403);
+    await jobPortal(context, { ...req, headers: { ...auth, "x-tenant-id": "tenant-b" } });
+    assert.equal(context.res.status, 403);
+  }));
+
+test("moving an admin to Technician revokes sessions and restricts even stale roles to the selected shop", () =>
+  fixture(async ({ request, put, client, log }) => {
+    const email = "staff@example.test";
+    const admin = "owner@example.test";
+    for (const rowKey of [email, admin]) put("useraccess", {
+      partitionKey: "v1", rowKey, email: rowKey, rolesJson: '["authenticated","admin"]', status: "active",
+      locationIdsJson: '["shop-a","shop-b"]', defaultLocationId: "shop-b"
+    });
+    const session = async email => "pf_session=" + (await issueSession({ email, userId: email, userRoles: ["admin"] })).token;
+    const headers = { cookie: await session(admin), "x-tenant-id": "shop-a" };
+    const update = fields => request("POST", { op: "update-user-access", email, ...fields }, headers);
+    const oldSession = await session(email);
+    assert.equal((await update({ role: "technician", areaAccess: { reports: true } })).status, 400);
+    assert.equal((await update({ role: "technician" })).status, 200);
+    assert.equal((await request("GET", null, { cookie: oldSession }, { scope: "me" })).body.principal, null);
+    const req = { method: "GET", headers: { ...headers, cookie: await session(email) } };
+    const context = { log };
+    assert.equal(await requirePrincipal(context, req), null);
+    assert.equal((await resolveStaff(req, client("useraccess"), "shop-a")).authorized, false);
+    await jobPortal(context, req);
+    assert.equal(context.res.body.role, "tech");
+    await jobPortal(context, { ...req, headers: { ...req.headers, "x-tenant-id": "shop-b" } });
+    assert.equal(context.res.status, 403);
+    assert.equal((await update({ role: "user" })).status, 200);
+    await jobPortal(context, req);
+    assert.equal(context.res.status, 401);
+    req.headers.cookie = await session(email);
+    assert.deepEqual((await requirePrincipal(context, req)).userRoles, ["authenticated"]);
+    await jobPortal(context, req);
+    assert.equal(context.res.status, 403);
+  }));
 
 test("technician permission can be managed per location without changing other access", () => fixture(async ({ request, put, rows }) => {
   delete process.env.WEBSITE_SITE_NAME;

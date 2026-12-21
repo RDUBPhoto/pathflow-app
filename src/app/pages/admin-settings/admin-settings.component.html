@@ -616,6 +616,7 @@
                 <span class="ui-label">Role</span>
                 <select class="form-select" aria-label="Role" [(ngModel)]="newUserRole">
                   <option value="user">User</option>
+                  <option value="technician">Technician</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>
@@ -624,6 +625,9 @@
                 {{ invitationEmailSending() ? 'Sending…' : 'Add User' }}
               </button>
             </div>
+            @if (newUserRole === 'technician') {
+              <div class="sms-help">Technicians sign in directly to the Job Portal and can only use that portal.</div>
+            }
             <div class="sms-help">New team members receive a password setup link that expires in 72 hours (3 days).</div>
             <div class="summary-row">
               <span class="ui-badge" uiBadge color="primary">{{ userCount() }} users</span>
@@ -653,7 +657,7 @@
                     <div class="badges">
                       <span class="ui-badge" uiBadge [color]="user.role === 'admin' ? 'warning' : 'medium'">{{ user.role | titlecase }}</span>
                       @if (user.technician && user.role === 'user') {
-                        <span class="ui-badge" uiBadge color="medium">Technician</span>
+                        <span class="ui-badge" uiBadge color="medium">Job Portal access</span>
                       }
                       <span class="ui-badge" uiBadge [color]="user.status === 'active' ? 'success' : (user.status === 'disabled' ? 'danger' : 'tertiary')">
                         {{ user.status === 'disabled' ? 'Deactivated' : user.status }}
@@ -699,6 +703,7 @@
                             <select class="form-select" name="accessLevel" [ngModel]="draft.role"
                               (ngModelChange)="updateUserAccessDraft({ role: $event })" [disabled]="userAccessSaving()">
                               <option value="user">User</option>
+                              <option value="technician">Technician</option>
                               <option value="admin">Admin</option>
                             </select>
                           </label>
@@ -717,16 +722,18 @@
                                 }
                               </div>
                             </fieldset>
+                          } @else if (draft.role === 'technician') {
+                            <div class="area-access-admin-note">Job Portal only. Technicians go straight there when they sign in.</div>
                           } @else {
                             <div class="area-access-admin-note">Admins have access to every app area.</div>
                           }
                         }
                         @if (draft.role === 'user' && user.status !== 'disabled') {
                           <label class="area-access-option">
-                            <ui-checkbox aria-label="Technician (Job Portal)" [checked]="draft.technician" [disabled]="userAccessSaving()"
+                            <ui-checkbox aria-label="Also allow Job Portal access" [checked]="draft.technician" [disabled]="userAccessSaving()"
                               (controlChange)="updateUserAccessDraft({ technician: $event.detail.checked })">
                             </ui-checkbox>
-                            <span>Technician (Job Portal)</span>
+                            <span>Also allow Job Portal access</span>
                           </label>
                         }
                         @if (userAccessError()) {

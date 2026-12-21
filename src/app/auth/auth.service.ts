@@ -118,6 +118,7 @@ export class AuthService {
   readonly user = computed(() => this.stateSignal().user);
   readonly isAuthenticated = computed(() => this.stateSignal().user !== null);
   readonly isAdmin = computed(() => this.hasRole('admin'));
+  readonly isTechnician = computed(() => this.hasRole('technician'));
   readonly isRegistered = computed(() => this.accessSignal().registered);
   readonly needsRegistration = computed(() => this.isAuthenticated() && this.accessSignal().loaded && !this.accessSignal().registered);
   readonly isAccessLocked = computed(() => this.accessSignal().accessLocked);
@@ -132,6 +133,7 @@ export class AuthService {
   readonly areaAccess = computed(() => this.accessSignal().areaAccess);
   readonly locations = computed(() => this.accessSignal().locations);
   readonly defaultLocationId = computed(() => this.accessSignal().defaultLocationId);
+  readonly jobPortalUrl = computed(() => '/job-portal?shop=' + encodeURIComponent(this.defaultLocationId()));
 
   constructor() {
     void this.bootstrap();
@@ -189,6 +191,7 @@ export class AuthService {
   }
 
   hasAreaAccess(area: string): boolean {
+    if (this.isTechnician()) return false;
     const normalized = String(area || '').trim().toLowerCase();
     if (!normalized) return true;
     if (this.isAdmin() || this.isSuperAdmin()) return true;

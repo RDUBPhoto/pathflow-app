@@ -1,4 +1,12 @@
-@if (billingMode() && !auth.subscriptionBillingEnabled()) {
+@if (auth.isTechnician()) {
+  <section class="ui-content app-content register-page">
+    <div class="register-panel app-surface">
+      <h1>Job Portal unavailable</h1>
+      <p role="status">Contact your workspace admin to restore access.</p>
+      <button type="button" class="btn btn-primary" (click)="auth.signOut('/login')">Sign Out</button>
+    </div>
+  </section>
+} @else if (billingMode() && !auth.subscriptionBillingEnabled()) {
   <section class="ui-content app-content register-page">
     <div class="register-panel app-surface">
       <h1>Complimentary workspace access</h1>

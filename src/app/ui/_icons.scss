@@ -20,3 +20,9 @@ $icons: (
     mask-image: url("../../../node_modules/@tabler/icons/icons/outline/#{$icon}.svg");
   }
 }
+
+@each $brand in ("youtube", "instagram", "facebook") {
+  .ui-icon[data-icon="brand-#{$brand}"] {
+    mask-image: url("../../../node_modules/@tabler/icons/icons/filled/brand-#{$brand}.svg");
+  }
+}

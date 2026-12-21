@@ -208,3 +208,43 @@ test("Exodus rejects missing or malformed VINs before lookup, storage, or SMS, a
   assert.equal(other.res.body.vinRequired, false);
   assert.equal(other.res.body.policyProfile, null);
 });
+
+test("the current Squarespace payload keeps first referral on the profile and one answer per lead", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ Results: [] }));
+  const memory = createInMemoryTables();
+  const submit = async (message, referralSource = "") => {
+    const formBody = Buffer.from(new URLSearchParams({
+      source: "website-widget", name: "Referral Check", email: "source@example.invalid", phone: "+12105550150",
+      vin: "1FMDE5BH0MLA00001", smsOptIn: "false", message, referralSource
+    }).toString());
+    const { context } = await runWidgetLead({ memory, formBody });
+    assert.equal(context.res.status, 200);
+    return context.res.body;
+  };
+  const text = "Lift kit\n\nVehicle: Ford Bronco\nModel and year: 2024 Ford Bronco\nHeard about us: Google Search";
+  const lead = await submit(text);
+  assert.equal((await submit(text)).leadId, lead.leadId);
+  assert.equal((await submit("Second visit", "YouTube")).customerId, lead.customerId);
+  assert.equal((await submit("No referral on this visit")).customerId, lead.customerId);
+  const customers = [...memory.tables.get("customers").values()];
+  const leads = [...memory.tables.get("workitems").values()];
+  assert.equal(customers.length, 1);
+  assert.equal(customers[0].referralSource, "Google Search");
+  assert.deepEqual(leads.map(row => row.referralSource), ["Google Search", "YouTube", ""]);
+  assert.equal(leads[0].message, text);
+  assert.ok(leads.every(row => row.leadSource === "web" && row.intakeSource === "website-widget"));
+});
+
+test("only known referral choices become labels, including existing widget notes", () => {
+  const { leadReferral, customerReferral } = require("../_shared/referral-source");
+  const block = "[Web Lead - website-widget • 12/21/2026, 9:01 AM]\nLift\nHeard about us: Friend";
+  for (const choice of ["YouTube", "Facebook", "Instagram", "Google Search", "Friend", "Drove By", "Other"]) {
+    assert.equal(leadReferral({ intakeSource: "website-widget", message: "Test\r\nHeard about us: " + choice + "\r\n" }), choice);
+  }
+  assert.equal(leadReferral({ source: "phone", message: "Heard about us: Facebook" }), "");
+  assert.equal(leadReferral({ source: "website-widget", message: "Heard about us: YouTube\nFree text" }), "");
+  assert.equal(leadReferral({ referralSource: "untrusted input" }), "");
+  assert.equal(customerReferral({ notes: "I saw a YouTube video" }), "");
+  assert.equal(customerReferral({ notes: block + "\n\n" + block.replace("Friend", "Instagram") }), "Friend");
+  assert.equal(customerReferral({ notes: "New note", notesHistory: JSON.stringify([{ text: block }]) }), "Friend");
+});

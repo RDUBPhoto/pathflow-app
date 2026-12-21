@@ -42,8 +42,13 @@
             </div>
           }
         </div>
-        @if (customerCreatedAt) {
-          <div class="hero-since">Customer since {{ customerSinceLabel() }}</div>
+        @if (customerId() && !loading()) {
+          <div class="hero-since">
+            @if (customerCreatedAt) {
+              <span>Customer since {{ customerSinceLabel() }}</span>
+            }
+            <span class="profile-source">Lead source <app-lead-source [source]="referralSource" /></span>
+          </div>
         }
         <div class="hero-meta">
           <span>{{ email || 'No email set' }}</span>

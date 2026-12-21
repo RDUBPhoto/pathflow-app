@@ -4,6 +4,7 @@ const { salesPeriods } = require("../_shared/sales-periods");
 const { readDocumentSnapshot } = require("../service-documents");
 const { resolveStaff } = require("../_shared/staff-access");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
+const { leadReferral } = require("../_shared/referral-source");
 const { resolveTenantId } = require("../_shared/tenant");
 let AzureTableClient = null;
 try {
@@ -130,6 +131,7 @@ function allowApiKeyRead(req, method, scope) {
     "invoice-aging",
     "aging",
     "lead-sources",
+    "referral-sources",
     "sources",
     "communications",
     "communication-volume",
@@ -1209,6 +1211,8 @@ function buildModel(raw, scheduleSettings, boundary) {
       customerId,
       customerName: asString(entity.customerName) || asString(customer && customer.name),
       source,
+      referralSource: leadReferral(entity),
+      originatedAsLead: !!asString(entity.leadSource),
       createdAt,
       updatedAt,
       closedAt,
@@ -1751,6 +1755,34 @@ function buildLeadSources(model, window) {
     .sort((a, b) => b.lead_count - a.lead_count || a.source_key.localeCompare(b.source_key));
 }
 
+// Keep the channel report used by Power BI unchanged. Attribute each surviving
+// lead by its own answer and intake date, even after it leaves the Leads lane.
+function buildReferralSources(model, window) {
+  const leadIds = new Set();
+  for (const event of model.events) {
+    if (event.fromStage === "lead" || event.toStage === "lead") leadIds.add(event.workItemId);
+  }
+  const groups = new Map();
+  let total = 0;
+  for (const item of model.workItems) {
+    if (item.stage !== "lead" && !item.originatedAsLead && !leadIds.has(item.id)) continue;
+    if (!inRange(item.createdAt, window.from, window.to)) continue;
+    const key = item.referralSource || "Not provided";
+    if (!groups.has(key)) groups.set(key, { count: 0, customers: new Set() });
+    const group = groups.get(key);
+    group.count++;
+    total++;
+    if (item.customerId) group.customers.add(item.customerId);
+  }
+  return Array.from(groups, ([referral_source, group]) => ({
+    referral_source,
+    lead_count: group.count,
+    customer_count: group.customers.size,
+    share_pct: pct(group.count, total)
+  })).sort((a, b) => Number(a.referral_source === "Not provided") - Number(b.referral_source === "Not provided")
+    || b.lead_count - a.lead_count || a.referral_source.localeCompare(b.referral_source));
+}
+
 function buildCommunicationVolume(model, window) {
   const byKey = new Map();
   for (const item of model.communications) {
@@ -1832,6 +1864,7 @@ function buildPayload(model, window) {
       salesTrend,
       invoiceAging,
       leadSources,
+      referralSources: buildReferralSources(model, window),
       communicationVolume,
       jobTiming,
       productionForecast,
@@ -1859,6 +1892,9 @@ function responseByScope(scope, payload) {
   }
   if (normalized === "lead-sources" || normalized === "sources") {
     return { ...payload, table: "leadSources", rows: payload.tables.leadSources };
+  }
+  if (normalized === "referral-sources") {
+    return { ...payload, table: "referralSources", rows: payload.tables.referralSources };
   }
   if (normalized === "communications" || normalized === "communication-volume") {
     return { ...payload, table: "communicationVolume", rows: payload.tables.communicationVolume };
@@ -2062,6 +2098,7 @@ module.exports = async function (context, req) {
           "sales-trend",
           "invoice-aging",
           "lead-sources",
+          "referral-sources",
           "communications",
           "job-timing",
           "production-forecast",

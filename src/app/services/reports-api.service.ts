@@ -66,6 +66,13 @@ export type ReportsLeadSourceRow = {
   pipeline_amount: number;
 };
 
+export type ReportsReferralRow = {
+  referral_source: string;
+  lead_count: number;
+  customer_count: number;
+  share_pct: number;
+};
+
 export type ReportsCommunicationRow = {
   channel: string;
   direction: 'inbound' | 'outbound';
@@ -120,6 +127,7 @@ export type ReportsTables = {
   salesTrend: ReportsSalesTrendRow[];
   invoiceAging: ReportsInvoiceAgingRow[];
   leadSources: ReportsLeadSourceRow[];
+  referralSources?: ReportsReferralRow[];
   communicationVolume: ReportsCommunicationRow[];
   jobTiming: ReportsJobTimingRow[];
   productionForecast: ReportsProductionForecastRow[];

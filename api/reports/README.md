@@ -11,6 +11,7 @@
 - `GET /api/reports/sales-trend`
 - `GET /api/reports/invoice-aging`
 - `GET /api/reports/lead-sources`
+- `GET /api/reports/referral-sources`
 - `GET /api/reports/communications`
 - `GET /api/reports/production-forecast`
 - `GET /api/reports/cashflow-forecast`
@@ -63,6 +64,7 @@ own dates so collecting an older balance does not rebook the original sale.
     "salesTrend": [],
     "invoiceAging": [],
     "leadSources": [],
+    "referralSources": [],
     "communicationVolume": [],
     "productionForecast": [],
     "cashflowForecast": []
@@ -71,6 +73,20 @@ own dates so collecting an older balance does not rebook the original sale.
 ```
 
 Scoped endpoints return `rows` for one table and include shared metadata.
+
+## Lead attribution
+
+The Lead Sources tab and CSV use `referralSources`. Each row includes the customer's
+answer (`referral_source`), `lead_count`, distinct `customer_count` within the group
+and `share_pct` of leads created in the selected dates. The shop reporting start
+applies. A lead that moves stages still counts once. A customer can appear in
+more than one group if they give different answers on separate visits.
+
+The website widget accepts `referralSource`. Existing Squarespace submissions use
+the final “Heard about us” line. Missing or unrecognized answers appear as
+“Not provided”. “Other” counts only an explicit choice. Customer profiles keep
+the first known answer. The older `leadSources` dataset still groups open leads by
+channel, such as web or phone, for existing integrations.
 
 ## Power BI embed config
 

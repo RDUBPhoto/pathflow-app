@@ -1,5 +1,35 @@
 # Azure Deployment Plan
 
+> **Status:** Validated
+
+## Report tabs and lead attribution · 2026-12-21
+
+The owner approved releasing the application after verification. Use the existing Pathflow GitHub Actions workflow for the production Static Web App and managed Functions. This release keeps the same tenant boundaries, database schema, staff permissions, Squarespace embed, storefront preview, domains, payment processing and messaging settings.
+
+- [x] All validation checks pass
+  - [x] Check Azure CLI authentication, target and existing CI/CD configuration
+  - [x] Review roles and confirm no infrastructure, provisioning, access or workflow changes
+  - [x] Run dependency audits, API regressions, Angular tests, production build and artifact check
+  - [x] Check startup and production browser flows in isolated workspaces
+  - [x] Verify isolated shop tests and final release diff
+
+## 7. Validation Proof · 2026-12-21
+
+The following times are UTC. No live customer data was used for automated tests.
+
+| Time | Check | Result |
+| --- | --- | --- |
+| 20:12 | `npm run build` and `npm run verify:deploy-output` | Production output verified. Existing component size and CommonJS warnings remain. |
+| 20:13 | `npm run test:api` and `npm run test:unit:ci` | 208 API and 122 Angular passed. Four conditional integration tests run separately below. |
+| 20:13 | `npm run test:auth:production` | 43 passed using disposable data, including website referral capture, report tabs, navigation, mobile and CSV. |
+| 20:14 | `npm run test:e2e:regression` | Three startup checks passed on a separate local port. |
+| 20:14 | `az staticwebapp show --subscription Pathflow`, `gh workflow list`, `git diff -- .github infra` | Existing app and repository match the approved production target. No resource, role, deployment workflow or policy changes. |
+| 20:14 | `npm audit --audit-level=high` and API production audit | Both reported zero vulnerabilities. |
+| 20:15 | `npm run test:shop:isolated` | Four API integration tests and 45 browser workflows passed with separate ports and a disposable local TLS emulator. |
+| 20:16 | `git diff --check` and release review | Clean diff. Remote main matches the tested base. |
+
+## Prior releases
+
 > **Status:** Vehicle intake/tabs and production reset verified; final appointment vehicle snapshots validated locally and releasing.
 
 ## Current rollout scope

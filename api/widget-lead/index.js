@@ -1,4 +1,5 @@
 const { scopedTenantPartition } = require("../_shared/notification-partition");
+const { leadReferral, customerReferral } = require("../_shared/referral-source");
 const { SmsClient } = require("@azure/communication-sms");
 const { TableClient } = require("../_shared/table-client");
 const { randomUUID } = require("crypto");
@@ -382,6 +383,8 @@ function customerFromEntity(entity) {
     vin: asString(entity.vin),
     creator: asString(entity.creator),
     notes: asString(entity.notes),
+    referralSource: entity.referralSource,
+    notesHistory: entity.notesHistory,
     createdAt: asString(entity.createdAt),
     updatedAt: asString(entity.updatedAt),
     smsConsentStatus: asString(entity.smsConsentStatus)
@@ -538,6 +541,7 @@ async function createCustomer(customersClient, inbound, tenantId) {
     vehicleTrim: asString(inbound.vehicleTrim),
     creator: AUTO_CREATED_CREATOR,
     notes: mergeNotes("", inbound.message, inbound.sourceName),
+    referralSource: inbound.referralSource,
     leadSource: "web",
     createdAt: now,
     updatedAt: now
@@ -598,6 +602,12 @@ async function updateCustomerFromInbound(customersClient, customer, inbound, ten
   Object.assign(patch, added.patch);
   inbound.vehicleId = added.vehicle?.id || "";
   if (!asString(customer.creator)) patch.creator = AUTO_CREATED_CREATOR;
+
+  // Preserve the first known referral, including older answers stored in notes.
+  if (!customer.referralSource) {
+    const referral = customerReferral(customer) || inbound.referralSource;
+    if (referral) patch.referralSource = referral;
+  }
 
   const nextNotes = mergeNotes(customer.notes, inbound.message, inbound.sourceName);
   if (nextNotes !== asString(customer.notes)) patch.notes = nextNotes;
@@ -783,6 +793,8 @@ async function findExistingLeadForCustomer(workItemsClient, laneId, customerId, 
       ["vehicleYear", "vehicleMake", "vehicleModel"].some(key => asString(entity[key]).toLowerCase() !== asString(inbound[key]).toLowerCase())) continue;
     if (asString(entity.source) !== "web" || asString(entity.message) !== asString(inbound.message) ||
         asString(entity.vin) !== asString(inbound.vin)) continue;
+    const previousReferral = leadReferral(entity);
+    if (previousReferral && inbound.referralSource && previousReferral !== inbound.referralSource) continue;
     const createdAt = asString(entity.createdAt);
     const updatedAt = asString(entity.updatedAt);
     const ts = Date.parse(updatedAt || createdAt || "");
@@ -838,6 +850,7 @@ async function createLead(workItemsClient, laneId, inbound, customer, tenantId) 
     source: "web",
     leadSource: "web",
     intakeSource: sourceName,
+    referralSource: inbound.referralSource,
     origin: sourceName,
     channel: "website",
     contactEmail: customer.email || "",
@@ -879,6 +892,7 @@ async function touchLead(workItemsClient, id, inbound, tenantId, laneId, custome
       source: "web",
       leadSource: "web",
       intakeSource: sourceName,
+      ...(inbound.referralSource ? { referralSource: inbound.referralSource } : {}),
       origin: sourceName,
       channel: "website",
       contactEmail: asString(customer && customer.email),
@@ -1123,6 +1137,7 @@ function inboundFromBody(req, body) {
     vehicleTrim: asString(body.vehicleTrim || body.trim),
     message,
     sourceName,
+    referralSource: leadReferral({ source: sourceName, referralSource: body.referralSource, message }),
     smsOptInProvided,
     smsOptIn,
     consentMethod: asString(body.consentMethod || "web-checkbox"),
@@ -1160,7 +1175,7 @@ async function handleLead(context, req, storefront) {
       securedByApiKey: !!asString(process.env.WIDGET_API_KEY),
       vinRequired,
       policyProfile: isExodusWorkspace(tenantId) ? "exodus4x4" : null,
-      accepts: ["name", "phone", "email", "vin", "message", "smsOptIn"],
+      accepts: ["name", "phone", "email", "vin", "message", "referralSource", "smsOptIn"],
       requiredFields: ["email or phone", "name (recommended)", "message", "smsOptIn (if phone will receive SMS)",
         vinRequired ? "vin (required, 17 chars, A-HJ-NPR-Z0-9)" : "vin (optional, 17 chars, A-HJ-NPR-Z0-9 if provided)"]
     });

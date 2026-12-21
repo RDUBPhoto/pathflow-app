@@ -1,6 +1,7 @@
 import { UiBadge, UiInput, UiTextarea } from '../../ui/controls';
 import { TrailBlock } from '../../ui/trail-loader';
 import { UiIcon } from '../../ui/icons';
+import { LeadSourceComponent } from '../../ui/lead-source';
 import { UiModal } from '../../ui/overlays';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -103,6 +104,7 @@ function withoutLinkedQuotes<T extends Pick<InvoiceDetail, 'id' | 'documentType'
     CommonModule,
     FormsModule,
     UiIcon,
+    LeadSourceComponent,
     UiModal,
     UiInput,
     UiTextarea,
@@ -274,6 +276,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     this.primaryVehicleId.set(this.selectedVehicleId());
   }
 
+  referralSource = '';
   firstName = '';
   lastName = '';
   phone = '';
@@ -2291,6 +2294,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   }
 
   private fillForm(customer: Customer): void {
+    this.referralSource = customer.referralSource || '';
     const fullName = (customer.name || '').trim();
     const parts = fullName.split(/\s+/).filter(Boolean);
     this.firstName = customer.firstName || (parts.slice(0, -1).join(' ') || parts[0] || '');
@@ -2367,6 +2371,7 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
   }
 
   private resetForm(): void {
+    this.referralSource = '';
     const vehicle = { id: crypto.randomUUID() };
     this.vehicleDrafts.set([vehicle]);
     this.primaryVehicleId.set('');

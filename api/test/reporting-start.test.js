@@ -137,3 +137,32 @@ test("pending parts still use catalog costs in the forecast", async t => {
   assert.equal(scans.filter(name => name === "inventoryitems").length, 1);
   assert.equal(body.tables.productionForecast[0].pending_need_spend, 30);
 });
+
+test("lead referrals follow the intake date, survive moves, separate channels and count customers once per source", async t => {
+  const web = { laneId: "l", createdAt: midnight, customerId: "a", source: "web", leadSource: "web", intakeSource: "website-widget" };
+  const request = fixture(t, [], {
+    workitems: [
+      { ...web, rowKey: "old", createdAt: before, updatedAt: midnight, referralSource: "Facebook" },
+      { ...web, rowKey: "one", message: "Service\nHeard about us: YouTube" },
+      { ...web, rowKey: "two", laneId: "q", referralSource: "YouTube" },
+      { ...web, rowKey: "three", referralSource: "Other", customerId: "b" },
+      { ...web, rowKey: "four", message: "No answer" },
+      { rowKey: "direct", createdAt: midnight, laneId: "i", customerId: "a" },
+      { rowKey: "later", createdAt: "2026-12-22T06:00:00Z", laneId: "l", referralSource: "Drove By" }
+    ],
+    events: [
+      { type: "created", workItemId: "two", at: midnight, laneId: "l" },
+      { type: "moved", workItemId: "two", at: evening, fromLaneId: "l", toLaneId: "q" }
+    ]
+  });
+  const { status, body } = await request({ scope: "referral-sources", from: launch, to: launch });
+  assert.equal(status, 200);
+  assert.equal(body.table, "referralSources");
+  assert.deepEqual(body.rows, [
+    { referral_source: "YouTube", lead_count: 2, customer_count: 1, share_pct: 50 },
+    { referral_source: "Other", lead_count: 1, customer_count: 1, share_pct: 25 },
+    { referral_source: "Not provided", lead_count: 1, customer_count: 1, share_pct: 25 }
+  ]);
+  assert.equal(body.tables.leadSources[0].source_key, "web");
+  assert.deepEqual((await request({ scope: "referral-sources", from: "2026-12-23", to: "2026-12-23" })).body.rows, []);
+});

@@ -1,5 +1,6 @@
 // api/customers/index.js
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
+const { customerReferral } = require("../_shared/referral-source");
 const { randomUUID } = require("crypto");
 const { resolveTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
@@ -359,6 +360,7 @@ function toCustomerDto(entity) {
     smsConsentKeyword: toStr(entity.smsConsentKeyword),
     smsConsentLastKeywordAt: toStr(entity.smsConsentLastKeywordAt),
     smsConsentUpdatedAt: toStr(entity.smsConsentUpdatedAt),
+    referralSource: customerReferral(entity, parsedHistory),
     notes: notesFromHistory(parsedHistory, entity.notes),
     notesHistory: parsedHistory,
     createdAt: toStr(entity.createdAt),
@@ -708,6 +710,10 @@ function buildMergePatch(targetEntity, sourceEntity, tenantId) {
       patch.secondaryEmail = sourceSecondary;
     }
   }
+
+  const referral = customerReferral(targetEntity)
+    || customerReferral(sourceEntity);
+  if (referral) patch.referralSource = referral;
 
   const mergedNotes = combineNotes(targetEntity.notes, sourceEntity.notes);
   if (toStr(mergedNotes).trim() !== toStr(targetEntity.notes).trim()) patch.notes = mergedNotes;
@@ -1373,8 +1379,15 @@ module.exports = async function (context, req) {
         }
         setIfPresent(patch, b, "createdAt");
         patch.updatedAt = new Date().toISOString();
-        if (VEHICLE_FIELDS.some(key => Object.hasOwn(b, key)) || Object.hasOwn(b, "vehicles") || Object.hasOwn(b, "primaryVehicleId")) {
-          Object.assign(patch, updateVehicles(await getCustomerEntity(client, id, tenantId) || { rowKey: id }, b));
+        const vehicleEdit = VEHICLE_FIELDS.some(key => Object.hasOwn(b, key)) || Object.hasOwn(b, "vehicles") || Object.hasOwn(b, "primaryVehicleId");
+        if (vehicleEdit || Object.hasOwn(patch, "notes") || Object.hasOwn(patch, "notesHistory")) {
+          const current = await getCustomerEntity(client, id, tenantId) || { rowKey: id };
+          if (vehicleEdit) Object.assign(patch, updateVehicles(current, b));
+          // Keep a legacy first-touch answer when staff replace the customer's notes.
+          if (!current.referralSource) {
+            const previous = customerReferral(current);
+            if (previous) patch.referralSource = previous;
+          }
         }
         await client.upsertEntity(patch, "Merge");
         context.res = { status: 200, headers: { "content-type": "application/json" }, body: { ok: true, id } };

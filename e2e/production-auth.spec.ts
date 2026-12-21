@@ -1613,3 +1613,63 @@ test('desktop dashboard lanes leave only the horizontal scrollbar above the foot
   await board.evaluate(element => element.scrollLeft = element.scrollWidth);
   await expect(lanes.last()).toBeInViewport();
 });
+
+test('website referrals appear on the customer and in Lead Sources with one row per source', async ({ page, request }) => {
+  const account = await workspace(request);
+  const contact = {
+    tenantId: account.tenant, name: 'Referral Customer', source: 'website-widget',
+    email: 'referral@example.invalid', phone: '+12105550191', smsOptIn: false
+  };
+  const submit = async (message: string) => {
+    const response = await request.post('/api/widget/lead', { data: { ...contact, message } });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const first = 'Lift kit\n\nVehicle: Ford Bronco\nModel and year: 2024 Bronco\nHeard about us: YouTube';
+  const lead = await submit(first);
+  expect((await submit(first)).leadId).toBe(lead.leadId);
+  expect((await submit('Alignment\nHeard about us: Google Search')).customerId).toBe(lead.customerId);
+  await submit('Winch mount');
+  await signIn(page, account.email, account.password);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/customers/' + lead.customerId);
+  await expect(page.locator('.profile-source')).toContainText('YouTube');
+  await expect(page.locator('.profile-source ui-icon')).toHaveAttribute('data-icon', 'brand-youtube');
+  await page.goto('/reports');
+  const tabs = page.getByRole('tablist', { name: 'Report sections' });
+  await expect(tabs.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Sales Performance' })).toBeVisible();
+  const initialRange = await page.getByLabel('Report start date').inputValue();
+  await tabs.getByRole('tab', { name: 'Lead Sources' }).click();
+  await expect(page).toHaveURL(/section=lead-sources/);
+  await expect(page.getByRole('heading', { name: 'Sales Performance' })).toHaveCount(0);
+  const section = page.getByRole('region', { name: 'Lead Sources' });
+  await expect(section).toContainText('2 of 3');
+  await expect(section.locator('tbody tr')).toHaveCount(3);
+  for (const label of ['YouTube', 'Google Search', 'Not provided']) {
+    await expect(section.getByRole('row', { name: new RegExp(label) })).toContainText('33.3%');
+  }
+  const download = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download lead sources CSV' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^lead-sources-.*\.csv$/);
+  await page.setViewportSize({ width: 375, height: 740 });
+  await expect(section.getByText('Google Search')).toBeVisible();
+  expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  expect(await tabs.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  for (const [label, heading] of [
+    ['Collections', 'Invoiced Sales and Collections'], ['Forecast', 'Forecast Outlook'],
+    ['Pipeline', 'Pipeline & Cashflow'], ['Profitability', 'Job Profitability & Timeline'], ['Labor', 'Labor Accuracy']
+  ]) {
+    await tabs.getByRole('tab', { name: label, exact: true }).click();
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    await expect(section).toHaveCount(0);
+    await expect(page.getByLabel('Report start date')).toHaveValue(initialRange);
+  }
+  await tabs.getByRole('tab', { name: 'Labor' }).press('ArrowRight');
+  await expect(tabs.getByRole('tab', { name: 'Overview' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Sales Performance' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Labor Accuracy' })).toBeVisible();
+  await page.reload();
+  await expect(tabs.getByRole('tab', { name: 'Labor' })).toHaveAttribute('aria-selected', 'true');
+});

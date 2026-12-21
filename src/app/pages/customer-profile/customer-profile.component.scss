@@ -116,7 +116,18 @@
   flex-wrap: wrap;
 }
 
+.profile-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
 .hero-since {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin-top: -4px;
   margin-bottom: 6px;
   font-size: 11px;

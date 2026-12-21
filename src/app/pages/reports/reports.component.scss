@@ -7,6 +7,21 @@
   --padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
 
+.report-tabs {
+  margin-bottom: 16px;
+  .nav-link { padding: 9px 13px; white-space: nowrap; }
+  .nav-link:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -3px; }
+}
+
+@media (max-width: 860px) {
+  .report-tabs {
+    gap: 4px;
+    padding-bottom: 10px;
+    .nav-link { flex: 1 0 auto; font-size: 12px; border-radius: 6px; padding: 9px 7px; }
+    .nav-link.active { background: var(--tblr-primary); border-color: var(--tblr-primary); color: white; }
+  }
+}
+
 .reports-toolbar {
   display: block;
   margin-bottom: 8px;
@@ -135,7 +150,7 @@
 }
 
 .reports-section-heading {
-  margin: 26px 2px 14px;
+  margin: 18px 2px 14px;
   padding-left: 10px;
   border-left: 2px solid var(--section-accent, var(--app-border-subtle));
 }
@@ -146,6 +161,30 @@
 
 .reports-section-heading.section-forecast { --section-accent: #22d3ee; }
 .reports-section-heading.section-sales { --section-accent: #22c55e; }
+.referrals {
+  --section-accent: #0ea5b5;
+  --section-card-accent: var(--section-accent);
+  .card-header { justify-content: space-between; gap: 10px; font-size: 13px; }
+  table { width: 100%; color: var(--app-text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--app-border-subtle); padding: 10px 16px; text-align: right; }
+  th:first-child { text-align: left; }
+  thead th { font-size: 12px; font-weight: 500; color: var(--app-text-muted); }
+  td:last-child { width: 44%; }
+  .referral-share { display: grid; align-items: center; grid-template-columns: 1fr 56px; gap: 8px; }
+  .referral-share span, .referral-share i { display: block; height: 6px; border-radius: 3px; }
+  .referral-share span { background: var(--app-border-subtle); }
+  .referral-share i { background: var(--section-accent); }
+  .unreported i { background: var(--app-text-muted); }
+  .card-summary, .reports-empty { margin: 0; padding: 12px 16px; }
+  @media (max-width: 720px) {
+    th, td { padding: 9px 5px; font-size: 12px; }
+    thead th { font-size: 11px; }
+    td:last-child { width: auto; }
+    .referral-share { display: block; }
+    .referral-share span { display: none; }
+  }
+}
+
 .reports-section-heading.section-pipeline { --section-accent: #3b82f6; }
 .reports-section-heading.section-profitability { --section-accent: #f59e0b; }
 .reports-section-heading.section-labor { --section-accent: #a78bfa; }

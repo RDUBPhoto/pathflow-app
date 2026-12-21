@@ -1,9 +1,12 @@
 import { UiIcon } from '../../ui/icons';
+import { LeadSourceComponent } from '../../ui/lead-source';
 
 import { Component, OnInit, AfterViewInit, OnDestroy, ElementRef, ViewChild, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
-import { Params, RouterLink } from '@angular/router';
+import { ActivatedRoute, Params, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { TrailBlock } from '../../ui/trail-loader';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
@@ -28,6 +31,16 @@ import { AppSettingsApiService } from '../../services/app-settings-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
 import { environment } from '../../../environments/environment';
 import type * as powerbi from 'powerbi-client';
+
+const REPORT_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'collections', label: 'Collections' },
+  { id: 'lead-sources', label: 'Lead Sources' },
+  { id: 'forecast', label: 'Forecast' },
+  { id: 'pipeline', label: 'Pipeline' },
+  { id: 'profitability', label: 'Profitability' },
+  { id: 'labor', label: 'Labor' }
+] as const;
 
 const BUSINESS_LABOR_RATES_SETTING_KEY = 'business.labor.rates';
 const SCHEDULE_SETTINGS_KEY = 'schedule.settings';
@@ -108,7 +121,9 @@ type MissingCostLine = {
   standalone: true,
   imports: [
     RouterLink,
+    TrailBlock,
     UiIcon,
+    LeadSourceComponent,
     UserMenuComponent,
     PageBackButtonComponent,
     CompanySwitcherComponent
@@ -156,6 +171,28 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   readonly forecastMonths = signal<'3' | '6' | '9' | '12'>('3');
   readonly openingCash = signal(0);
   readonly data = signal<ReportsResponse | null>(null);
+  private readonly query = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
+  readonly tabs = computed(() => REPORT_TABS.filter(tab =>
+    tab.id !== 'collections' || !!this.data()?.tables.salesPeriods));
+  readonly section = computed(() =>
+    this.tabs().find(tab => tab.id === this.query().get('section'))?.id ?? 'overview');
+
+  moveTab(event: KeyboardEvent, index: number): void {
+    const count = this.tabs().length;
+    let target: number;
+    switch (event.key) {
+      case 'ArrowRight': target = (index + 1) % count; break;
+      case 'ArrowLeft': target = (index + count - 1) % count; break;
+      case 'Home': target = 0; break;
+      case 'End': target = count - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const next = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target];
+    next?.focus();
+    next?.click();
+  }
+
   readonly powerBi = signal<PowerBiConfigResponse['powerBi'] | null>(null);
   readonly powerBiLoading = signal(false);
   readonly powerBiWebUrl = signal<SafeResourceUrl | null>(null);
@@ -576,6 +613,14 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   readonly funnel = computed<ReportsFunnelRow[]>(() => this.data()?.tables?.funnel || []);
   readonly trend = computed<ReportsSalesTrendRow[]>(() => this.data()?.tables?.salesTrend || []);
   readonly aging = computed<ReportsInvoiceAgingRow[]>(() => this.data()?.tables?.invoiceAging || []);
+  readonly referralReport = computed(() => {
+    const rows = this.data()?.tables.referralSources;
+    if (!rows) return null;
+    const total = rows.reduce((count, row) => count + row.lead_count, 0);
+    const missing = rows.find(row => row.referral_source === 'Not provided')?.lead_count ?? 0;
+    return { rows, total, answered: total - missing };
+  });
+
   readonly leadSources = computed<ReportsLeadSourceRow[]>(() => this.data()?.tables?.leadSources || []);
   readonly communications = computed<ReportsCommunicationRow[]>(() => this.data()?.tables?.communicationVolume || []);
   readonly jobTiming = computed<ReportsJobTimingRow[]>(() => this.data()?.tables?.jobTiming || []);
@@ -935,6 +980,14 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
     }
     this.powerBiService?.reset(this.powerBiHostEl);
     this.powerBiReport = null;
+  }
+
+  downloadLeadSources(): void {
+    const report = this.data();
+    if (!report?.tables.referralSources?.length) return;
+    const { periodStart, periodEnd } = report.filters;
+    this.downloadBlob(`lead-sources-${periodStart}-${periodEnd}.csv`,
+      this.toCsv(report.tables.referralSources), 'text/csv;charset=utf-8');
   }
 
   downloadCurrentReport(): void {

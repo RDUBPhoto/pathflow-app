@@ -8,6 +8,7 @@ export type Customer = {
   business?: string;
   accountManager?: string;
   creator?: string;
+  referralSource?: string;
   position?: string;
   title?: string;
   name: string;

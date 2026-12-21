@@ -12,6 +12,17 @@
 </header>
 
 <div class="ui-content app-padding app-content reports-content">
+  <ng-container [trailBlock]="loading()" trailLabel="Loading reports…"></ng-container>
+  <div class="nav nav-tabs report-tabs" role="tablist" aria-label="Report sections">
+    @for (tab of tabs(); track tab.id; let index = $index) {
+      <button class="nav-link" type="button" role="tab" [id]="'report-' + tab.id"
+        [class.active]="section() === tab.id" [attr.aria-selected]="section() === tab.id"
+        [attr.tabindex]="section() === tab.id ? 0 : -1" aria-controls="report-panel"
+        [routerLink]="[]" [queryParams]="{ section: tab.id }" queryParamsHandling="merge"
+        (keydown)="moveTab($event, index)">{{ tab.label }}</button>
+    }
+  </div>
+
   <div class="reports-toolbar">
     <div class="reports-toolbar-line">
       @if (data(); as report) {
@@ -21,9 +32,6 @@
           }
           Updated {{ formatDateTime(report.generatedAt) }}
         </div>
-      }
-      @if (loading()) {
-        <div class="reports-meta trail-loader" role="status">Loading report...</div>
       }
       <label class="reports-select-wrap">
         <span>Start</span>
@@ -47,20 +55,22 @@
         Apply Range
       </button>
       <button class="btn ui-button btn-outline-primary btn-sm" type="button" (click)="downloadCurrentReport()" [disabled]="!data() || loading()">
-        Download
+        Download all
       </button>
-      <label class="reports-select-wrap horizon-select-end">
-        <span>Forecast Horizon</span>
-        <select class="form-select" [value]="forecastMonths()" (change)="forecastMonths.set($any($event.target).value); refresh()">
-          <option value="3">3 months</option>
-          <option value="6">6 months</option>
-          <option value="9">9 months</option>
-          <option value="12">12 months</option>
-        </select>
-      </label>
-      <div class="reports-meta horizon-note">
-        Forward-looking window for labor/cashflow forecasting.
-      </div>
+      @if (section() === 'forecast' || section() === 'pipeline' || section() === 'profitability') {
+        <label class="reports-select-wrap horizon-select-end">
+          <span>Forecast Horizon</span>
+          <select class="form-select" [value]="forecastMonths()" (change)="forecastMonths.set($any($event.target).value); refresh()">
+            <option value="3">3 months</option>
+            <option value="6">6 months</option>
+            <option value="9">9 months</option>
+            <option value="12">12 months</option>
+          </select>
+        </label>
+        <div class="reports-meta horizon-note">
+          Forward-looking window for labor/cashflow forecasting.
+        </div>
+      }
     </div>
   </div>
 
@@ -70,545 +80,612 @@
   @if (error()) {
     <div class="reports-feedback error">{{ error() }}</div>
   }
-  @if (data()?.tables?.salesPeriods) {
-    <section class="app-surface app-padding">
-      <h3>Invoiced Sales and Collections</h3>
-      <p>Collections reflect payments recorded in Pathflow's payment ledger. Reconcile older transactions before using these totals for a historical close.</p>
-      <label class="reports-select-wrap">
-        <span>Group by</span>
-        <select class="form-select" [value]="salesGrouping()" (change)="salesGrouping.set($any($event.target).value)">
-          <option value="month">Month</option>
-          <option value="quarter">Quarter</option>
-          <option value="year">Year</option>
-        </select>
-      </label>
-      @if (salesPeriods().length) {
-        <table>
-          <thead>
-            <tr><th>Period</th><th>Invoices</th><th>Invoiced</th><th>Tax included</th><th>Collected</th><th>Refunded</th></tr>
-          </thead>
-          <tbody>
-            @for (row of salesPeriods(); track row) {
-              <tr>
-                <td>{{ row.period }}</td><td>{{ row.invoices }}</td><td>{{ formatCurrency(row.invoiced) }}</td>
-                <td>{{ formatCurrency(row.taxes) }}</td><td>{{ formatCurrency(row.collected) }}</td><td>{{ formatCurrency(row.refunded) }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      } @else {
-        <p>No invoice or payment records in this range.</p>
-      }
-    </section>
-  }
-  @for (warning of visibleEconomicsWarnings(); track warning) {
-    <div class="reports-feedback warning warning-with-action">
-      <div class="warning-body">
-        <span>{{ warning.message }}</span>
-        @if (warning.details?.length) {
-          <ul class="warning-details">
-            @for (detail of warning.details; track detail) {
-              <li>{{ detail }}</li>
-            }
-          </ul>
-        }
-        @if ((warning.moreCount || 0) > 0) {
-          <div class="warning-more">
-            +{{ warning.moreCount }} more line item(s)
-          </div>
-        }
-      </div>
-      @if (warning.link) {
-        <a
-          class="reports-warning-link"
-          [routerLink]="warning.link"
-          [queryParams]="warning.queryParams || null">
-          {{ warning.actionLabel || 'Fix now' }}
-        </a>
-      }
-    </div>
-  }
 
-  <div class="reports-section-heading section-forecast">
-    <h3>Forecast Outlook</h3>
-    <p>Forward-looking projections driven by schedule load, labor accuracy, and forecast cash movement.</p>
-  </div>
-
-  @if (forecastCoverageCount() > 0) {
-    <section class="forecast-insights-grid section-forecast-cards">
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="calendar-event"></ui-icon>
-          <span>Forecast Window</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Forecast window info"
-            data-tooltip="Shows how many months forward are included in this forecast, plus total scheduled and pipeline jobs in that horizon.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ forecastHorizonLabel() }}</div>
-        <div class="kpi-sub">
-          {{ forecastScheduledJobs() }} scheduled jobs / {{ forecastPipelineJobs() }} pipeline jobs
-        </div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="trending-up"></ui-icon>
-          <span>Projected Revenue</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Projected revenue info"
-            data-tooltip="Projected total revenue for the selected forecast horizon from scheduled and weighted pipeline production rows.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatCurrency(projectedRevenueTotal()) }}</div>
-        <div class="kpi-sub">{{ formatCurrency(projectedRevenueMonthlyAvg()) }} avg per month</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="tools"></ui-icon>
-          <span>Labor Capacity</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Labor capacity info"
-            data-tooltip="Schedule fill ratio and labor hours adjusted by your billed-vs-actual labor accuracy trend.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(forecastScheduleFillPct()) }}</div>
-        <div class="kpi-sub">
-          {{ forecastLaborHoursAdjusted() }} hrs adjusted ({{ forecastLaborHoursVariance() > 0 ? '+' : '' }}{{ forecastLaborHoursVariance() }} vs plan)
-        </div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="cash"></ui-icon>
-          <span>Net Cash (Horizon)</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Net cash info"
-            data-tooltip="Projected cash in minus cash out across the selected forecast horizon.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value" [class.negative]="projectedCashNet() < 0">{{ formatCurrency(projectedCashNet()) }}</div>
-        <div class="kpi-sub">
-          {{ formatCurrency(projectedInflowTotal()) }} in / {{ formatCurrency(projectedOutflowTotal()) }} out
-        </div>
-      </article>
-    </section>
-  }
-
-  <div class="reports-section-heading section-sales">
-    <h3>Sales Performance</h3>
-    <p>Top-level conversion, sold revenue, and margin KPIs for the selected date range.</p>
-  </div>
-
-  @if (effectiveKpi(); as kpi) {
-    <section class="kpi-grid section-sales-cards">
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="chart-bar"></ui-icon>
-          <span>Bid to Sold</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Bid to sold info"
-            data-tooltip="Quote-to-invoice conversion rate in the selected reporting date range.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(kpi.quote_to_invoice_rate_pct) }}</div>
-        <div class="kpi-sub">Quote to invoice conversion</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="trending-up"></ui-icon>
-          <span>Lead to Quote</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Lead to quote info"
-            data-tooltip="Percentage of leads that became quotes in the selected reporting date range.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(kpi.lead_to_quote_rate_pct) }}</div>
-        <div class="kpi-sub">Lead intake conversion</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="cash"></ui-icon>
-          <span>Sold Revenue</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Sold revenue info"
-            data-tooltip="Total sold invoice revenue (accepted/completed/paid invoices) in the selected reporting date range.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatCurrency(reportSoldRevenue()) }}</div>
-        <div class="kpi-sub">{{ reportSoldInvoiceCount() }} sold invoice(s) in period</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="chart-histogram"></ui-icon>
-          <span>Gross Margin</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Gross margin info"
-            data-tooltip="Gross profit percentage based on sold revenue minus estimated parts and labor costs in the selected date range.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(reportGrossMarginPct()) }}</div>
-        <div class="kpi-sub">{{ formatCurrency(reportGrossProfit()) }} gross profit</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="tools"></ui-icon>
-          <span>Parts Margin</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Parts margin info"
-            data-tooltip="Parts-only margin: parts sold amount minus mapped part costs from inventory for sold invoices.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(unitEconomics().partMarginPct) }}</div>
-        <div class="kpi-sub">{{ formatCurrency(unitEconomics().partRevenue) }} sold / {{ formatCurrency(unitEconomics().partCost) }} cost</div>
-      </article>
-      <article class="kpi-card app-surface">
-        <div class="kpi-head">
-          <ui-icon name="activity"></ui-icon>
-          <span>Labor Margin</span>
-          <button
-            type="button"
-            class="kpi-info"
-            aria-label="Labor margin info"
-            data-tooltip="Labor-only margin: labor sold amount minus mapped labor costs and tracked-hours cost adjustments.">
-            <ui-icon name="info-circle"></ui-icon>
-          </button>
-        </div>
-        <div class="kpi-value">{{ formatPercent(unitEconomics().laborMarginPct) }}</div>
-        <div class="kpi-sub">{{ formatCurrency(unitEconomics().laborRevenue) }} sold / {{ formatCurrency(unitEconomics().laborCost) }} cost</div>
-      </article>
-    </section>
-  }
-
-  <div class="reports-section-heading section-pipeline">
-    <h3>Pipeline &amp; Cashflow</h3>
-    <p>Stage-by-stage demand plus expected cash in and out over the selected forecast horizon.</p>
-  </div>
-
-  <section class="reports-grid section-pipeline-cards">
-    <div class="card ui-card app-surface">
-      <div class="card-header ui-card-header">
-        <h2 class="card-title ui-card-title">Parts &amp; Labor Unit Economics</h2>
-      </div>
-      <div class="card-body ui-card-content">
-        <div class="trend-wrap">
-          <table class="trend-table trend-table-tight economics-table">
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Sold</th>
-                <th>Cost</th>
-                <th>Gross Profit</th>
-                <th>Margin</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Parts</td>
-                <td>{{ formatCurrency(unitEconomics().partRevenue) }}</td>
-                <td>{{ formatCurrency(unitEconomics().partCost) }}</td>
-                <td>{{ formatCurrency(unitEconomics().partGrossProfit) }}</td>
-                <td>{{ formatPercent(unitEconomics().partMarginPct) }}</td>
-              </tr>
-              <tr>
-                <td>Labor</td>
-                <td>{{ formatCurrency(unitEconomics().laborRevenue) }}</td>
-                <td>{{ formatCurrency(unitEconomics().laborCost) }}</td>
-                <td>{{ formatCurrency(unitEconomics().laborGrossProfit) }}</td>
-                <td>{{ formatPercent(unitEconomics().laborMarginPct) }}</td>
-              </tr>
-              <tr class="economics-total-row">
-                <td>Total</td>
-                <td>{{ formatCurrency(unitEconomics().totalRevenue) }}</td>
-                <td>{{ formatCurrency(unitEconomics().totalCost) }}</td>
-                <td>{{ formatCurrency(unitEconomics().totalGrossProfit) }}</td>
-                <td>{{ formatPercent(unitEconomics().totalMarginPct) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <div class="card ui-card app-surface">
-      <div class="card-header ui-card-header">
-        <h2 class="card-title ui-card-title">Pipeline Value by Stage</h2>
-      </div>
-      <div class="card-body ui-card-content">
-        @if (funnel().length) {
-          <div class="funnel-list">
-            @for (row of funnel(); track trackFunnel($index, row)) {
-              <div class="funnel-row">
-                <div class="funnel-left">
-                  <div class="row-title">{{ row.stage_label }}</div>
-                  <div class="row-sub">{{ row.item_count }} items</div>
-                </div>
-                <div class="funnel-middle">
-                  <div class="stage-bar">
-                    <span [style.width]="stageAmountWidth(row.amount)"></span>
-                  </div>
-                </div>
-                <div class="row-right">
-                  <div class="row-title">{{ formatCurrency(row.amount) }}</div>
-                  <div class="row-sub">{{ formatPercent(row.conversion_from_previous_pct) }}</div>
-                </div>
-              </div>
-            }
-          </div>
-        } @else {
-          <div class="reports-empty">No funnel data yet.</div>
-        }
-      </div>
-    </div>
-
-    <div class="card ui-card app-surface">
-      <div class="card-header ui-card-header">
-        <h2 class="card-title ui-card-title">Cashflow Forecast (In / Out)</h2>
-      </div>
-      <div class="card-body ui-card-content">
-        @if (nextCashflowRows().length) {
-          <div class="trend-wrap">
-            <table class="trend-table trend-table-tight">
-              <thead>
-                <tr>
-                  <th>Month</th>
-                  <th>Inflow</th>
-                  <th>Outflow</th>
-                  <th>Net</th>
-                  <th>Ending Cash</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of nextCashflowRows(); track trackCashflowForecast($index, row)) {
-                  <tr>
-                    <td>{{ formatDate(row.period_start) }}</td>
-                    <td>{{ formatCurrency(row.projected_inflow) }}</td>
-                    <td>{{ formatCurrency(row.projected_outflow) }}</td>
-                    <td [class.negative]="row.net_cashflow < 0">{{ formatCurrency(row.net_cashflow) }}</td>
-                    <td>{{ formatCurrency(row.ending_cash) }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        } @else {
-          <div class="reports-empty">No cashflow forecast data yet.</div>
-        }
-        <div class="card-summary">
-          Net horizon cashflow: <strong [class.negative]="projectedCashNet() < 0">{{ formatCurrency(projectedCashNet()) }}</strong>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <div class="reports-section-heading section-profitability">
-    <h3>Job Profitability &amp; Timeline</h3>
-    <p>Per-job margin detail and scheduled production workload by month.</p>
-  </div>
-
-  <section class="reports-grid section-profitability-cards">
-    <div class="card ui-card app-surface">
-      <div class="card-header ui-card-header">
-        <h2 class="card-title ui-card-title">Profit Matrix (Per Job / Sold Invoice)</h2>
-      </div>
-      <div class="card-body ui-card-content">
-        @if (topJobProfitRows().length) {
-          <div class="trend-wrap">
-            <table class="trend-table">
-              <thead>
-                <tr>
-                  <th>Invoice</th>
-                  <th>Customer</th>
-                  <th>Sold Date</th>
-                  <th>Parts (Sold / Cost)</th>
-                  <th>Labor (Sold / Cost)</th>
-                  <th>Total Sold</th>
-                  <th>Total Cost</th>
-                  <th>Gross Profit</th>
-                  <th>Margin</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of topJobProfitRows(); track trackJobProfitRow($index, row)) {
-                  <tr>
-                    <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
-                    <td>{{ row.customerName }}</td>
-                    <td>{{ row.soldDateLabel }}</td>
-                    <td>{{ formatCurrency(row.partSold) }} / {{ formatCurrency(row.partCost) }}</td>
-                    <td>{{ formatCurrency(row.laborSold) }} / {{ formatCurrency(row.laborCost) }}</td>
-                    <td>{{ formatCurrency(row.totalSold) }}</td>
-                    <td>{{ formatCurrency(row.totalCost) }}</td>
-                    <td>{{ formatCurrency(row.grossProfit) }}</td>
-                    <td>{{ formatPercent(row.marginPct) }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        } @else {
-          <div class="reports-empty">
-            No sold invoices in the current reporting period yet. Once invoices are accepted/completed or paid,
-            job profitability rows will appear here.
-          </div>
-        }
-        @if (additionalJobProfitRows() > 0) {
-          <div class="card-summary">
-            Showing top {{ topJobProfitRows().length }} jobs by recency/value.
-            <strong>{{ additionalJobProfitRows() }}</strong> additional row(s) available.
-          </div>
-        }
-      </div>
-    </div>
-
-    <div class="card ui-card app-surface">
-      <div class="card-header ui-card-header">
-        <h2 class="card-title ui-card-title">Lift Timelines (Scheduled Work by Month)</h2>
-      </div>
-      <div class="card-body ui-card-content">
-        @if (nextProductionRows().length) {
-          <div class="funnel-list">
-            @for (row of nextProductionRows(); track trackProductionForecast($index, row)) {
-              <div class="funnel-row">
-                <div class="funnel-left">
-                  <div class="row-title">{{ formatDate(row.period_start) }}</div>
-                  <div class="row-sub">{{ row.scheduled_jobs }} scheduled / {{ row.pipeline_items }} pipeline</div>
-                </div>
-                <div class="row-right">
-                  <div class="row-title">{{ formatCurrency(row.projected_revenue) }}</div>
-                  <div class="row-sub">Projected revenue</div>
-                </div>
-              </div>
-            }
-          </div>
-        } @else {
-          <div class="reports-empty">No scheduling timeline data yet.</div>
-        }
-      </div>
-    </div>
-  </section>
-
-  <div class="reports-section-heading section-labor">
-    <h3>Labor Accuracy</h3>
-    <p>Tracked hours versus billed hours to identify underages, overages, and labor-risk trends.</p>
-  </div>
-
-  <div class="card ui-card app-surface section-labor-card">
-    <div class="card-header ui-card-header">
-      <h2 class="card-title ui-card-title">
-        <ui-icon name="tools"></ui-icon>
-        Underages / Overages (Hours Worked vs Billed)
-      </h2>
-    </div>
-    <div class="card-body ui-card-content">
-      <div class="variance-summary-grid">
-        <div class="variance-summary-item">
-          <span class="label">Jobs With Billed Labor</span>
-          <strong>{{ laborVarianceSummary().jobsWithBilledHours }}</strong>
-        </div>
-        <div class="variance-summary-item">
-          <span class="label">Jobs With Tracked Hours</span>
-          <strong>{{ laborVarianceSummary().jobsWithTrackedHours }}</strong>
-        </div>
-        <div class="variance-summary-item">
-          <span class="label">Jobs Missing Time Entries</span>
-          <strong>{{ laborVarianceSummary().jobsMissingTrackedHours }}</strong>
-        </div>
-        <div class="variance-summary-item">
-          <span class="label">Billed Hours</span>
-          <strong>{{ laborVarianceSummary().billedHoursTotal }}</strong>
-        </div>
-        <div class="variance-summary-item">
-          <span class="label">Actual Hours</span>
-          <strong>{{ laborVarianceSummary().actualHoursTotal }}</strong>
-        </div>
-        <div class="variance-summary-item">
-          <span class="label">Net Hour Variance</span>
-          <strong [class.negative]="laborVarianceSummary().netHoursVariance > 0">
-            {{ laborVarianceSummary().netHoursVariance > 0 ? '+' : '' }}{{ laborVarianceSummary().netHoursVariance }}
-          </strong>
-        </div>
-      </div>
-
-      @if (laborVarianceRows().length) {
-        <div class="trend-wrap mt-3">
-          <table class="trend-table trend-table-tight">
-            <thead>
-              <tr>
-                <th>Invoice</th>
-                <th>Customer</th>
-                <th>Billed Hours</th>
-                <th>Actual Hours</th>
-                <th>Variance</th>
-                <th>Status</th>
-                <th>Matched Work Item</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of laborVarianceRows(); track trackJobProfitRow($index, row)) {
-                <tr>
-                  <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
-                  <td>{{ row.customerName }}</td>
-                  <td>{{ row.billedHours }}</td>
-                  <td>{{ row.actualHours }}</td>
-                  <td [class.negative]="row.hoursVariance > 0">
-                    {{ row.hoursVariance > 0 ? '+' : '' }}{{ row.hoursVariance }}
-                  </td>
-                  <td>
-                    <span
-                      class="variance-chip"
-                      [class.variance-chip-over]="row.varianceDirection === 'over'"
-                      [class.variance-chip-under]="row.varianceDirection === 'under'"
-                      [class.variance-chip-even]="row.varianceDirection === 'even'"
-                      [class.variance-chip-unknown]="row.varianceDirection === 'unknown'"
-                      >
-                      {{
-                      row.varianceDirection === 'over' ? 'Over by hours'
-                      : row.varianceDirection === 'under' ? 'Under by hours'
-                      : row.varianceDirection === 'even' ? 'On target'
-                      : 'No tracked time'
-                      }}
-                    </span>
-                  </td>
-                  <td>{{ row.matchedWorkItemTitle || row.matchedWorkItemId || '-' }}</td>
-                </tr>
+  <div role="tabpanel" id="report-panel" [attr.aria-labelledby]="'report-' + section()" tabindex="0">
+    @if (data()) {
+      @if (section() === 'overview' || section() === 'pipeline' || section() === 'profitability' || section() === 'labor') {
+        @for (warning of visibleEconomicsWarnings(); track warning) {
+          <div class="reports-feedback warning warning-with-action">
+            <div class="warning-body">
+              <span>{{ warning.message }}</span>
+              @if (warning.details?.length) {
+                <ul class="warning-details">
+                  @for (detail of warning.details; track detail) {
+                    <li>{{ detail }}</li>
+                  }
+                </ul>
               }
-            </tbody>
-          </table>
-        </div>
-      } @else {
-        <div class="reports-empty">
-          No billed labor lines in the current reporting period yet.
-        </div>
+              @if ((warning.moreCount || 0) > 0) {
+                <div class="warning-more">
+                  +{{ warning.moreCount }} more line item(s)
+                </div>
+              }
+            </div>
+            @if (warning.link) {
+              <a
+                class="reports-warning-link"
+                [routerLink]="warning.link"
+                [queryParams]="warning.queryParams || null">
+                {{ warning.actionLabel || 'Fix now' }}
+              </a>
+            }
+          </div>
+        }
       }
-      <div class="card-summary">
-        Positive variance means actual hours exceeded billed hours (underage risk). Negative variance means billed
-        hours exceeded actual hours (overage).
-      </div>
-    </div>
+      @switch (section()) {
+        @case ('overview') {
+          <div class="reports-section-heading section-sales">
+            <h3>Sales Performance</h3>
+            <p>Top-level conversion, sold revenue, and margin KPIs for the selected date range.</p>
+          </div>
+
+          @if (effectiveKpi(); as kpi) {
+            <section class="kpi-grid section-sales-cards">
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="chart-bar"></ui-icon>
+                  <span>Bid to Sold</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Bid to sold info"
+                    data-tooltip="Quote-to-invoice conversion rate in the selected reporting date range.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(kpi.quote_to_invoice_rate_pct) }}</div>
+                <div class="kpi-sub">Quote to invoice conversion</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="trending-up"></ui-icon>
+                  <span>Lead to Quote</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Lead to quote info"
+                    data-tooltip="Percentage of leads that became quotes in the selected reporting date range.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(kpi.lead_to_quote_rate_pct) }}</div>
+                <div class="kpi-sub">Lead intake conversion</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="cash"></ui-icon>
+                  <span>Sold Revenue</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Sold revenue info"
+                    data-tooltip="Total sold invoice revenue (accepted/completed/paid invoices) in the selected reporting date range.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatCurrency(reportSoldRevenue()) }}</div>
+                <div class="kpi-sub">{{ reportSoldInvoiceCount() }} sold invoice(s) in period</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="chart-histogram"></ui-icon>
+                  <span>Gross Margin</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Gross margin info"
+                    data-tooltip="Gross profit percentage based on sold revenue minus estimated parts and labor costs in the selected date range.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(reportGrossMarginPct()) }}</div>
+                <div class="kpi-sub">{{ formatCurrency(reportGrossProfit()) }} gross profit</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="tools"></ui-icon>
+                  <span>Parts Margin</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Parts margin info"
+                    data-tooltip="Parts-only margin: parts sold amount minus mapped part costs from inventory for sold invoices.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(unitEconomics().partMarginPct) }}</div>
+                <div class="kpi-sub">{{ formatCurrency(unitEconomics().partRevenue) }} sold / {{ formatCurrency(unitEconomics().partCost) }} cost</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="activity"></ui-icon>
+                  <span>Labor Margin</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Labor margin info"
+                    data-tooltip="Labor-only margin: labor sold amount minus mapped labor costs and tracked-hours cost adjustments.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(unitEconomics().laborMarginPct) }}</div>
+                <div class="kpi-sub">{{ formatCurrency(unitEconomics().laborRevenue) }} sold / {{ formatCurrency(unitEconomics().laborCost) }} cost</div>
+              </article>
+            </section>
+          }
+        }
+        @case ('collections') {
+          @if (data()?.tables?.salesPeriods) {
+            <section class="app-surface app-padding">
+              <h3>Invoiced Sales and Collections</h3>
+              <p>Collections reflect payments recorded in Pathflow's payment ledger. Reconcile older transactions before using these totals for a historical close.</p>
+              <label class="reports-select-wrap">
+                <span>Group by</span>
+                <select class="form-select" [value]="salesGrouping()" (change)="salesGrouping.set($any($event.target).value)">
+                  <option value="month">Month</option>
+                  <option value="quarter">Quarter</option>
+                  <option value="year">Year</option>
+                </select>
+              </label>
+              @if (salesPeriods().length) {
+                <div class="trend-wrap mt-3">
+                  <table class="trend-table">
+                  <thead>
+                    <tr><th>Period</th><th>Invoices</th><th>Invoiced</th><th>Tax included</th><th>Collected</th><th>Refunded</th></tr>
+                  </thead>
+                  <tbody>
+                    @for (row of salesPeriods(); track row) {
+                      <tr>
+                        <td>{{ row.period }}</td><td>{{ row.invoices }}</td><td>{{ formatCurrency(row.invoiced) }}</td>
+                        <td>{{ formatCurrency(row.taxes) }}</td><td>{{ formatCurrency(row.collected) }}</td><td>{{ formatCurrency(row.refunded) }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                  </table>
+                </div>
+              } @else {
+                <p>No invoice or payment records in this range.</p>
+              }
+            </section>
+          }
+        }
+        @case ('lead-sources') {
+          @if (referralReport(); as report) {
+            <section class="referrals" aria-labelledby="lead-source-heading">
+              <div class="reports-section-heading">
+                <h3 id="lead-source-heading">Lead Sources</h3>
+                <p>How customers heard about the shop, by lead creation date.</p>
+              </div>
+              <div class="card ui-card app-surface">
+                @if (report.total) {
+                  <div class="card-header ui-card-header">
+                    <span><strong>{{ report.answered }} of {{ report.total }}</strong>
+                      {{ report.total === 1 ? 'lead' : 'leads' }} with a reported source</span>
+                    <button type="button" class="btn ui-button btn-outline-primary btn-sm"
+                      (click)="downloadLeadSources()" [disabled]="loading()" aria-label="Download lead sources CSV">
+                      <ui-icon name="download" /> CSV
+                    </button>
+                  </div>
+                  <table aria-label="Lead sources">
+                    <thead>
+                      <tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th><th scope="col">Share</th></tr>
+                    </thead>
+                    <tbody>
+                      @for (row of report.rows; track row.referral_source) {
+                        <tr [class.unreported]="row.referral_source === 'Not provided'">
+                          <th scope="row"><app-lead-source [source]="row.referral_source" /></th>
+                          <td>{{ row.lead_count }}</td>
+                          <td>{{ row.customer_count }}</td>
+                          <td>
+                            <div class="referral-share">
+                              <span aria-hidden="true"><i [style.width.%]="row.share_pct"></i></span>
+                              {{ formatPercent(row.share_pct) }}
+                            </div>
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                  <div class="card-summary">Share includes all leads in the selected dates. Each customer counts once per source.</div>
+                } @else {
+                  <div class="reports-empty">No leads were created in this date range.</div>
+                }
+              </div>
+            </section>
+          } @else {
+            <div class="reports-empty">Lead source reporting is unavailable.</div>
+          }
+        }
+        @case ('forecast') {
+          <div class="reports-section-heading section-forecast">
+            <h3>Forecast Outlook</h3>
+            <p>Forward-looking projections driven by schedule load, labor accuracy, and forecast cash movement.</p>
+          </div>
+
+          @if (forecastCoverageCount() > 0) {
+            <section class="forecast-insights-grid section-forecast-cards">
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="calendar-event"></ui-icon>
+                  <span>Forecast Window</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Forecast window info"
+                    data-tooltip="Shows how many months forward are included in this forecast, plus total scheduled and pipeline jobs in that horizon.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ forecastHorizonLabel() }}</div>
+                <div class="kpi-sub">
+                  {{ forecastScheduledJobs() }} scheduled jobs / {{ forecastPipelineJobs() }} pipeline jobs
+                </div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="trending-up"></ui-icon>
+                  <span>Projected Revenue</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Projected revenue info"
+                    data-tooltip="Projected total revenue for the selected forecast horizon from scheduled and weighted pipeline production rows.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatCurrency(projectedRevenueTotal()) }}</div>
+                <div class="kpi-sub">{{ formatCurrency(projectedRevenueMonthlyAvg()) }} avg per month</div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="tools"></ui-icon>
+                  <span>Labor Capacity</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Labor capacity info"
+                    data-tooltip="Schedule fill ratio and labor hours adjusted by your billed-vs-actual labor accuracy trend.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value">{{ formatPercent(forecastScheduleFillPct()) }}</div>
+                <div class="kpi-sub">
+                  {{ forecastLaborHoursAdjusted() }} hrs adjusted ({{ forecastLaborHoursVariance() > 0 ? '+' : '' }}{{ forecastLaborHoursVariance() }} vs plan)
+                </div>
+              </article>
+              <article class="kpi-card app-surface">
+                <div class="kpi-head">
+                  <ui-icon name="cash"></ui-icon>
+                  <span>Net Cash (Horizon)</span>
+                  <button
+                    type="button"
+                    class="kpi-info"
+                    aria-label="Net cash info"
+                    data-tooltip="Projected cash in minus cash out across the selected forecast horizon.">
+                    <ui-icon name="info-circle"></ui-icon>
+                  </button>
+                </div>
+                <div class="kpi-value" [class.negative]="projectedCashNet() < 0">{{ formatCurrency(projectedCashNet()) }}</div>
+                <div class="kpi-sub">
+                  {{ formatCurrency(projectedInflowTotal()) }} in / {{ formatCurrency(projectedOutflowTotal()) }} out
+                </div>
+              </article>
+            </section>
+          } @else {
+            <div class="reports-empty">No forecast data for this horizon.</div>
+          }
+        }
+        @case ('pipeline') {
+          <div class="reports-section-heading section-pipeline">
+            <h3>Pipeline &amp; Cashflow</h3>
+            <p>Stage-by-stage demand plus expected cash in and out over the selected forecast horizon.</p>
+          </div>
+
+          <section class="reports-grid section-pipeline-cards">
+            <div class="card ui-card app-surface">
+              <div class="card-header ui-card-header">
+                <h2 class="card-title ui-card-title">Parts &amp; Labor Unit Economics</h2>
+              </div>
+              <div class="card-body ui-card-content">
+                <div class="trend-wrap">
+                  <table class="trend-table trend-table-tight economics-table">
+                    <thead>
+                      <tr>
+                        <th>Category</th>
+                        <th>Sold</th>
+                        <th>Cost</th>
+                        <th>Gross Profit</th>
+                        <th>Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>Parts</td>
+                        <td>{{ formatCurrency(unitEconomics().partRevenue) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().partCost) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().partGrossProfit) }}</td>
+                        <td>{{ formatPercent(unitEconomics().partMarginPct) }}</td>
+                      </tr>
+                      <tr>
+                        <td>Labor</td>
+                        <td>{{ formatCurrency(unitEconomics().laborRevenue) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().laborCost) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().laborGrossProfit) }}</td>
+                        <td>{{ formatPercent(unitEconomics().laborMarginPct) }}</td>
+                      </tr>
+                      <tr class="economics-total-row">
+                        <td>Total</td>
+                        <td>{{ formatCurrency(unitEconomics().totalRevenue) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().totalCost) }}</td>
+                        <td>{{ formatCurrency(unitEconomics().totalGrossProfit) }}</td>
+                        <td>{{ formatPercent(unitEconomics().totalMarginPct) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="card ui-card app-surface">
+              <div class="card-header ui-card-header">
+                <h2 class="card-title ui-card-title">Pipeline Value by Stage</h2>
+              </div>
+              <div class="card-body ui-card-content">
+                @if (funnel().length) {
+                  <div class="funnel-list">
+                    @for (row of funnel(); track trackFunnel($index, row)) {
+                      <div class="funnel-row">
+                        <div class="funnel-left">
+                          <div class="row-title">{{ row.stage_label }}</div>
+                          <div class="row-sub">{{ row.item_count }} items</div>
+                        </div>
+                        <div class="funnel-middle">
+                          <div class="stage-bar">
+                            <span [style.width]="stageAmountWidth(row.amount)"></span>
+                          </div>
+                        </div>
+                        <div class="row-right">
+                          <div class="row-title">{{ formatCurrency(row.amount) }}</div>
+                          <div class="row-sub">{{ formatPercent(row.conversion_from_previous_pct) }}</div>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <div class="reports-empty">No funnel data yet.</div>
+                }
+              </div>
+            </div>
+
+            <div class="card ui-card app-surface">
+              <div class="card-header ui-card-header">
+                <h2 class="card-title ui-card-title">Cashflow Forecast (In / Out)</h2>
+              </div>
+              <div class="card-body ui-card-content">
+                @if (nextCashflowRows().length) {
+                  <div class="trend-wrap">
+                    <table class="trend-table trend-table-tight">
+                      <thead>
+                        <tr>
+                          <th>Month</th>
+                          <th>Inflow</th>
+                          <th>Outflow</th>
+                          <th>Net</th>
+                          <th>Ending Cash</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (row of nextCashflowRows(); track trackCashflowForecast($index, row)) {
+                          <tr>
+                            <td>{{ formatDate(row.period_start) }}</td>
+                            <td>{{ formatCurrency(row.projected_inflow) }}</td>
+                            <td>{{ formatCurrency(row.projected_outflow) }}</td>
+                            <td [class.negative]="row.net_cashflow < 0">{{ formatCurrency(row.net_cashflow) }}</td>
+                            <td>{{ formatCurrency(row.ending_cash) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <div class="reports-empty">No cashflow forecast data yet.</div>
+                }
+                <div class="card-summary">
+                  Net horizon cashflow: <strong [class.negative]="projectedCashNet() < 0">{{ formatCurrency(projectedCashNet()) }}</strong>
+                </div>
+              </div>
+            </div>
+          </section>
+        }
+        @case ('profitability') {
+          <div class="reports-section-heading section-profitability">
+            <h3>Job Profitability &amp; Timeline</h3>
+            <p>Per-job margin detail and scheduled production workload by month.</p>
+          </div>
+
+          <section class="reports-grid section-profitability-cards">
+            <div class="card ui-card app-surface">
+              <div class="card-header ui-card-header">
+                <h2 class="card-title ui-card-title">Profit Matrix (Per Job / Sold Invoice)</h2>
+              </div>
+              <div class="card-body ui-card-content">
+                @if (topJobProfitRows().length) {
+                  <div class="trend-wrap">
+                    <table class="trend-table">
+                      <thead>
+                        <tr>
+                          <th>Invoice</th>
+                          <th>Customer</th>
+                          <th>Sold Date</th>
+                          <th>Parts (Sold / Cost)</th>
+                          <th>Labor (Sold / Cost)</th>
+                          <th>Total Sold</th>
+                          <th>Total Cost</th>
+                          <th>Gross Profit</th>
+                          <th>Margin</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (row of topJobProfitRows(); track trackJobProfitRow($index, row)) {
+                          <tr>
+                            <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
+                            <td>{{ row.customerName }}</td>
+                            <td>{{ row.soldDateLabel }}</td>
+                            <td>{{ formatCurrency(row.partSold) }} / {{ formatCurrency(row.partCost) }}</td>
+                            <td>{{ formatCurrency(row.laborSold) }} / {{ formatCurrency(row.laborCost) }}</td>
+                            <td>{{ formatCurrency(row.totalSold) }}</td>
+                            <td>{{ formatCurrency(row.totalCost) }}</td>
+                            <td>{{ formatCurrency(row.grossProfit) }}</td>
+                            <td>{{ formatPercent(row.marginPct) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <div class="reports-empty">
+                    No sold invoices in the current reporting period yet. Once invoices are accepted/completed or paid,
+                    job profitability rows will appear here.
+                  </div>
+                }
+                @if (additionalJobProfitRows() > 0) {
+                  <div class="card-summary">
+                    Showing top {{ topJobProfitRows().length }} jobs by recency/value.
+                    <strong>{{ additionalJobProfitRows() }}</strong> additional row(s) available.
+                  </div>
+                }
+              </div>
+            </div>
+
+            <div class="card ui-card app-surface">
+              <div class="card-header ui-card-header">
+                <h2 class="card-title ui-card-title">Lift Timelines (Scheduled Work by Month)</h2>
+              </div>
+              <div class="card-body ui-card-content">
+                @if (nextProductionRows().length) {
+                  <div class="funnel-list">
+                    @for (row of nextProductionRows(); track trackProductionForecast($index, row)) {
+                      <div class="funnel-row">
+                        <div class="funnel-left">
+                          <div class="row-title">{{ formatDate(row.period_start) }}</div>
+                          <div class="row-sub">{{ row.scheduled_jobs }} scheduled / {{ row.pipeline_items }} pipeline</div>
+                        </div>
+                        <div class="row-right">
+                          <div class="row-title">{{ formatCurrency(row.projected_revenue) }}</div>
+                          <div class="row-sub">Projected revenue</div>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <div class="reports-empty">No scheduling timeline data yet.</div>
+                }
+              </div>
+            </div>
+          </section>
+        }
+        @case ('labor') {
+          <div class="reports-section-heading section-labor">
+            <h3>Labor Accuracy</h3>
+            <p>Tracked hours versus billed hours to identify underages, overages, and labor-risk trends.</p>
+          </div>
+
+          <div class="card ui-card app-surface section-labor-card">
+            <div class="card-header ui-card-header">
+              <h2 class="card-title ui-card-title">
+                <ui-icon name="tools"></ui-icon>
+                Underages / Overages (Hours Worked vs Billed)
+              </h2>
+            </div>
+            <div class="card-body ui-card-content">
+              <div class="variance-summary-grid">
+                <div class="variance-summary-item">
+                  <span class="label">Jobs With Billed Labor</span>
+                  <strong>{{ laborVarianceSummary().jobsWithBilledHours }}</strong>
+                </div>
+                <div class="variance-summary-item">
+                  <span class="label">Jobs With Tracked Hours</span>
+                  <strong>{{ laborVarianceSummary().jobsWithTrackedHours }}</strong>
+                </div>
+                <div class="variance-summary-item">
+                  <span class="label">Jobs Missing Time Entries</span>
+                  <strong>{{ laborVarianceSummary().jobsMissingTrackedHours }}</strong>
+                </div>
+                <div class="variance-summary-item">
+                  <span class="label">Billed Hours</span>
+                  <strong>{{ laborVarianceSummary().billedHoursTotal }}</strong>
+                </div>
+                <div class="variance-summary-item">
+                  <span class="label">Actual Hours</span>
+                  <strong>{{ laborVarianceSummary().actualHoursTotal }}</strong>
+                </div>
+                <div class="variance-summary-item">
+                  <span class="label">Net Hour Variance</span>
+                  <strong [class.negative]="laborVarianceSummary().netHoursVariance > 0">
+                    {{ laborVarianceSummary().netHoursVariance > 0 ? '+' : '' }}{{ laborVarianceSummary().netHoursVariance }}
+                  </strong>
+                </div>
+              </div>
+
+              @if (laborVarianceRows().length) {
+                <div class="trend-wrap mt-3">
+                  <table class="trend-table trend-table-tight">
+                    <thead>
+                      <tr>
+                        <th>Invoice</th>
+                        <th>Customer</th>
+                        <th>Billed Hours</th>
+                        <th>Actual Hours</th>
+                        <th>Variance</th>
+                        <th>Status</th>
+                        <th>Matched Work Item</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (row of laborVarianceRows(); track trackJobProfitRow($index, row)) {
+                        <tr>
+                          <td>{{ row.invoiceNumber || row.invoiceId || '-' }}</td>
+                          <td>{{ row.customerName }}</td>
+                          <td>{{ row.billedHours }}</td>
+                          <td>{{ row.actualHours }}</td>
+                          <td [class.negative]="row.hoursVariance > 0">
+                            {{ row.hoursVariance > 0 ? '+' : '' }}{{ row.hoursVariance }}
+                          </td>
+                          <td>
+                            <span
+                              class="variance-chip"
+                              [class.variance-chip-over]="row.varianceDirection === 'over'"
+                              [class.variance-chip-under]="row.varianceDirection === 'under'"
+                              [class.variance-chip-even]="row.varianceDirection === 'even'"
+                              [class.variance-chip-unknown]="row.varianceDirection === 'unknown'"
+                              >
+                              {{
+                              row.varianceDirection === 'over' ? 'Over by hours'
+                              : row.varianceDirection === 'under' ? 'Under by hours'
+                              : row.varianceDirection === 'even' ? 'On target'
+                              : 'No tracked time'
+                              }}
+                            </span>
+                          </td>
+                          <td>{{ row.matchedWorkItemTitle || row.matchedWorkItemId || '-' }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              } @else {
+                <div class="reports-empty">
+                  No billed labor lines in the current reporting period yet.
+                </div>
+              }
+              <div class="card-summary">
+                Positive variance means actual hours exceeded billed hours (underage risk). Negative variance means billed
+                hours exceeded actual hours (overage).
+              </div>
+            </div>
+          </div>
+        }
+      }
+    }
   </div>
 </div>

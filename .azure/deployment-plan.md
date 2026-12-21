@@ -2,6 +2,25 @@
 
 > **Status:** Validated
 
+## Hosted QA merge · 2026-12-21
+
+Merge the hosted QA branch into main. Keep the current app, customer communications, live sites and Azure configuration unchanged. Use the existing Pathflow GitHub Actions release workflow. Check report delivery with a simulated provider and leave scheduled email dispatch to the hosted QA workflow.
+
+- [x] All validation checks pass
+  - [x] Confirm the existing subscription, deployment target, permissions and CI workflow
+  - [x] Verify the QA workflow, email handling, quote guards and hosted browser checks
+  - [x] Check the build, release output, unit tests, secure sessions, final diff and upstream revision
+
+## 7. Validation Proof · Hosted QA merge
+
+| UTC | Check | Result |
+| --- | --- | --- |
+| 21:34 | `az account show`, `az staticwebapp show`, `gh workflow list` and deployment secret presence | Pathflow enabled. The same main deployment and existing credentials are in place. No infrastructure or role changes. |
+| 21:35 | `npm run test:hosted:email`, `npm run test:e2e:hosted -- --retries=0` | Four mock-provider tests and 14 hosted browser checks passed. Previous scheduled runs reported a 403 for an unverified sender. Live QA email delivery remains unverified. |
+| 21:35 | `npm run build`, `npm run verify:deploy-output`, `npm run test:api`, `npm run test:unit:ci`, dependency audits | Build and output checks passed. 122 Angular tests and 210 API tests passed. Four isolated shop integration cases run in CI. Both dependency audits clean. |
+| 21:36 | Ruby YAML checks, mock SendGrid request with actual JUnit output, `node --check scripts/send-hosted-qa-email.mjs` | Smoke and email errors propagate separately. Artifacts are retained and the mock report matched all 14 results. |
+| 21:36 | Isolated production auth runner extended in a temporary copy with two public QA checks, `git diff --cached --check` and `git ls-remote` | 44 secure-session tests and two missing-ID cases passed. Clean diff against unchanged upstream 26d813e. No app code, API or Azure infrastructure changes. |
+
 ## Pathflow and local editor sync · 2026-12-21
 
 Release the merged staff app and API through the existing approved main workflow. The owner editor continues to use its isolated preview. Leave Squarespace, the live domain, checkout, customer data and Azure settings alone. The staging template is for reference only.

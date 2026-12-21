@@ -327,6 +327,17 @@ Optional hosted QA summary email (sent every scheduled/manual run):
 2. `SENDGRID_API_KEY` valid SendGrid API key.
 3. `EMAIL_FROM` verified sender email.
 
+Set `QA_REPORT_EMAIL_FROM` to use a dedicated verified sender for hosted QA.
+If that secret is empty, the workflow uses `EMAIL_FROM`. If SendGrid returns
+HTTP 403 for an unverified sender, verify the address in the account that owns
+`SENDGRID_API_KEY` or select a verified address before the next run.
+
+When a quote ID is missing, the hosted tests check that the page shows
+`Response not confirmed`, explains the missing ID and offers a retry.
+The workflow reports test and email failures separately and uploads test
+artifacts even if either step fails. Run `npm run test:hosted:email` to check
+email handling without sending a message.
+
 ## Additional Resources
 
 For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.

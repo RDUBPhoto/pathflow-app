@@ -1,4 +1,4 @@
-# Web
+# Pathflow
 
 The application uses Angular 22.2 with the Angular application build package.
 
@@ -25,9 +25,11 @@ Install the local Functions host and the storage emulator used by release tests.
 npm install --global azure-functions-core-tools@4 azurite@3.38.0
 ```
 
-To start a local development server, run:
+Install the web and Functions dependencies from their lockfiles, then start the local development server.
 
 ```bash
+npm ci
+npm ci --prefix api
 npm start
 ```
 

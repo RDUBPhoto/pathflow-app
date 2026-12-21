@@ -1,6 +1,6 @@
-// Allowlist packaging: local settings, backups, tests and checked-in dependencies
+// Allowlist packaging: local settings, backups, tests and development dependencies
 // must never be included in a deployment archive. Optional dependencies must come
-// from a clean npm-ci directory, not the checked-in api/node_modules tree.
+// from a clean npm-ci directory, separate from the local api/node_modules tree.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -50,3 +50,5 @@ Thumbs.db
 
 # Local backup files
 api/local.settings.json.bak.*
+
+/playwright-report-hosted/

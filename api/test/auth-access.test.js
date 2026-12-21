@@ -573,3 +573,40 @@ test('a linked appointment and its parts needs retain the job vehicle instead of
   assert.equal(saved.vehicle, '2021 Jeep Wrangler Sport');
   assert.equal([...context.rows('inventoryneeds').values()][0].vehicle, '2021 Jeep Wrangler Sport');
 }));
+
+test("shop invitations and password resets use the stored membership and never log account links as customer mail", t =>
+  invitationFixture(async ({ request, headers, messages, put, rows }) => {
+    for (const [key, value] of Object.entries({
+      EXODUS_STOREFRONT_TENANT_ID: "tenant-a",
+      EMAIL_SENDER_DOMAINS_JSON: JSON.stringify({
+        "tenant-a": { id: 42, domain: "exodus4x4.com", fallbackFrom: "backup@exodus4x4.com" }
+      })
+    })) {
+      const old = process.env[key];
+      process.env[key] = value;
+      t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    }
+    const email = "service-advisor@example.test";
+    put("emailtemplates", { partitionKey: "tenant-a", rowKey: "__sender__",
+      fromEmail: "support@exodus4x4.com", replyTo: "support@exodus4x4.com" });
+    const invite = await request("POST", { op: "invite-user", email, name: "Advisor" }, headers);
+    assert.equal(invite.status, 200);
+    assert.equal(messages[0].from.email, "support@exodus4x4.com");
+    assert.equal(messages[0].reply_to.email, "support@exodus4x4.com");
+    passwordTokenFromEmail(messages[0]);
+    assert.equal((await request("POST", { op: "reset-user-password", email }, headers)).status, 200);
+    assert.equal(messages[1].from.email, "support@exodus4x4.com");
+    rows("emailtemplates").clear();
+    const reset = target => request("POST", { op: "request-password-reset", email: target,
+      tenantId: target === email ? "other" : "tenant-a" });
+    assert.equal((await reset(email)).status, 200);
+    assert.equal(messages[2].from.email, "backup@exodus4x4.com");
+    assert.equal(messages[2].reply_to.email, "backup@exodus4x4.com");
+    passwordTokenFromEmail(messages[2]);
+    const other = "other@example.test";
+    put("useraccess", { partitionKey: "v1", rowKey: other, email: other,
+      status: "active", locationIdsJson: '["other"]', defaultLocationId: "other" });
+    assert.equal((await reset(other)).status, 200);
+    assert.equal(messages[3].from.email, "sender@example.test");
+    assert.equal(rows("emailmessages").size, 0);
+  }));

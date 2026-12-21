@@ -49,10 +49,17 @@
       </p>
 
       <h2>Contact</h2>
-      <p>
-        Privacy questions may be directed to VistaLumina / PathFlow at
-        <a href="mailto:robert@pathflow-app.com">robert&#64;pathflow-app.com</a>.
-      </p>
+      @if (query().get('shop') === 'exodus4x4') {
+        <p>
+          For privacy questions about your Exodus 4x4 service request, contact the shop at
+          <a href="mailto:support@exodus4x4.com">support&#64;exodus4x4.com</a>.
+        </p>
+      } @else {
+        <p>
+          Privacy questions may be directed to VistaLumina / PathFlow at
+          <a href="mailto:robert@pathflow-app.com">robert&#64;pathflow-app.com</a>.
+        </p>
+      }
     </article>
   </div>
 </div>

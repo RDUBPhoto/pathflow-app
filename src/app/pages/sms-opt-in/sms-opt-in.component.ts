@@ -1,5 +1,5 @@
 import { UiCheckbox, UiInput, UiTextarea } from '../../ui/controls';
-import { Component, computed, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, signal, ChangeDetectionStrategy } from '@angular/core';
 
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -63,14 +63,21 @@ export default class SmsOptInComponent {
 
   readonly consentText = `By checking this box, you agree to receive recurring transactional SMS messages from PathFlow, operated by VistaLumina, for verification codes, appointment reminders, service/job updates, quote and invoice notifications, account alerts, and support. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.`;
 
-  readonly canSubmit = computed(() => {
+  readonly vinRequired = signal(false);
+
+  canSubmit(): boolean {
     const hasName = !!this.name.trim();
     const hasPhone = !!this.phone.trim();
-    const validVinIfPresent = !this.vin.trim() || this.isValidVin(this.vin);
-    return hasName && hasPhone && this.smsOptIn && validVinIfPresent && !this.submitting();
-  });
+    const validVin = (!this.vinRequired() && !this.vin.trim()) || this.isValidVin(this.vin);
+    return hasName && hasPhone && this.smsOptIn && validVin && !this.submitting();
+  }
 
   constructor(private readonly http: HttpClient) {
+    // This form also creates a lead. Match the receiving workspace's VIN rule.
+    this.http.get<{ vinRequired: boolean }>('/api/widget/lead').subscribe({
+      next: profile => this.vinRequired.set(profile.vinRequired === true),
+      error: () => { /* The API still enforces the workspace rule on submit. */ }
+    });
     if (typeof window !== 'undefined') {
       this.pageUrl.set(window.location.origin + '/sms-opt-in');
     }
@@ -103,7 +110,7 @@ export default class SmsOptInComponent {
       this.error.set('Mobile phone is required for SMS opt-in.');
       return;
     }
-    if (payload.vin && !this.isValidVin(payload.vin)) {
+    if ((this.vinRequired() || payload.vin) && !this.isValidVin(payload.vin)) {
       this.error.set('VIN must be 17 characters and cannot include I, O, or Q.');
       return;
     }

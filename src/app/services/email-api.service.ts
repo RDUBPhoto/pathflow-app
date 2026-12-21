@@ -39,7 +39,7 @@ export type EmailSenderConfig = {
   fromEmail: string;
   fromName: string;
   replyTo: string;
-  source: 'tenant' | 'environment' | 'none';
+  source: 'tenant' | 'workspace-fallback' | 'environment' | 'none';
 };
 
 export type EmailSenderConfigResponse = {

@@ -72,6 +72,7 @@ try {
       EMAIL_MODE: 'mock',
       SMS_MODE: 'mock',
       DEFAULT_TENANT_ID: 'primary-location',
+      EXODUS_STOREFRONT_TENANT_ID: 'primary-location',
       APP_BASE_URL: frontendUrl
     }
   }));

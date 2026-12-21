@@ -10,7 +10,7 @@ const { appointmentCalendarFile, isBlockedAppointment, schedulePartition } = req
 const { makeShopCalendar, readShopHours } = require("../_shared/shop-hours");
 
 const EMAIL_TABLE = "emailmessages";
-const EMAIL_TEMPLATE_TABLE = "emailtemplates";
+const { getSenderConfig, SENDER_ROW, EMAIL_TEMPLATE_TABLE } = require("../_shared/workspace-email");
 const CUSTOMERS_TABLE = "customers";
 const LANES_TABLE = "lanes";
 const WORKITEMS_TABLE = "workitems";
@@ -21,7 +21,6 @@ const APP_SETTINGS_TABLE = "appsettings";
 const BRANDING_CONTAINER = "branding";
 const USERS_PARTITION = "v1";
 const SIGNATURE_ROW = "__signature__";
-const SENDER_ROW = "__sender__";
 const EMAIL_FOOTER_TERMS_KEY = "email.footer.terms.html";
 const LEGACY_QUOTE_TERMS_KEY = "quote.terms.html";
 const ORDERS_INBOX_EMAIL_KEY = "orders.inbox.email";
@@ -255,39 +254,6 @@ function getEmailMode() {
 
 function getAzureEmailConnectionString() {
   return asString(process.env.ACS_EMAIL_CONNECTION_STRING || process.env.COMMUNICATION_SERVICES_CONNECTION_STRING);
-}
-
-function getDefaultSender() {
-  const fromEmail = asString(process.env.EMAIL_FROM || process.env.FROM_EMAIL);
-  return {
-    fromEmail,
-    fromName: "",
-    replyTo: "",
-    source: fromEmail ? "environment" : "none"
-  };
-}
-
-async function getSenderConfig(templateClient, tenantId) {
-  const fallback = getDefaultSender();
-  let row = null;
-  try {
-    row = await templateClient.getEntity(tenantId, SENDER_ROW);
-  } catch (_) {
-    row = null;
-  }
-
-  const fromEmail = normalizeEmail(row && row.fromEmail);
-  const fromName = asString(row && row.fromName);
-  const replyTo = normalizeEmail(row && row.replyTo);
-  if (fromEmail) {
-    return {
-      fromEmail,
-      fromName,
-      replyTo,
-      source: "tenant"
-    };
-  }
-  return fallback;
 }
 
 async function setSenderConfig(templateClient, tenantId, payload) {

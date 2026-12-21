@@ -100,3 +100,51 @@ test("only admins can activate a sender on their workspace's verified domain", a
   assert.equal((await request("setSenderConfig")).body.sender.fromEmail, "support@shop-a.example");
   assert.equal(records.size, 1);
 });
+
+test("Exodus customer mail uses its primary or its approved fallback even if the sender lookup fails", async t => {
+  const env = {
+    EMAIL_FROM: "platform@example.test", EMAIL_MODE: "sendgrid", SENDGRID_API_KEY: "mock",
+    STORAGE_CONNECTION_STRING: "UseDevelopmentStorage=true", EXODUS_STOREFRONT_TENANT_ID: "shop",
+    EMAIL_SENDER_DOMAINS_JSON: JSON.stringify({
+      shop: { id: 42, domain: "exodus4x4.com", fallbackFrom: "backup@exodus4x4.com" }
+    })
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  let row;
+  t.mock.method(TableClient, "fromConnectionString", (_, table) => ({
+    async createTable() {},
+    async getEntity(tenant, key) {
+      if (table === "appsettings") return { valueJson: JSON.stringify({ companyName: "Exodus 4x4" }) };
+      if (table === "emailtemplates" && key === "__sender__" && tenant === "shop" && row) return row;
+      throw new Error("Sender storage unavailable");
+    },
+    async upsertEntity() {}
+  }));
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: 202 });
+  });
+  const send = tenant => sendOutboundEmail({}, tenant, {
+    to: "customer@example.test", message: "Your service receipt", subject: "Receipt", skipFooterTerms: true
+  });
+  row = { fromEmail: "support@exodus4x4.com", replyTo: "support@exodus4x4.com" };
+  await send("shop");
+  assert.equal(sent[0].from.email, "support@exodus4x4.com");
+  for (row of [undefined, {}, { fromEmail: "platform@example.test" }]) {
+    await send("shop");
+    assert.deepEqual(sent.at(-1).from, { email: "backup@exodus4x4.com", name: "Exodus 4x4" });
+    assert.equal(sent.at(-1).reply_to.email, "backup@exodus4x4.com");
+  }
+  await send("other");
+  assert.equal(sent.at(-1).from.email, "platform@example.test");
+  process.env.EMAIL_SENDER_DOMAINS_JSON = JSON.stringify({
+    shop: { id: 42, domain: "exodus4x4.com", fallbackFrom: "wrong@example.test" }
+  });
+  await assert.rejects(send("shop"), /EMAIL_FROM is missing/);
+  assert.equal(sent.length, 5);
+});

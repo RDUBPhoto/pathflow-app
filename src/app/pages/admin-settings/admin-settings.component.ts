@@ -639,8 +639,46 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   widgetSource = 'website-widget';
   widgetConsentVersion = 'v1';
   widgetConsentText = 'By checking this box, you agree to receive SMS updates about your appointment, vehicle status, service notifications, billing alerts, and support. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help.';
-  widgetPrivacyPolicyUrl = `${this.resolvePublicAppOrigin()}/privacy-policy`;
-  widgetTermsUrl = `${this.resolvePublicAppOrigin()}/terms-and-conditions`;
+  widgetPrivacyPolicyUrl = '';
+  widgetTermsUrl = '';
+  readonly widgetVinRequired = signal(false);
+  readonly widgetProfileTenant = signal('');
+  readonly widgetProfileFailed = signal(false);
+  private readonly widgetProfileAttempt = signal(0);
+  readonly widgetProfileReady = computed(() => this.widgetProfileTenant() === this.widgetTenantId());
+
+  // Resolve requirements from our own API, never from the editable embed destination.
+  private readonly widgetProfileSync = effect(onCleanup => {
+    if (this.activeSection() !== 'widget') return;
+    this.widgetProfileAttempt();
+    const tenantId = this.widgetTenantId();
+    this.widgetProfileFailed.set(false);
+    const load = this.http.get<{ tenantId: string; vinRequired: boolean; policyProfile: string | null }>(
+      '/api/widget/lead', { headers: { 'x-tenant-id': tenantId } }
+    ).subscribe({
+      next: profile => {
+        if (profile.tenantId !== tenantId || typeof profile.vinRequired !== 'boolean') {
+          this.widgetProfileFailed.set(true);
+          return;
+        }
+        const query = profile.policyProfile === 'exodus4x4' ? '?shop=exodus4x4' : '';
+        if (this.widgetProfileTenant() !== tenantId) {
+          this.widgetPrivacyPolicyUrl = this.resolvePublicAppOrigin() + '/privacy-policy' + query;
+          this.widgetTermsUrl = this.resolvePublicAppOrigin() + '/terms-and-conditions' + query;
+          this.widgetTestResult.set(null);
+          this.widgetError = this.widgetStatus = '';
+        }
+        this.widgetVinRequired.set(profile.vinRequired);
+        this.widgetProfileTenant.set(tenantId);
+      },
+      error: () => this.widgetProfileFailed.set(true)
+    });
+    onCleanup(() => load.unsubscribe());
+  });
+
+  retryWidgetProfile(): void {
+    this.widgetProfileAttempt.update(attempt => attempt + 1);
+  }
   widgetSubmitButtonLabel = 'Send Request';
   widgetSuccessMessage = 'Thanks! Your request was sent.';
   widgetStatus = '';
@@ -2379,7 +2417,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   canSubmitWidgetTest(): boolean {
-    if (this.widgetSubmitting()) return false;
+    if (this.widgetSubmitting() || !this.widgetProfileReady()) return false;
     const firstName = this.widgetTestFirstName.trim();
     const lastName = this.widgetTestLastName.trim();
     const email = this.widgetTestEmail.trim();
@@ -2390,13 +2428,14 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     if (!firstName || !lastName) return false;
     if (!email && !phone) return false;
     if (phone && !phoneE164) return false;
-    if (vin && !this.isValidVin(vin)) return false;
+    if ((this.widgetVinRequired() || vin) && !this.isValidVin(vin)) return false;
     if (!message) return false;
     if (this.widgetTestSmsOptIn && !phoneE164) return false;
     return true;
   }
 
   async copyWidgetEmbedCode(): Promise<void> {
+    if (!this.widgetProfileReady()) return;
     this.widgetError = '';
     const copied = await this.copyText(this.widgetEmbedCode());
     this.widgetStatus = copied
@@ -2421,6 +2460,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   submitWidgetTest(): void {
+    if (!this.widgetProfileReady()) return;
     const endpoint = this.resolveWidgetApiEndpoint(this.widgetApiUrl);
     this.widgetApiUrl = endpoint;
     const firstName = this.widgetTestFirstName.trim();
@@ -2450,7 +2490,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       this.widgetError = 'Enter a valid US phone number or E.164 number (example: +15551234567).';
       return;
     }
-    if (vin && !this.isValidVin(vin)) {
+    if ((this.widgetVinRequired() || vin) && !this.isValidVin(vin)) {
       this.widgetError = 'VIN must be 17 characters and cannot include I, O, or Q.';
       return;
     }
@@ -2512,7 +2552,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   widgetEmbedCode(): string {
-    return this.buildWidgetEmbedCode();
+    return this.widgetProfileReady() ? this.buildWidgetEmbedCode() : '';
   }
 
   loadEmailAdminData(): void {
@@ -2870,7 +2910,10 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     const successMessage = (this.widgetSuccessMessage || 'Thanks! Your request was sent.').trim();
     const submitLabel = (this.widgetSubmitButtonLabel || 'Send Request').trim();
 
-    const escapedConsentHtml = this.escapeHtml(consentText);
+    const requiredVin = this.widgetVinRequired();
+    const vinLabel = requiredVin ? 'VIN (required)' : 'VIN (optional)';
+    const escapedConsentHtml = this.escapeJsString(this.escapeHtml(this.widgetConsentText.trim()));
+    const policyLinks = this.escapeJsString(this.widgetPolicyLinksHtml());
     const escapedSubmitHtml = this.escapeHtml(submitLabel);
     const lines = [
       '<div id="pathflow-lead-widget"></div>',
@@ -2891,12 +2934,14 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       "    '  <input name=\"lastName\" type=\"text\" placeholder=\"Last name\" required style=\"padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;\">',",
       "    '  <input name=\"email\" type=\"email\" placeholder=\"Email\" style=\"padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;\">',",
       "    '  <input name=\"phone\" type=\"tel\" placeholder=\"Phone\" style=\"padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;\">',",
-      "    '  <input name=\"vin\" type=\"text\" minlength=\"17\" maxlength=\"17\" pattern=\"[A-HJ-NPR-Za-hj-npr-z0-9]{17}\" placeholder=\"VIN (optional)\" style=\"padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;\">',",
+      `    '  <label for="pathflowLeadVin" style="font-size:13px;font-weight:600;">${vinLabel}</label>',`,
+      `    '  <input id="pathflowLeadVin" name="vin" type="text"${requiredVin ? ' required' : ''} minlength="17" maxlength="17" pattern="[A-HJ-NPR-Za-hj-npr-z0-9]{17}" autocapitalize="characters" spellcheck="false" placeholder="17 characters, no I, O or Q" title="Enter 17 characters without I, O or Q" style="padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;">',`,
       "    '  <label style=\"font-size:13px;color:#334155;font-weight:600;\">Message (provide all details about what work you are interested in)</label>',",
       "    '  <textarea name=\"message\" rows=\"4\" required placeholder=\"Provide all details about what work you are interested in\" style=\"padding:8px 12px;border:1px solid #dadfe5;border-radius:4px;font:inherit;\"></textarea>',",
       "    '  <label style=\"font-size:13px;line-height:1.4;color:#334155;\">',",
       `    '    <input name="smsOptIn" type="checkbox" value="true" style="margin-right:6px;vertical-align:middle;">${escapedConsentHtml}',`,
       "    '  </label>',",
+      `    '  ${policyLinks}',`,
       `    '  <button type="submit" style="padding:8px 14px;border:1px solid transparent;border-radius:4px;background:#066fd1;color:#fff;font:600 14px/1.5 system-ui,sans-serif;cursor:pointer;">${escapedSubmitHtml}</button>',`,
       "    '  <div id=\"pathflowLeadStatus\" role=\"status\" style=\"font-size:13px;min-height:18px;\"></div>',",
       "    '</form>'",
@@ -2947,7 +2992,7 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
       "      status.style.color = '#dc2626';",
       '      return;',
       '    }',
-      "    if (payload.vin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(payload.vin)) {",
+      `    if (${requiredVin ? '' : 'payload.vin && '}!/^[A-HJ-NPR-Z0-9]{17}$/.test(payload.vin)) {`,
       "      status.textContent = 'VIN must be 17 characters and cannot include I, O, or Q.';",
       "      status.style.color = '#dc2626';",
       '      return;',
@@ -3068,6 +3113,15 @@ export default class AdminSettingsComponent implements OnInit, OnDestroy {
     const host = String(window.location.hostname || '').trim().toLowerCase();
     if (this.isLoopbackHost(host)) return '/api/widget/lead';
     return '';
+  }
+
+  private widgetPolicyLinksHtml(): string {
+    const links = [
+      ['Privacy Policy', this.widgetPrivacyPolicyUrl.trim()],
+      ['Terms', this.widgetTermsUrl.trim()]
+    ].filter(([, url]) => /^https?:\/\//i.test(url))
+      .map(([label, url]) => `<a href="${this.escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+    return links.length ? `<div style="font-size:13px;">${links.join(' &middot; ')}</div>` : '';
   }
 
   private widgetConsentTextWithPolicyLinks(): string {

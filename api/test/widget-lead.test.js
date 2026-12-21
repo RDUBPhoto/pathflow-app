@@ -163,3 +163,48 @@ test('a returning website customer gains a second vehicle and the lead points to
     assert.equal([...memory.tables.get('workitems').values()].filter(row => row.vin === body.vin).length, 1);
   } finally { global.fetch = originalFetch; }
 });
+
+test("Exodus rejects missing or malformed VINs before lookup, storage, or SMS, and accepts a valid form once", async t => {
+  const previous = process.env.EXODUS_STOREFRONT_TENANT_ID;
+  const tenantId = "exodus-widget";
+  process.env.EXODUS_STOREFRONT_TENANT_ID = tenantId;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXODUS_STOREFRONT_TENANT_ID;
+    else process.env.EXODUS_STOREFRONT_TENANT_ID = previous;
+  });
+  const lookup = t.mock.method(globalThis, "fetch", async () => Response.json({
+    Results: [{ ModelYear: "2021", Make: "FORD", Model: "Bronco" }]
+  }));
+  const metadata = {};
+  await require("../widget-lead")(metadata, { method: "GET", headers: { "x-tenant-id": tenantId } });
+  assert.equal(metadata.res.body.vinRequired, true);
+  assert.equal(metadata.res.body.policyProfile, "exodus4x4");
+  assert.match(metadata.res.body.requiredFields.join(" "), /vin \(required/);
+  const memory = createInMemoryTables();
+  const contact = { name: "VIN Test", email: "synthetic@example.test", phone: "+15555550123",
+    message: "Service request", source: "website-widget", smsOptIn: true };
+  for (const vin of [undefined, "  ", "123", "1FMDE5BH0MLA0000Q", "1FMDE5BH0MLA0000I", "1FMDE5BH0MLA0000O"]) {
+    for (const formBody of [{ ...contact, vin, vinRequired: false }, Buffer.from(new URLSearchParams({ ...contact, vin: vin || "" }).toString())]) {
+      const { context } = await runWidgetLead({ tenantId, memory, formBody });
+      assert.equal(context.res.status, 400);
+      assert.match(context.res.body.error, /VIN/);
+    }
+  }
+  assert.equal(memory.tables.size, 0);
+  assert.equal(lookup.mock.callCount(), 0);
+  const formBody = Buffer.from(new URLSearchParams({ ...contact, vin: "1fmde5bh0mla00001", smsOptIn: "false" }).toString());
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { context } = await runWidgetLead({ tenantId, memory, formBody });
+    assert.equal(context.res.status, 200);
+    assert.equal(context.res.body.sms.confirmationAttempted, false);
+  }
+  assert.equal(memory.tables.get("customers").size, 1);
+  assert.equal(memory.tables.get("workitems").size, 1);
+  const [lead] = memory.tables.get("workitems").values();
+  assert.equal(lead.vin, "1FMDE5BH0MLA00001");
+  assert.equal(lead.vehicleModel, "Bronco");
+  const other = {};
+  await require("../widget-lead")(other, { method: "GET", headers: { "x-tenant-id": "another-shop" } });
+  assert.equal(other.res.body.vinRequired, false);
+  assert.equal(other.res.body.policyProfile, null);
+});

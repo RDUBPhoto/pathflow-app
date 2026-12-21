@@ -2131,7 +2131,7 @@ test('the dashboard saves a phone lead with just a name and phone', async ({ pag
   expect((await customers()).filter(row => row.phone === '+15125550143')).toHaveLength(1);
 });
 
-test('a generated widget accepts a callback from another origin', async ({ page, context, request }) => {
+test('the Exodus widget requires a VIN and accepts a callback from another origin', async ({ page, context, request }) => {
   await page.addInitScript(() => {
     localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
       role: 'admin', email: 'widget-qa@example.test', displayName: 'Widget QA'
@@ -2139,6 +2139,15 @@ test('a generated widget accepts a callback from another origin', async ({ page,
   });
   await page.goto('/admin-settings');
   await page.getByText('Web Widget', { exact: true }).first().click();
+  const testVin = page.getByRole('textbox', { name: 'VIN (required)' });
+  await expect(testVin).toBeVisible();
+  await page.getByRole('textbox', { name: 'First Name', exact: true }).fill('Callback');
+  await page.getByRole('textbox', { name: 'Last Name', exact: true }).fill('Fixture');
+  await page.getByRole('textbox', { name: 'Phone', exact: true }).fill('5125550102');
+  const submit = page.getByRole('button', { name: 'Submit Test Lead' });
+  await expect(submit).toBeDisabled();
+  await testVin.fill('1FMDE5BH0MLA00001');
+  await expect(submit).toBeEnabled();
   const generated = await page.locator('ui-textarea.widget-code textarea').inputValue();
   expect(generated).toContain("const apiUrl = '/api/widget/lead'");
   const snippet = generated.replace("const apiUrl = '/api/widget/lead'", "const apiUrl = 'http://127.0.0.1:7071/api/widget/lead'");
@@ -2158,6 +2167,24 @@ test('a generated widget accepts a callback from another origin', async ({ page,
     await phone.locator('[name=lastName]').fill('Fixture');
     await phone.locator('[name=phone]').fill('5125550102');
     await phone.locator('[name=message]').fill('Please call about a synthetic service request.');
+    for (const [label, route] of [['Privacy Policy', 'privacy-policy'], ['Terms', 'terms-and-conditions']]) {
+      const link = phone.getByRole('link', { name: label, exact: true });
+      await expect(link).toHaveAttribute('href', 'https://www.pathflow-app.com/' + route + '?shop=exodus4x4');
+      await page.goto('/' + route + '?shop=exodus4x4');
+      await expect(page.locator('a[href^="mailto:"]')).toHaveAttribute('href', 'mailto:support@exodus4x4.com');
+      await expect(page.locator('body')).not.toContainText('robert@');
+      await page.goto('/' + route);
+      await expect(page.locator('a[href^="mailto:"]')).toHaveAttribute('href', /^mailto:.*@pathflow-app\.com$/);
+    }
+    const vin = phone.getByRole('textbox', { name: 'VIN (required)' });
+    await expect(vin).toHaveAttribute('required', '');
+    for (const value of ['', '1FMDE5BH0MLA0000I']) {
+      await vin.fill(value);
+      await phone.getByRole('button', { name: 'Send Request' }).click();
+      await expect(phone.locator('input[name=vin]:invalid')).toHaveCount(1);
+      await expect(phone.getByRole('status')).toBeEmpty();
+    }
+    await vin.fill('1fmde5bh0mla00001');
     const [response] = await Promise.all([
       phone.waitForResponse('http://127.0.0.1:7071/api/widget/lead', { timeout: 8000 }),
       phone.getByRole('button', { name: 'Send Request' }).click()
@@ -2169,7 +2196,9 @@ test('a generated widget accepts a callback from another origin', async ({ page,
     const cards = await request.get('/api/workitems', { headers: {
       'x-tenant-id': lead.tenantId, 'x-dev-user-email': 'widget-qa@example.test', 'x-dev-user-roles': 'authenticated,admin'
     } });
-    expect((await cards.json()).some((item: { id: string }) => item.id === lead.leadId)).toBe(true);
+    expect((await cards.json()).filter((item: { id: string }) => item.id === lead.leadId)).toMatchObject([
+      { vin: '1FMDE5BH0MLA00001' }
+    ]);
   } finally {
     site.close();
   }

@@ -1314,6 +1314,14 @@
             </h2>
           </div>
           <div class="card-body ui-card-content">
+            @if (widgetProfileFailed()) {
+              <div class="alert alert-warning" role="alert">
+                Could not load this shop’s widget settings.
+                <button class="btn btn-outline-primary" type="button" (click)="retryWidgetProfile()">Try again</button>
+              </div>
+            } @else if (!widgetProfileReady()) {
+              <ng-container [trailBlock]="true" trailLabel="Loading widget settings…"></ng-container>
+            } @else {
             <div class="widget-grid">
               <div class="widget-column">
                 <div class="widget-section-title">Embed Builder</div>
@@ -1416,8 +1424,9 @@
                     <ui-input aria-label="Phone" [(ngModel)]="widgetTestPhone" placeholder="+15551234567"></ui-input>
                   </div>
                   <div class="ui-item">
-                    <span class="ui-label">VIN (optional)</span>
-                    <ui-input aria-label="VIN (optional)"
+                    <span class="ui-label">VIN {{ widgetVinRequired() ? '(required)' : '(optional)' }}</span>
+                    <ui-input [aria-label]="widgetVinRequired() ? 'VIN (required)' : 'VIN (optional)'"
+                      [required]="widgetVinRequired()"
                       [(ngModel)]="widgetTestVin"
                       maxlength="17"
                       placeholder="Enter 17-character VIN (no I, O, or Q)">
@@ -1461,6 +1470,7 @@
                 }
               </div>
             </div>
+            }
             @if (widgetStatus) {
               <div class="sms-feedback success">{{ widgetStatus }}</div>
             }

@@ -1,5 +1,7 @@
 
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute } from '@angular/router';
 
 @Component({
   selector: 'app-terms-and-conditions',
@@ -9,4 +11,6 @@ import { Component, ChangeDetectionStrategy } from '@angular/core';
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./terms-and-conditions.component.scss']
 })
-export default class TermsAndConditionsComponent {}
+export default class TermsAndConditionsComponent {
+  readonly query = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
+}

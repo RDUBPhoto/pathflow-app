@@ -129,6 +129,10 @@ This will compile your project and store the build artifacts in the `dist/` dire
 
 ## Shop release checks
 
+The Exodus workspace identified by `EXODUS_STOREFRONT_TENANT_ID` requires a 17-character VIN for widget leads. This workspace ID is also used for shop email while the website is in preview. Keep the ID configured independently of the domain cutover. The widget builder reads the effective requirements from `GET /api/widget/lead` and generates shop-specific contact links on the hosted policy pages.
+
+For Exodus, set `fallbackFrom` in the matching workspace entry in `EMAIL_SENDER_DOMAINS_JSON` to an address on its authenticated sending domain. The saved customer sender takes priority for customer and staff account messages. If the sender row cannot be read, the shop fallback handles both sending and replies. Without a valid primary or fallback, live delivery stops. Platform mail retains its own sender.
+
 Run `npm run test:api`, `npm run test:unit:ci`, `npm run test:e2e:regression`, and `npm run test:shop:isolated` before publishing. The shop suite needs Azure Functions Core Tools 4, Azurite 3, and the Playwright Chromium browser. It starts its own disposable storage and Functions runtime, uses synthetic customers with mock email and SMS, and refuses to run against a running local service. The Azure Static Web Apps workflow requires the regression gate before deploying.
 
 On staging, verify the shop's app-session login, SQL readiness, a processor sandbox payment, and email and SMS delivery using test recipients. Send a new invoice link when the older link lacks a public token. External payment links stay pending until a verified settlement integration is in place or staff record a confirmed offline payment. A direct card attempt with an unknown result remains pending so retrying cannot initiate another charge against the same balance.

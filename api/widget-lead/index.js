@@ -2,7 +2,7 @@ const { scopedTenantPartition } = require("../_shared/notification-partition");
 const { SmsClient } = require("@azure/communication-sms");
 const { TableClient } = require("../_shared/table-client");
 const { randomUUID } = require("crypto");
-const { resolveTenantId, sanitizeTenantId } = require("../_shared/tenant");
+const { resolveTenantId, sanitizeTenantId, isExodusWorkspace } = require("../_shared/tenant");
 
 const CUSTOMERS_TABLE = "customers";
 const LANES_TABLE = "lanes";
@@ -281,6 +281,7 @@ function json(req, status, body) {
     status,
     headers: {
       "content-type": "application/json",
+      "cache-control": "no-store",
       ...corsHeaders(req)
     },
     body
@@ -1138,6 +1139,7 @@ async function handleLead(context, req, storefront) {
   const body = parseRequestBody(req);
   const requestedTenantId = storefront ? storefront.tenantId : resolveTenantId(req, body);
   const tenantId = requestedTenantId;
+  const vinRequired = isExodusWorkspace(tenantId);
 
   if (method === "OPTIONS") {
     context.res = { status: 204, headers: corsHeaders(req) };
@@ -1156,8 +1158,11 @@ async function handleLead(context, req, storefront) {
       tenantId,
       requestedTenantId,
       securedByApiKey: !!asString(process.env.WIDGET_API_KEY),
+      vinRequired,
+      policyProfile: isExodusWorkspace(tenantId) ? "exodus4x4" : null,
       accepts: ["name", "phone", "email", "vin", "message", "smsOptIn"],
-      requiredFields: ["email or phone", "name (recommended)", "message", "smsOptIn (if phone will receive SMS)", "vin (optional, 17 chars, A-HJ-NPR-Z0-9 if provided)"]
+      requiredFields: ["email or phone", "name (recommended)", "message", "smsOptIn (if phone will receive SMS)",
+        vinRequired ? "vin (required, 17 chars, A-HJ-NPR-Z0-9)" : "vin (optional, 17 chars, A-HJ-NPR-Z0-9 if provided)"]
     });
     return;
   }
@@ -1183,6 +1188,10 @@ async function handleLead(context, req, storefront) {
   }
   if (!inbound.message) {
     context.res = json(req, 400, { error: "Message is required." });
+    return;
+  }
+  if (vinRequired && !inbound.vin) {
+    context.res = json(req, 400, { error: "A 17-character VIN is required." });
     return;
   }
   if (inbound.vin && !isValidVin(inbound.vin)) {

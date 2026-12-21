@@ -31,7 +31,13 @@ function resolveTenantId(req, body) {
   return sanitizeTenantId(headerTenant || queryTenant || bodyTenant || fallback);
 }
 
+function isExodusWorkspace(tenantId) {
+  const exodus = asString(process.env.EXODUS_STOREFRONT_TENANT_ID);
+  return !!exodus && exodus !== "tenant-unassigned" && tenantId === exodus;
+}
+
 module.exports = {
+  isExodusWorkspace,
   resolveTenantId,
   sanitizeTenantId
 };

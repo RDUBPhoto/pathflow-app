@@ -48,8 +48,9 @@
         </div>
 
         <div class="ui-item">
-          <span class="ui-label">VIN or reference (optional)</span>
-          <ui-input aria-label="VIN or reference (optional)" [(ngModel)]="vin" maxlength="17" placeholder="Optional 17-character VIN"></ui-input>
+          <span class="ui-label">{{ vinRequired() ? 'VIN (required)' : 'VIN or reference (optional)' }}</span>
+          <ui-input [aria-label]="vinRequired() ? 'VIN (required)' : 'VIN or reference (optional)'" [(ngModel)]="vin"
+            [required]="vinRequired()" maxlength="17" placeholder="17-character VIN"></ui-input>
         </div>
       </div>
 

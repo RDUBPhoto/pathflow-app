@@ -4,6 +4,7 @@ const {
   ensureTenantSqlDatabase,
   listTenantSqlDatabases
 } = require("../_shared/table-client");
+const { getAccountSender } = require("../_shared/workspace-email");
 const { EmailClient } = require("@azure/communication-email");
 const { randomUUID } = require("crypto");
 const {
@@ -377,9 +378,9 @@ function getAzureEmailConnectionString() {
   return asString(process.env.ACS_EMAIL_CONNECTION_STRING || process.env.COMMUNICATION_SERVICES_CONNECTION_STRING);
 }
 
-async function sendViaSendgrid(to, subject, text, html) {
+async function sendViaSendgrid(to, subject, text, html, sender) {
   const key = asString(process.env.SENDGRID_API_KEY);
-  const from = asString(process.env.EMAIL_FROM || process.env.FROM_EMAIL);
+  const from = sender.fromEmail;
   if (!key || !from) {
     throw new Error("EMAIL_MODE is sendgrid but SENDGRID_API_KEY or EMAIL_FROM is missing.");
   }
@@ -397,7 +398,8 @@ async function sendViaSendgrid(to, subject, text, html) {
     },
     body: JSON.stringify({
       personalizations: [{ to: [{ email: to }] }],
-      from: { email: from },
+      from: { email: from, ...(sender.fromName ? { name: sender.fromName } : {}) },
+      ...(sender.replyTo ? { reply_to: { email: sender.replyTo } } : {}),
       subject: asString(subject),
       content
     })
@@ -409,15 +411,16 @@ async function sendViaSendgrid(to, subject, text, html) {
   }
 }
 
-async function sendViaAzureEmail(to, subject, text, html) {
+async function sendViaAzureEmail(to, subject, text, html, sender) {
   const conn = getAzureEmailConnectionString();
-  const from = asString(process.env.EMAIL_FROM || process.env.FROM_EMAIL);
+  const from = sender.fromEmail;
   if (!conn || !from) {
     throw new Error("EMAIL_MODE is azure but ACS_EMAIL_CONNECTION_STRING (or COMMUNICATION_SERVICES_CONNECTION_STRING) or EMAIL_FROM is missing.");
   }
   const client = new EmailClient(conn);
   const payload = {
     senderAddress: from,
+    ...(sender.replyTo ? { replyTo: [{ address: sender.replyTo }] } : {}),
     content: {
       subject: asString(subject),
       plainText: asString(text)
@@ -446,10 +449,11 @@ async function sendTransactionalEmail(context, payload) {
   const mode = getEmailMode();
   if (mode === "sendgrid" || mode === "azure") {
     try {
+      const sender = await getAccountSender(payload.tenantId);
       if (mode === "azure") {
-        await sendViaAzureEmail(to, subject, text, html);
+        await sendViaAzureEmail(to, subject, text, html, sender);
       } else {
-        await sendViaSendgrid(to, subject, text, html);
+        await sendViaSendgrid(to, subject, text, html, sender);
       }
       return true;
     } catch (err) {
@@ -807,6 +811,15 @@ function parseUserLocationIds(userEntity) {
     out.push(id);
   }
   return out;
+}
+
+// Public password resets must use stored membership, never an anonymous tenant hint.
+function accountMailTenant(user) {
+  if (!user || asBool(user.isSuperAdmin) || asBool(user.allLocations)) return "";
+  const locations = parseUserLocationIds(user);
+  const preferred = asString(user.defaultLocationId);
+  if (preferred && (!locations.length || locations.includes(preferred))) return preferred;
+  return locations.length === 1 ? locations[0] : "";
 }
 
 function parseUserRoles(userEntity) {
@@ -1184,6 +1197,7 @@ async function sendVerificationEmail(context, payload) {
     `<p>If you did not request this setup, you can ignore this message.</p>`
   ].join("");
   await sendTransactionalEmail(context, {
+    tenantId: payload.tenantId,
     to: payload.email,
     subject,
     text,
@@ -1209,6 +1223,7 @@ async function sendWelcomeEmail(context, payload) {
     `<p>You can now sign in and start managing leads, scheduling, and communication.</p>`
   ].join("");
   await sendTransactionalEmail(context, {
+    tenantId: payload.tenantId,
     to: payload.email,
     subject,
     text,
@@ -1308,6 +1323,7 @@ async function sendPasswordResetEmail(context, req, payload) {
     `<p>If you did not request this, you can ignore this email.</p>`
   ].join("");
   return sendTransactionalEmail(context, {
+    tenantId: payload.tenantId,
     to: email,
     subject,
     text,
@@ -1413,6 +1429,7 @@ async function handleVerifyEmailRequest(context, req, clients) {
     );
 
     await sendWelcomeEmail(context, {
+      tenantId: tokenEntity.locationId,
       email,
       displayName: asString(userEntity.displayName || email),
       locationName: asString(tokenEntity.locationName || humanizeTenantId(tokenEntity.locationId))
@@ -1763,12 +1780,12 @@ module.exports = async function (context, req) {
         const tenantClient = await getTableClient(connectionString, TENANTS_TABLE);
         const localAccountClient = await getTableClient(connectionString, LOCAL_ACCOUNTS_TABLE);
         const targetEmail = normalizeEmail(anonymousBody.email);
-        const targetTenantId = sanitizeTenantId(asString(anonymousBody.tenantId));
         if (targetEmail) {
           const targetUser = await getUserEntity(userClient, targetEmail);
           const localAccount = targetUser ? null : await getLocalAccountEntity(localAccountClient, targetEmail);
           if (targetUser || localAccount) {
             const token = await issuePasswordReset(await getTableClient(connectionString, "authpasswordresets"), targetEmail);
+            const targetTenantId = accountMailTenant(targetUser);
             let workspaceName = "your Pathflow workspace";
             if (targetTenantId) {
               try {
@@ -1777,6 +1794,7 @@ module.exports = async function (context, req) {
               } catch {}
             }
             await sendPasswordResetEmail(context, req, {
+              tenantId: targetTenantId,
               token,
               email: targetEmail,
               displayName: asString((targetUser && targetUser.displayName) || (localAccount && localAccount.displayName) || targetEmail),
@@ -2104,6 +2122,7 @@ module.exports = async function (context, req) {
           signupUrl
         });
         const emailSent = await sendTransactionalEmail(context, {
+          tenantId,
           to: targetEmail,
           subject: `You're invited to Pathflow - ${workspaceName}`,
           text: inviteMarkup.text,
@@ -2212,9 +2231,10 @@ module.exports = async function (context, req) {
       if (op === "reset-user-password") {
         if (targetUser) {
           const emailSent = await sendPasswordResetEmail(context, req, {
+            tenantId,
             email: targetEmail,
             displayName: asString(targetUser.displayName || targetEmail),
-            workspaceName: tenantId
+            workspaceName: allTenants.find(item => item.id === tenantId)?.name || humanizeTenantId(tenantId)
           });
           if (!emailSent) {
             context.res = json(503, { ok: false, error: "The password reset email could not be sent. Please try again." });
@@ -2256,6 +2276,7 @@ module.exports = async function (context, req) {
         return;
       }
       await sendPasswordResetEmail(context, req, {
+        tenantId: accountMailTenant(userEntity),
         email: principal.email,
         displayName: principal.displayName || principal.email,
         workspaceName: "Pathflow"
@@ -2466,6 +2487,7 @@ module.exports = async function (context, req) {
       });
       const verifyUrl = `${buildVerifyBaseUrl(req)}/api/access?op=verify-email&token=${encodeURIComponent(verifyToken)}`;
       await sendVerificationEmail(context, {
+        tenantId: defaultLocationId,
         email: principal.email,
         displayName: asString(principal.displayName || principal.email),
         locationName: defaultLocationName,

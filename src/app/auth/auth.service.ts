@@ -1187,19 +1187,6 @@ export class AuthService {
     return [...out];
   }
 
-  private mergeRoleLists(...lists: string[][]): string[] {
-    const out = new Set<string>();
-    for (const list of lists) {
-      for (const role of list) {
-        const next = String(role || '').trim().toLowerCase();
-        if (!next) continue;
-        out.add(next);
-      }
-    }
-    if (!out.has('authenticated')) out.add('authenticated');
-    return [...out];
-  }
-
   private normalizeLocations(input: Array<{ id?: string; name?: string }> | undefined): AuthLocation[] {
     const out: AuthLocation[] = [];
     const seen = new Set<string>();

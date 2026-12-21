@@ -2071,23 +2071,6 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
     });
   }
 
-  private resolveEventAccentColor(vehicleColor: string, customerId: string, resourceId: string): string {
-    const key = `${customerId || ''}|${resourceId || ''}`;
-    let hash = 0;
-    for (let i = 0; i < key.length; i++) {
-      hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-    }
-    const fallback = this.eventAccentPalette[hash % this.eventAccentPalette.length];
-    const explicit = this.normalizeHexColor(vehicleColor);
-    if (explicit) {
-      const l = this.relativeLuminance(explicit);
-      if (l < 0.95 && l > 0.05) {
-        return explicit;
-      }
-    }
-    return fallback;
-  }
-
   private normalizeHexColor(input: string): string | null {
     const value = String(input || '').trim();
     if (!value) return null;
@@ -2120,34 +2103,6 @@ export default class ScheduleComponent implements AfterViewInit, OnDestroy {
   private toMillis(value: string | null | undefined): number {
     const parsed = Date.parse(String(value || '').trim());
     return Number.isFinite(parsed) ? parsed : 0;
-  }
-
-  private relativeLuminance(hex: string): number {
-    const safe = this.normalizeHexColor(hex) || '#3b82f6';
-    const n = Number.parseInt(safe.slice(1), 16);
-    const r = (n >> 16) & 255;
-    const g = (n >> 8) & 255;
-    const b = n & 255;
-    const linear = [r, g, b].map(v => {
-      const c = v / 255;
-      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    });
-    return (0.2126 * linear[0]) + (0.7152 * linear[1]) + (0.0722 * linear[2]);
-  }
-
-  private readableTextOnColor(hex: string): string {
-    const bgLum = this.relativeLuminance(hex);
-    const darkLum = this.relativeLuminance('#0f172a');
-    const lightLum = this.relativeLuminance('#f8fafc');
-    const darkContrast = this.contrastRatio(bgLum, darkLum);
-    const lightContrast = this.contrastRatio(bgLum, lightLum);
-    return darkContrast >= lightContrast ? '#0f172a' : '#f8fafc';
-  }
-
-  private contrastRatio(a: number, b: number): number {
-    const l1 = Math.max(a, b);
-    const l2 = Math.min(a, b);
-    return (l1 + 0.05) / (l2 + 0.05);
   }
 
   private isDarkTheme(): boolean {

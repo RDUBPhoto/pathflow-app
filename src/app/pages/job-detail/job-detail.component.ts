@@ -445,33 +445,21 @@ export default class JobDetailComponent implements OnInit, OnDestroy {
   }
 
   printPartLabel(job: JobDetailPayload, part: JobDetailPart): void {
-    this.openPrintWindow(
-      `Part Label - ${this.escapeText(part.partName || 'Part')}`,
-      this.printDocument('Part Label', this.partLabelsHtml(job, [part]), 'labels')
-    );
+    this.openPrintWindow(this.printDocument('Part Label', this.partLabelsHtml(job, [part]), 'labels'));
   }
 
   printReceivedLabels(job: JobDetailPayload): void {
     const parts = this.receivedParts(job);
     if (!parts.length) return;
-    this.openPrintWindow(
-      `Part Labels - ${this.escapeText(job.jobNumber || job.customerName || 'Job')}`,
-      this.printDocument('Part Labels', this.partLabelsHtml(job, parts), 'labels')
-    );
+    this.openPrintWindow(this.printDocument('Part Labels', this.partLabelsHtml(job, parts), 'labels'));
   }
 
   printPullSheet(job: JobDetailPayload): void {
-    this.openPrintWindow(
-      `Pull Sheet - ${this.escapeText(job.jobNumber || job.customerName || 'Job')}`,
-      this.printDocument('Pull Sheet', this.pullSheetHtml(job), 'sheet')
-    );
+    this.openPrintWindow(this.printDocument('Pull Sheet', this.pullSheetHtml(job), 'sheet'));
   }
 
   printJobPacket(job: JobDetailPayload): void {
-    this.openPrintWindow(
-      `Job Packet - ${this.escapeText(job.jobNumber || job.customerName || 'Job')}`,
-      this.printDocument('Technician Job Packet', this.jobPacketHtml(job), 'packet')
-    );
+    this.openPrintWindow(this.printDocument('Technician Job Packet', this.jobPacketHtml(job), 'packet'));
   }
 
   orderableParts(job: JobDetailPayload): JobDetailPart[] {
@@ -641,7 +629,6 @@ export default class JobDetailComponent implements OnInit, OnDestroy {
     const hasReceived = parts.some(part => this.toNumber(part.qtyReceived, 0) > 0);
     const allReceived = parts.length > 0 && parts.every(part => this.toNumber(part.qtyReceived, 0) >= this.toNumber(part.qtyNeeded, 0));
     const allPulled = parts.length > 0 && parts.every(part => this.toNumber(part.qtyPulled, 0) >= this.toNumber(part.qtyNeeded, 0));
-    const allInstalled = parts.length > 0 && parts.every(part => this.toNumber(part.qtyInstalled, 0) >= this.toNumber(part.qtyNeeded, 0));
     const status = this.statusClass(job.status);
 
     if (step === 'invoice-paid') return hasPaidInvoice || !!parts.length;
@@ -1295,7 +1282,7 @@ export default class JobDetailComponent implements OnInit, OnDestroy {
     `;
   }
 
-  private openPrintWindow(title: string, html: string): void {
+  private openPrintWindow(html: string): void {
     const printWindow = window.open('', '_blank', 'width=960,height=720');
     if (!printWindow) {
       this.error.set('Pop-up blocked. Allow pop-ups to print this document.');

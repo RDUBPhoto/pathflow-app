@@ -13,8 +13,11 @@ const routeChunk = (selector: string) => readdirSync(output).find(file =>
     .includes('selectors:[[' + quote + selector + quote + ']]')))!;
 
 async function countDocuments(page: Page) {
-  await page.addInitScript(() => sessionStorage.setItem('test.documents',
-    String(Number(sessionStorage.getItem('test.documents') || 0) + 1)));
+  await page.addInitScript(() => {
+    // A new iframe can share the top document's session storage before it navigates.
+    if (window !== window.top) return;
+    sessionStorage.setItem('test.documents', String(Number(sessionStorage.getItem('test.documents') || 0) + 1));
+  });
 }
 
 async function documents(page: Page) {
@@ -81,6 +84,18 @@ test('idle logout with an open overlay reaches a usable login and signs back in 
 });
 
 test('staff session expiry leaves the public storefront and its quote draft open', async ({ page, request }) => {
+  // Deliver the feed after logout so the storefront creates its iframe during the reload check.
+  const releaseVideos = Promise.withResolvers<void>();
+  await page.route('**/api/exodus-storefront?section=videos', async route => {
+    await releaseVideos.promise;
+    await route.fulfill({ json: { feed: `
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+        <entry><yt:channelId>UCHvrLvamnltXb17GwnqygYQ</yt:channelId><yt:videoId>testvideo01</yt:videoId>
+          <title>Exodus test upload</title><published>2026-01-01T00:00:00Z</published></entry>
+      </feed>` } });
+  });
+  await page.route('https://www.youtube-nocookie.com/embed/testvideo01?playsinline=1', route =>
+    route.fulfill({ contentType: 'text/html', body: '<p>Test video player</p>' }));
   await countDocuments(page);
   await page.clock.install();
   await account(page, request);
@@ -94,6 +109,11 @@ test('staff session expiry leaves the public storefront and its quote draft open
 
   await page.clock.fastForward(31 * 60 * 1000);
   expect((await logout).ok()).toBe(true);
+  releaseVideos.resolve();
+  const player = page.locator('#exodus-video-player');
+  await expect(player).toBeAttached();
+  await player.evaluate((iframe: HTMLIFrameElement) => { iframe.loading = 'eager'; });
+  await expect(player.contentFrame().getByText('Test video player')).toBeVisible();
   await expect(page).toHaveURL(/\/exodus$/);
   await expect(details).toHaveValue('I would like a lift for my Bronco.');
   expect(await documents(page)).toBe(before);

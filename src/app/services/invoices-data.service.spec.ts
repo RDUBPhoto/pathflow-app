@@ -36,6 +36,28 @@ describe('InvoicesDataService', () => {
     service = TestBed.inject(InvoicesDataService);
   });
 
+  it('refreshes indexed document lookups and returns independent copies', () => {
+    const draft = service.createDraftInvoice({ documentType: 'quote', customerName: 'Original', lineItems: [] });
+    const lookup = draft.invoiceNumber.toLowerCase();
+    const first = service.getInvoiceById(lookup)!;
+    first.customerName = 'Unsaved';
+    expect(service.getInvoiceById(draft.id)?.customerName).toBe('Original');
+    service.saveInvoice({ ...draft, customerName: 'Updated' });
+    expect(service.getInvoiceById(lookup)?.customerName).toBe('Updated');
+    expect(service.getInvoiceById('missing')).toBeNull();
+  });
+
+  it('resolves duplicate numbers by stage, then recency, while preserving exact ID lookup', () => {
+    const draft = service.createDraftInvoice({ documentType: 'quote', customerName: 'Original', lineItems: [] });
+    (service as any).state.set([
+      draft,
+      { ...draft, id: 'older', updatedAt: '2026-01-01', stage: 'sent' },
+      { ...draft, id: 'newer', updatedAt: '2026-01-02', stage: 'sent' }
+    ]);
+    expect(service.getInvoiceById(draft.invoiceNumber)?.id).toBe('newer');
+    expect(service.getInvoiceById(draft.id)?.id).toBe(draft.id);
+  });
+
   it('creates a quote draft with calculated totals', () => {
     const quote = service.createDraftInvoice({
       documentType: 'quote',

@@ -1304,7 +1304,7 @@ test('invoice delivery uses the linked profile instead of the invoice contact sn
   const sendInvoice = page.getByRole('button', { name: 'Send Invoice', exact: true });
   await expect(sendInvoice).toBeEnabled();
   const profileUnavailable = (route: import('@playwright/test').Route) => route.fulfill({ status: 503, json: {} });
-  await page.route('**/api/customers', profileUnavailable);
+  await page.route(`**/api/customers?customerId=${customerId}`, profileUnavailable);
 
   await sendInvoice.click();
   const dialog = page.getByRole('dialog');
@@ -1314,7 +1314,7 @@ test('invoice delivery uses the linked profile instead of the invoice contact sn
   await expect(dialog.getByText('old-recipient@example.test')).toHaveCount(0);
   expect(deliveries).toEqual([]);
 
-  await page.unroute('**/api/customers', profileUnavailable);
+  await page.unroute(`**/api/customers?customerId=${customerId}`, profileUnavailable);
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(dialog.getByText(email, { exact: true })).toBeVisible();
   await expect(dialog.getByText(phone, { exact: true })).toBeVisible();

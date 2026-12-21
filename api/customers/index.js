@@ -279,13 +279,14 @@ function duplicatePairKey(leftId, rightId) {
 }
 
 function toCustomerDto(entity) {
+  const vehicles = readVehicles(entity);
   const parsedHistory = normalizeNotesHistoryWithLegacy(entity.notesHistory, entity.notes, {
     createdAt: toStr(entity.updatedAt) || toStr(entity.createdAt)
   });
   return {
     id: toStr(entity.rowKey),
-    vehicles: readVehicles(entity),
-    primaryVehicleId: toStr(entity.primaryVehicleId) || readVehicles(entity)[0]?.id || "",
+    vehicles,
+    primaryVehicleId: toStr(entity.primaryVehicleId) || vehicles[0]?.id || "",
     business: toStr(entity.business),
     accountManager: toStr(entity.accountManager),
     creator: toStr(entity.creator),
@@ -836,7 +837,20 @@ module.exports = async function (context, req) {
     try { await client.createTable(); } catch (_) {}
 
     if (method === "GET") {
-      const out = await listCustomers(client, tenantId);
+      let out;
+      if (Object.hasOwn(req.query || {}, "customerId")) {
+        const id = pick(req.query, "customerId");
+        out = [];
+        if (id) {
+          try {
+            out.push(toCustomerDto(await client.getEntity(tenantId, id)));
+          } catch (error) {
+            if (error.statusCode !== 404) throw error;
+          }
+        }
+      } else {
+        out = await listCustomers(client, tenantId);
+      }
       context.res = { status: 200, headers: { "content-type": "application/json" }, body: out };
       return;
     }

@@ -668,21 +668,6 @@ export class InternalShellComponent implements OnInit, OnDestroy {
     }
   }
 
-  private seedQuickSetupDrafts(): void {
-    const profile = this.businessProfile.profile();
-    this.quickBusinessName = String(profile.companyName || '').trim();
-    this.quickBusinessEmail = String(profile.companyEmail || '').trim();
-    this.quickBusinessPhone = String(profile.companyPhone || '').trim();
-    this.quickBusinessAddress = String(profile.companyAddress || '').trim();
-    this.quickPaymentProvider = this.paymentGatewaySettings.defaultProvider()?.key || 'authorize-net';
-    this.quickPaymentAccountLabel = this.paymentGatewaySettings.providerByKey(this.quickPaymentProvider)?.accountLabel || '';
-    this.quickPaymentMode = this.paymentGatewaySettings.providerByKey(this.quickPaymentProvider)?.mode || 'test';
-    this.quickSenderEmail = String(this.auth.user()?.email || '').trim().toLowerCase();
-    this.quickTemplateName = 'Welcome Template';
-    this.quickTemplateSubject = 'Welcome to our shop';
-    this.quickTemplateBody = '<p>Thanks for choosing us.</p>';
-  }
-
   private readFileAsDataUrl(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();

@@ -156,7 +156,11 @@ export class CustomersApi {
   constructor(private http: HttpClient) {}
 
   list(): Observable<Customer[]> {
-    return this.http.get<any>('/api/customers').pipe(
+    return this.fetchCustomers({});
+  }
+
+  private fetchCustomers(params: Record<string, string>): Observable<Customer[]> {
+    return this.http.get<any>('/api/customers', { params }).pipe(
       map(res => {
         if (Array.isArray(res)) return res as Customer[];
         if (Array.isArray(res?.value)) return res.value as Customer[];
@@ -271,8 +275,10 @@ export class CustomersApi {
   }
 
   getById(id: string): Observable<Customer | null> {
-    return this.list().pipe(
-      map(list => list.find(customer => customer.id === id) ?? null)
+    const customerId = String(id || '').trim();
+    if (!customerId) return of(null);
+    return this.fetchCustomers({ customerId }).pipe(
+      map(list => list.find(customer => customer.id === customerId) ?? null)
     );
   }
 }

@@ -1,4 +1,3 @@
-import { UiModal } from '../../../ui/overlays';
 import { UiInput, UiTextarea } from '../../../ui/controls';
 import { Component, Input, Output, EventEmitter, OnInit, OnChanges, OnDestroy, SimpleChanges, signal, computed, input, ElementRef, ViewChild, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -555,10 +554,6 @@ export default class CustomerModalComponent implements OnInit, OnChanges, OnDest
     this.firstName.set(split < 0 ? full : full.slice(0, split));
     this.lastName.set(split < 0 ? '' : full.slice(split + 1));
     this.markFormPristine();
-  }
-
-  private patchFormFromCustomer(c: Customer): void {
-    this.fillFormFromCustomer(c as any);
   }
 
   private queueAddressLookup(raw: string): void {

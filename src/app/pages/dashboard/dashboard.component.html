@@ -45,12 +45,13 @@
     <div class="lanes">
 
       @for (lane of lanes(); track trackLane($index, lane)) {
+        @let laneCards = getLaneCards(lane.id);
         <div class="lane" [style.--lane-color]="laneColor(lane)">
           <div class="lane-header">
             <div class="lane-title">
               {{ lane.name }}
-              @if (laneItemCount(lane.id) > 0) {
-                <span class="lane-count">({{ laneItemCount(lane.id) }})</span>
+              @if (laneCards.length > 0) {
+                <span class="lane-count">({{ laneCards.length }})</span>
               }
             </div>
             <div style="display:flex;align-items:center;">
@@ -70,10 +71,10 @@
             class="cards"
             cdkDropList
             [id]="lane.id"
-            [cdkDropListData]="getLaneCards(lane.id)"
+            [cdkDropListData]="laneCards"
             [cdkDropListConnectedTo]="laneIds()"
             (cdkDropListDropped)="onCardsDrop($event, lane.id)">
-            @for (it of getLaneCards(lane.id); track trackItem($index, it)) {
+            @for (it of laneCards; track trackItem($index, it)) {
               <div
                 class="card"
                 [attr.data-work-item-id]="it.id"

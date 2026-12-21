@@ -1,6 +1,6 @@
 export const environment = {
   apiBase: 'http://localhost:4200',
-  publicAppUrl: 'http://localhost:4200',
+  publicAppUrl: typeof window === 'undefined' ? 'http://localhost:4200' : window.location.origin,
   features: {
     demoTools: true,
     powerBiReports: false

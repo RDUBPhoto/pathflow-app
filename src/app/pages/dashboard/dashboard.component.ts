@@ -2469,15 +2469,6 @@ export default class DashboardComponent implements OnDestroy {
     return latest;
   }
 
-  private hasStageTransitionAfter(doc: InvoiceDetail, targetStage: 'sent' | 'accepted' | 'completed', afterMs: number): boolean {
-    const needle = `updated to ${targetStage}`;
-    return (doc.timeline || []).some(entry => {
-      const createdAtMs = this.asMillis(entry.createdAt || '');
-      if (!createdAtMs || createdAtMs < afterMs) return false;
-      return String(entry.message || '').toLowerCase().includes(needle);
-    });
-  }
-
   private finalPaidInvoiceForCheckedInItem(it: WorkItem): InvoiceDetail | null {
     const checkedInAtMs = this.asMillis((it.checkedInAt || '').trim());
     if (!checkedInAtMs) return null;
@@ -4000,7 +3991,6 @@ export default class DashboardComponent implements OnDestroy {
     });
   }
 
-
   isExpanded(id: string): boolean {
     return !!this.expanded()[id];
   }
@@ -4231,9 +4221,7 @@ export default class DashboardComponent implements OnDestroy {
         return deduped;
       }
     }
-    const arr = [...base];
-    arr.sort((a, b) => this.compareCreatedDesc(a, b));
-    return arr;
+    return base.sort((a, b) => this.compareCreatedDesc(a, b));
   }
 
   private shouldShowLaneCard(item: WorkItem, lane: Lane): boolean {
@@ -4247,10 +4235,6 @@ export default class DashboardComponent implements OnDestroy {
   private isDocumentActiveOnBoard(doc: InvoiceDetail): boolean {
     return doc.stage !== 'canceled' && doc.stage !== 'expired' &&
       (doc.documentType !== 'quote' || !this.convertedQuoteIds().has(doc.id.toLowerCase()));
-  }
-
-  laneItemCount(laneId: string): number {
-    return this.getLaneCards(laneId).length;
   }
 
   completeCheckedInJob(item: WorkItem, lane: Lane): void {

@@ -226,376 +226,6 @@ export const INVOICE_LANES: InvoiceLane[] = [
   { id: 'declined', title: 'Declined', color: '#f59e0b' }
 ];
 
-const MOCK_INVOICES: InvoiceDetail[] = [
-  {
-    id: 'inv-430501',
-    documentType: 'quote',
-    invoiceNumber: 'QTE-430501',
-    stage: 'draft',
-    template: 'Parts Invoice',
-    customerId: '9f5337ab-3ca6-4f79-b3c6-cf7f9c7372fd',
-    customerName: 'Robert Wojtow',
-    customerEmail: 'RDUBPhoto@gmail.com',
-    customerPhone: '(513) 678-9899',
-    customerAddress: '3724 Forsyth Park, Schertz, TX 78154',
-    vehicle: '2020 LINCOLN Navigator',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Initial estimate for parts + labor',
-    flags: '',
-    jobType: 'General Repair',
-    referralSource: 'Website',
-    staffNote: 'Awaiting customer approval',
-    customerNote: 'Thank you for choosing us.',
-    issueDate: '2026-02-20',
-    dueDate: '2026-02-27',
-    paymentDate: '',
-    exportedDate: '',
-    includePaymentLink: false,
-    paymentProviderKey: '',
-    paymentLinkUrl: '',
-    lineItems: [
-      {
-        id: 'li-inv-430501-1',
-        type: 'part',
-        code: 'PART-120',
-        description: 'Brake pad set',
-        quantity: 1,
-        unitPrice: 249.99,
-        taxRate: 8.25,
-        lineSubtotal: 249.99,
-        taxAmount: 20.62,
-        lineTotal: 270.61
-      },
-      {
-        id: 'li-inv-430501-2',
-        type: 'labor',
-        code: 'LAB-42',
-        description: 'Brake service labor',
-        quantity: 3,
-        unitPrice: 285.58,
-        taxRate: 0,
-        lineSubtotal: 856.74,
-        taxAmount: 0,
-        lineTotal: 856.74
-      }
-    ],
-    subtotal: 1106.73,
-    taxTotal: 20.62,
-    total: 1127.35,
-    createdAt: '2026-02-20T15:10:00.000Z',
-    updatedAt: '2026-02-20T15:10:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430501-1',
-        createdAt: '2026-02-20T15:10:00.000Z',
-        message: 'Draft created.'
-      }
-    ]
-  },
-  {
-    id: 'inv-430502',
-    documentType: 'quote',
-    invoiceNumber: 'QTE-430502',
-    stage: 'draft',
-    template: 'Labor only',
-    customerId: 'f88e7547-d3e3-4722-a73e-f7f0adf95c8b',
-    customerName: 'Avery Chen',
-    customerEmail: 'avery@example.com',
-    customerPhone: '(555) 991-1223',
-    customerAddress: '',
-    vehicle: '2021 Ford Bronco',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Labor-only estimate',
-    flags: '',
-    jobType: 'Labor',
-    referralSource: 'Phone',
-    staffNote: '',
-    customerNote: '',
-    issueDate: '2026-02-20',
-    dueDate: '2026-02-27',
-    paymentDate: '',
-    exportedDate: '',
-    includePaymentLink: false,
-    paymentProviderKey: '',
-    paymentLinkUrl: '',
-    lineItems: [
-      {
-        id: 'li-inv-430502-1',
-        type: 'labor',
-        code: 'LAB-18',
-        description: 'Diagnostic labor',
-        quantity: 2,
-        unitPrice: 196.25,
-        taxRate: 0,
-        lineSubtotal: 392.5,
-        taxAmount: 0,
-        lineTotal: 392.5
-      }
-    ],
-    subtotal: 392.5,
-    taxTotal: 0,
-    total: 392.5,
-    createdAt: '2026-02-20T16:00:00.000Z',
-    updatedAt: '2026-02-20T16:00:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430502-1',
-        createdAt: '2026-02-20T16:00:00.000Z',
-        message: 'Draft created.'
-      }
-    ]
-  },
-  {
-    id: 'inv-430478',
-    documentType: 'quote',
-    invoiceNumber: 'QTE-430478',
-    stage: 'accepted',
-    template: 'Alignment',
-    customerName: 'Jordan Miles',
-    customerEmail: 'jordan@example.com',
-    customerPhone: '(555) 201-8841',
-    customerAddress: '',
-    vehicle: '2019 Jeep Wrangler',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Alignment service',
-    flags: '',
-    jobType: 'Alignment',
-    referralSource: 'Walk-in',
-    staffNote: '',
-    customerNote: '',
-    issueDate: '2026-02-19',
-    dueDate: '2026-02-26',
-    paymentDate: '',
-    exportedDate: '',
-    includePaymentLink: false,
-    paymentProviderKey: '',
-    paymentLinkUrl: '',
-    lineItems: [
-      {
-        id: 'li-inv-430478-1',
-        type: 'labor',
-        code: 'ALIGN-01',
-        description: '4-wheel alignment',
-        quantity: 1,
-        unitPrice: 86.25,
-        taxRate: 0,
-        lineSubtotal: 86.25,
-        taxAmount: 0,
-        lineTotal: 86.25
-      }
-    ],
-    subtotal: 86.25,
-    taxTotal: 0,
-    total: 86.25,
-    createdAt: '2026-02-19T13:00:00.000Z',
-    updatedAt: '2026-02-19T13:00:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430478-1',
-        createdAt: '2026-02-19T13:00:00.000Z',
-        message: 'Invoice accepted.'
-      }
-    ]
-  },
-  {
-    id: 'inv-430477',
-    documentType: 'invoice',
-    invoiceNumber: 'INV-430477',
-    stage: 'sent',
-    template: 'Parts Only',
-    customerName: 'Sam Patel',
-    customerEmail: 'sam@example.com',
-    customerPhone: '(555) 303-4422',
-    customerAddress: '',
-    vehicle: '2017 Toyota 4Runner',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Parts invoice',
-    flags: '',
-    jobType: 'Parts',
-    referralSource: 'Website',
-    staffNote: '',
-    customerNote: '',
-    issueDate: '2026-02-18',
-    dueDate: '2026-02-25',
-    paymentDate: '',
-    exportedDate: '',
-    includePaymentLink: true,
-    paymentProviderKey: 'authorize-net',
-    paymentLinkUrl: 'https://pay.pathflow.com/authorize-net/checkout?invoiceId=inv-430477&invoice=INV-430477',
-    lineItems: [
-      {
-        id: 'li-inv-430477-1',
-        type: 'part',
-        code: 'PART-200',
-        description: 'Air filter kit',
-        quantity: 2,
-        unitPrice: 105.7,
-        taxRate: 7.95,
-        lineSubtotal: 211.4,
-        taxAmount: 16.8,
-        lineTotal: 228.2
-      }
-    ],
-    subtotal: 211.4,
-    taxTotal: 16.8,
-    total: 228.2,
-    createdAt: '2026-02-18T14:05:00.000Z',
-    updatedAt: '2026-02-18T14:05:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430477-1',
-        createdAt: '2026-02-18T14:05:00.000Z',
-        message: 'Invoice sent to customer.'
-      }
-    ]
-  },
-  {
-    id: 'inv-430476',
-    documentType: 'invoice',
-    invoiceNumber: 'INV-430476',
-    stage: 'accepted',
-    template: 'Parts Invoice',
-    customerName: 'Casey Nguyen',
-    customerEmail: 'casey@example.com',
-    customerPhone: '(555) 884-2100',
-    customerAddress: '',
-    vehicle: '2022 Gladiator Rubicon',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Completed invoice',
-    flags: '',
-    jobType: 'Service',
-    referralSource: 'Referral',
-    staffNote: '',
-    customerNote: '',
-    issueDate: '2026-02-18',
-    dueDate: '2026-02-25',
-    paymentDate: '2026-02-19',
-    exportedDate: '',
-    includePaymentLink: true,
-    paymentProviderKey: 'authorize-net',
-    paymentLinkUrl: 'https://pay.pathflow.com/authorize-net/checkout?invoiceId=inv-430476&invoice=INV-430476',
-    lineItems: [
-      {
-        id: 'li-inv-430476-1',
-        type: 'part',
-        code: 'PART-350',
-        description: 'Suspension hardware',
-        quantity: 4,
-        unitPrice: 252,
-        taxRate: 8.5,
-        lineSubtotal: 1008,
-        taxAmount: 85.68,
-        lineTotal: 1093.68
-      },
-      {
-        id: 'li-inv-430476-2',
-        type: 'labor',
-        code: 'LAB-90',
-        description: 'Install labor',
-        quantity: 2,
-        unitPrice: 115.61,
-        taxRate: 0,
-        lineSubtotal: 231.22,
-        taxAmount: 0,
-        lineTotal: 231.22
-      }
-    ],
-    subtotal: 1239.22,
-    taxTotal: 85.68,
-    total: 1324.9,
-    createdAt: '2026-02-18T10:30:00.000Z',
-    updatedAt: '2026-02-19T08:00:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430476-1',
-        createdAt: '2026-02-18T10:30:00.000Z',
-        message: 'Invoice sent to customer.'
-      },
-      {
-        id: 'timeline-inv-430476-2',
-        createdAt: '2026-02-19T08:00:00.000Z',
-        message: 'Invoice accepted.'
-      }
-    ]
-  },
-  {
-    id: 'inv-430454',
-    documentType: 'quote',
-    invoiceNumber: 'QTE-430454',
-    stage: 'declined',
-    template: 'Credit Memo',
-    customerName: 'Morgan Lee',
-    customerEmail: 'morgan@example.com',
-    customerPhone: '(555) 771-9001',
-    customerAddress: '',
-    vehicle: '2020 Tacoma TRD',
-    businessName: 'Your Company',
-    businessEmail: 'service@yourcompany.com',
-    businessPhone: '(555) 555-0100',
-    businessAddress: 'San Antonio, TX',
-    businessLogoUrl: '',
-    description: 'Cancelled invoice',
-    flags: '',
-    jobType: 'Credit',
-    referralSource: 'Phone',
-    staffNote: '',
-    customerNote: '',
-    issueDate: '2026-02-12',
-    dueDate: '2026-02-19',
-    paymentDate: '',
-    exportedDate: '',
-    includePaymentLink: false,
-    paymentProviderKey: '',
-    paymentLinkUrl: '',
-    lineItems: [
-      {
-        id: 'li-inv-430454-1',
-        type: 'part',
-        code: 'CR-10',
-        description: 'Credit adjustment',
-        quantity: 1,
-        unitPrice: 159,
-        taxRate: 0,
-        lineSubtotal: 159,
-        taxAmount: 0,
-        lineTotal: 159
-      }
-    ],
-    subtotal: 159,
-    taxTotal: 0,
-    total: 159,
-    createdAt: '2026-02-12T09:00:00.000Z',
-    updatedAt: '2026-02-12T11:00:00.000Z',
-    timeline: [
-      {
-        id: 'timeline-inv-430454-1',
-        createdAt: '2026-02-12T11:00:00.000Z',
-        message: 'Invoice declined.'
-      }
-    ]
-  }
-];
-
 const INVOICES_STORAGE_KEY_PREFIX = 'pathflow.invoices.v1';
 type SharedDocument = { id: string; revision: string; document: InvoiceDetail | null };
 type PendingDocument = { document: InvoiceDetail | null; revision: string | null; conflict?: boolean };
@@ -728,30 +358,36 @@ export class InvoicesDataService {
     return this.cloneInvoice(invoice);
   }
 
+  // Rebuild once per state change, even when many dashboard cards resolve the same document.
+  private readonly documentIndex = computed(() => {
+    const byId = new Map<string, InvoiceDetail>();
+    const byNumber = new Map<string, InvoiceDetail>();
+    const remember = (index: Map<string, InvoiceDetail>, key: string, invoice: InvoiceDetail) => {
+      if (!key) return;
+      const current = index.get(key);
+      if (!current || this.compareLookupPriority(invoice, current) > 0) index.set(key, invoice);
+    };
+    for (const invoice of this.state()) {
+      remember(byId, String(invoice.id || '').trim(), invoice);
+      remember(byNumber, String(invoice.invoiceNumber || '').trim().toLowerCase(), invoice);
+    }
+    return { byId, byNumber };
+  });
+
+  private compareLookupPriority(a: InvoiceDetail, b: InvoiceDetail): number {
+    return this.stageLookupPriority(a.stage) - this.stageLookupPriority(b.stage)
+      || this.asMillis(a.updatedAt || a.createdAt || '') - this.asMillis(b.updatedAt || b.createdAt || '')
+      || this.asMillis(a.createdAt || '') - this.asMillis(b.createdAt || '');
+  }
+
   getInvoiceById(id: string): InvoiceDetail | null {
     const key = String(id || '').trim();
     if (!key) return null;
-    const lookup = key.toLowerCase();
-    const all = this.state();
-    const rankMatches = (matches: InvoiceDetail[]) =>
-      matches.sort((a, b) => {
-        const stageDiff = this.stageLookupPriority(b.stage) - this.stageLookupPriority(a.stage);
-        if (stageDiff !== 0) return stageDiff;
-        const updatedDiff = this.asMillis(b.updatedAt || b.createdAt || '') - this.asMillis(a.updatedAt || a.createdAt || '');
-        if (updatedDiff !== 0) return updatedDiff;
-        return this.asMillis(b.createdAt || '') - this.asMillis(a.createdAt || '');
-      });
-
-    const exactMatches = rankMatches(all.filter(invoice => String(invoice.id || '').trim() === key));
-    const numberMatches = rankMatches(
-      all.filter(invoice => String(invoice.invoiceNumber || '').trim().toLowerCase() === lookup)
-    );
-
-    if (this.looksLikeDocumentNumber(key) && numberMatches.length) {
-      return this.cloneInvoice(numberMatches[0]);
-    }
-    if (exactMatches.length) return this.cloneInvoice(exactMatches[0]);
-    return numberMatches.length ? this.cloneInvoice(numberMatches[0]) : null;
+    const { byId, byNumber } = this.documentIndex();
+    const exact = byId.get(key);
+    const numbered = byNumber.get(key.toLowerCase());
+    const found = this.looksLikeDocumentNumber(key) ? numbered ?? exact : exact ?? numbered;
+    return found ? this.cloneInvoice(found) : null;
   }
 
   saveInvoice(invoice: InvoiceDetail): InvoiceDetail {
@@ -1802,10 +1438,6 @@ export class InvoicesDataService {
 
   private migrateLegacyCompletedInvoices(items: InvoiceDetail[]): InvoiceDetail[] {
     return items || [];
-  }
-
-  private hasFinalInvoiceSentTimeline(timeline: InvoiceTimelineEntry[]): boolean {
-    return (timeline || []).some(entry => String(entry?.message || '').trim().toLowerCase().includes('final invoice sent to customer'));
   }
 
   private isCustomerFacingEmailTimelineMessage(message: string | null | undefined, documentType: InvoiceDocumentType): boolean {

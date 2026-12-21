@@ -16,20 +16,19 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
   padding-bottom: 2px;
 }
 
 .reports-meta {
   font-size: 12px;
   color: var(--app-text-muted);
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .horizon-note {
   font-size: 11px;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .horizon-select-end {
@@ -49,6 +48,7 @@
 
 .reports-toolbar-line > * {
   flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .reports-select-wrap select {
@@ -57,7 +57,7 @@
   border-radius: 9px;
   background: var(--app-control-bg);
   color: var(--app-text);
-  padding: 0 10px;
+  padding: 0 32px 0 10px;
   font-size: 12px;
 }
 
@@ -514,6 +514,33 @@
 }
 
 @media (max-width: 560px) {
+  .reports-toolbar-line {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .reports-toolbar-line .reports-select-wrap {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    input[type='date'] { min-width: 0; width: 100%; padding-inline: 5px; }
+  }
+
+  .reports-toolbar-line .reports-meta, .reports-toolbar-line .horizon-select-end {
+    grid-column: 1 / -1;
+  }
+
+  .reports-toolbar-line .horizon-select-end {
+    grid-template-columns: auto minmax(0, 1fr);
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .reports-toolbar-line button { white-space: normal; }
+
   .variance-summary-grid {
     grid-template-columns: minmax(0, 1fr);
   }

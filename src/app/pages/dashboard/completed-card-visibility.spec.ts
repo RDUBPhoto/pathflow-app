@@ -33,7 +33,7 @@ describe('Completed board card visibility', () => {
     ] });
 
     expect(board.getLaneCards('completed').map(item => item.id)).toEqual(['today']);
-    expect(board.laneItemCount('completed')).toBe(1);
+    expect(board.getLaneCards('completed').length).toBe(1);
     expect(board.items()['completed'].length).toBe(2);
   });
 });

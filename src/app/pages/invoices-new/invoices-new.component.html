@@ -332,7 +332,7 @@
       @if (wizardStep() === 4) {
         <section class="step-body">
           <h3>Step 4: Notes</h3>
-          <p class="step-help">Staff notes stay internal. Customer notes are visible in the quote.</p>
+          <p class="step-help">Only staff can see internal notes. Customer notes appear on the {{ documentLabelLower() }}.</p>
           <label class="field-label">Notes for staff (internal only)</label>
           <textarea class="form-control field-textarea" rows="5" [value]="staffNote()" (input)="staffNote.set($any($event.target).value)"></textarea>
           <label class="field-label">Notes to customer</label>
@@ -343,7 +343,7 @@
       @if (wizardStep() === 5) {
         <section class="step-body">
           <h3>Step 5: Review and send</h3>
-          <p class="step-help">This will send rendered HTML email and/or SMS with action links.</p>
+          <p class="step-help">Check the recipients before sending the {{ documentLabelLower() }} and customer portal link.</p>
           <div class="review-grid">
             <div><strong>Customer:</strong> {{ selectedCustomerName() }}</div>
             <div><strong>Template:</strong> {{ templateDisplayName() }}</div>

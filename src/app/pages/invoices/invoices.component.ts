@@ -4,7 +4,6 @@ import { CommonModule, CurrencyPipe } from '@angular/common';
 import { Component, OnDestroy, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, forkJoin } from 'rxjs';
-import { AuthService } from '../../auth/auth.service';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
@@ -68,7 +67,6 @@ export default class InvoicesComponent implements OnDestroy {
   readonly documentSyncError = this.invoicesData.documentSyncError;
   private readonly quoteResponseApi = inject(QuoteResponseApiService);
   private readonly emailApi = inject(EmailApiService);
-  private readonly auth = inject(AuthService);
   private readonly tenantContext = inject(TenantContextService);
   private readonly scheduleApi = inject(ScheduleApi);
   private readonly toastController = inject(ToastController);
@@ -728,11 +726,6 @@ export default class InvoicesComponent implements OnDestroy {
     } catch {
       // Ignore localStorage failures.
     }
-  }
-
-
-  private roundCurrency(value: number): number {
-    return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
   }
 
 }

@@ -24,7 +24,7 @@ import { WorkItem, WorkItemsApi, workItemDocumentRef } from '../../services/work
 import { UserMenuComponent } from '../../components/user/user-menu/user-menu.component';
 import { PageBackButtonComponent } from '../../components/navigation/page-back-button/page-back-button.component';
 import { CompanySwitcherComponent } from '../../components/header/company-switcher/company-switcher.component';
-import { formatLocalDateTime, toLocalDateTimeInput, toLocalDateTimeStorage } from '../../utils/datetime-local';
+import { toLocalDateTimeInput, toLocalDateTimeStorage } from '../../utils/datetime-local';
 import { formatUsPhoneInput, normalizePhoneToE164 } from '../../utils/phone-format';
 import { environment } from '../../../environments/environment';
 import { CustomerVehicle, VEHICLE_FIELDS, customerVehicles, vehicleSummary } from '../../utils/customer-vehicles';
@@ -2741,10 +2741,6 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     return `local-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   }
 
-  private localScheduleId(): string {
-    return `local-schedule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-
   private localNoteId(): string {
     return `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -2789,24 +2785,6 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     return first?.id || 'bay-1';
   }
 
-  private defaultScheduleWindow(): { start: string; end: string } {
-    const base = new Date();
-    base.setMinutes(0, 0, 0);
-    if (base.getHours() < 7) {
-      base.setHours(7, 0, 0, 0);
-    } else if (base.getHours() >= 16) {
-      base.setDate(base.getDate() + 1);
-      base.setHours(7, 0, 0, 0);
-    } else {
-      base.setHours(base.getHours() + 1, 0, 0, 0);
-    }
-    const end = new Date(base.getTime() + 2 * 60 * 60 * 1000);
-    return {
-      start: toLocalDateTimeInput(formatLocalDateTime(base)),
-      end: toLocalDateTimeInput(formatLocalDateTime(end))
-    };
-  }
-
   private mapScheduleItemToDraft(item: ScheduleItem): ScheduleDraft {
     const resource = String(item.resource || '').trim() || this.defaultScheduleResource();
     return {
@@ -2845,24 +2823,6 @@ export default class CustomerProfileComponent implements OnInit, OnDestroy {
     this.rearTireSize = '';
     this.frontRimSize = '';
     this.rearRimSize = '';
-  }
-
-  private clearVehicleData(): void {
-    this.vin = '';
-    this.vinStatus = '';
-    this.vinDecoded.set({});
-    this.vehicleMake = '';
-    this.vehicleModel = '';
-    this.vehicleYear = '';
-    this.vehicleTrim = '';
-    this.vehicleDoors = '';
-    this.bedLength = '';
-    this.cabType = '';
-    this.engineModel = '';
-    this.engineCylinders = '';
-    this.transmissionStyle = '';
-    this.vehicleColor = '';
-    this.clearFitmentFields();
   }
 
   private canDiscardChanges(): boolean {

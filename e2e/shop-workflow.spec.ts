@@ -2106,6 +2106,7 @@ test('the dashboard saves a phone lead with just a name and phone', async ({ pag
   await page.getByRole('textbox', { name: 'Phone *', exact: true }).fill('51255501');
   await expect(saveLead).toBeDisabled();
   await page.getByRole('textbox', { name: 'Phone *', exact: true }).fill('5125550143');
+  await expect(saveLead).toBeInViewport();
   await saveLead.click();
   await expect(page.getByRole('heading', { name: 'New Phone Lead' })).toBeHidden();
   await expect(page.locator('.card').getByText('First-time caller', { exact: true })).toBeVisible();
@@ -2284,6 +2285,10 @@ test('one customer visit link follows the quote, invoice, appointment and pickup
   await next.click();
   await page.locator('textarea.field-textarea').first().fill('INTERNAL SHOP NOTE');
   await next.click();
+  const preview = page.locator('.preview-body');
+  await expect(preview.getByText('Open your visit', { exact: true })).toBeVisible();
+  await expect(preview.getByRole('link', { name: /Accept Quote|Decline Quote|Open your visit/ })).toHaveCount(0);
+  await expect(preview.locator('.pf-totals')).toContainText('$200.00');
   const quoteSms = page.waitForResponse(response =>
     response.url().endsWith('/api/sms') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Send Quote', exact: true }).click();

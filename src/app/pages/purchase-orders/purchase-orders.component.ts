@@ -594,10 +594,7 @@ export default class PurchaseOrdersComponent implements OnInit {
   }
 
   printReceivingSummary(order: PurchaseOrder): void {
-    this.openPrintWindow(
-      `PO Receiving Summary - ${this.escapeText(order.id)}`,
-      this.printDocument('PO Receiving Summary', this.receivingSummaryHtml(order))
-    );
+    this.openPrintWindow(this.printDocument('PO Receiving Summary', this.receivingSummaryHtml(order)));
   }
 
   receiptDraft(line: PurchaseOrderLine): ReceiptDraft {
@@ -756,7 +753,7 @@ export default class PurchaseOrdersComponent implements OnInit {
     `;
   }
 
-  private openPrintWindow(title: string, html: string): void {
+  private openPrintWindow(html: string): void {
     const printWindow = window.open('', '_blank', 'width=960,height=720');
     if (!printWindow) {
       this.error.set('Pop-up blocked. Allow pop-ups to print this document.');

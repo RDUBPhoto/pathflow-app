@@ -302,7 +302,7 @@ export class InventoryApiService {
       batches.push(rows.slice(i, i + this.importBatchSize));
     }
 
-    return this.runBatchImport(rows, batches).pipe(
+    return this.runBatchImport(batches).pipe(
       catchError(err => {
         if (!this.isUnknownOperationError(err)) {
           return throwError(() => err);
@@ -312,7 +312,7 @@ export class InventoryApiService {
     );
   }
 
-  private runBatchImport(rows: InventoryImportRow[], batches: InventoryImportRow[][]): Observable<InventoryImportResponse> {
+  private runBatchImport(batches: InventoryImportRow[][]): Observable<InventoryImportResponse> {
     return from(batches).pipe(
       concatMap((batch, batchIndex) =>
         this.http.post<InventoryImportResponse>('/api/inventory', {

@@ -1,4 +1,3 @@
-import { UiBadge } from '../../ui/controls';
 import { UiIcon } from '../../ui/icons';
 
 import { Component, OnInit, AfterViewInit, OnDestroy, ElementRef, ViewChild, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
@@ -28,7 +27,7 @@ import { InventoryApiService, InventoryItem } from '../../services/inventory-api
 import { AppSettingsApiService } from '../../services/app-settings-api.service';
 import { WorkItem, WorkItemsApi } from '../../services/workitems-api.service';
 import { environment } from '../../../environments/environment';
-import * as powerbi from 'powerbi-client';
+import type * as powerbi from 'powerbi-client';
 
 const BUSINESS_LABOR_RATES_SETTING_KEY = 'business.labor.rates';
 const SCHEDULE_SETTINGS_KEY = 'schedule.settings';
@@ -128,11 +127,8 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   private readonly settingsApi = inject(AppSettingsApiService);
   private readonly workItemsApi = inject(WorkItemsApi);
   private readonly sanitizer = inject(DomSanitizer);
-  private readonly powerBiService = new powerbi.service.Service(
-    powerbi.factories.hpmFactory,
-    powerbi.factories.wpmpFactory,
-    powerbi.factories.routerFactory
-  );
+  private powerBiService: powerbi.service.Service | null = null;
+  private embedGeneration = 0;
   private powerBiReport: powerbi.Report | null = null;
   private powerBiHostEl: HTMLDivElement | null = null;
   private viewInitialized = false;
@@ -195,9 +191,6 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   });
   readonly localInvoices = computed(() =>
     this.reportingDocuments().filter(item => item.documentType === 'invoice')
-  );
-  readonly localQuotes = computed(() =>
-    this.reportingDocuments().filter(item => item.documentType === 'quote')
   );
   readonly soldInvoicesInPeriod = computed(() => {
     if (this.reportSoldInvoiceCount() <= 0 && this.reportSoldRevenue() <= 0) {
@@ -558,56 +551,6 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   readonly visibleEconomicsWarnings = computed<ReportsWarning[]>(() =>
     this.economicsSourcesReady() ? this.economicsWarnings() : []
   );
-  readonly localInvoiceSummary = computed(() => {
-    const invoices = this.localInvoices();
-    const quotes = this.localQuotes();
-    const periodStart = this.parseAsDate(this.data()?.filters?.periodStart);
-    const periodEnd = this.parseAsDate(this.data()?.filters?.periodEnd);
-
-    let invoiceAmountInPeriod = 0;
-    let invoiceCountInPeriod = 0;
-    let quoteAmountInPeriod = 0;
-    let quoteCountInPeriod = 0;
-    let salesPast = 0;
-    let paidAmountTotal = 0;
-
-    for (const invoice of invoices) {
-      const total = Math.max(0, Number(invoice.total || 0));
-      const paid = Math.max(0, Number(invoice.paidAmount || 0));
-      const effectiveDate = this.invoiceDate(invoice);
-      if (effectiveDate && periodStart && effectiveDate.getTime() < periodStart.getTime()) {
-        salesPast += total;
-      }
-      if (effectiveDate && periodStart && periodEnd && this.isDateInRange(effectiveDate, periodStart, periodEnd)) {
-        invoiceAmountInPeriod += total;
-        invoiceCountInPeriod += 1;
-      }
-      paidAmountTotal += paid;
-    }
-
-    for (const quote of quotes) {
-      const total = Math.max(0, Number(quote.total || 0));
-      const effectiveDate = this.invoiceDate(quote);
-      if (effectiveDate && periodStart && periodEnd && this.isDateInRange(effectiveDate, periodStart, periodEnd)) {
-        quoteAmountInPeriod += total;
-        quoteCountInPeriod += 1;
-      }
-    }
-
-    const openAmountTotal = Math.max(0, Number((invoices.reduce((sum, invoice) => sum + Math.max(0, Number(invoice.total || 0)), 0) - paidAmountTotal).toFixed(2)));
-
-    return {
-      invoices,
-      quotes,
-      invoiceAmountInPeriod: Number(invoiceAmountInPeriod.toFixed(2)),
-      invoiceCountInPeriod,
-      quoteAmountInPeriod: Number(quoteAmountInPeriod.toFixed(2)),
-      quoteCountInPeriod,
-      salesPast: Number(salesPast.toFixed(2)),
-      paidAmountTotal: Number(paidAmountTotal.toFixed(2)),
-      openAmountTotal
-    };
-  });
   readonly reportSoldInvoiceCount = computed(() => Math.max(0, Number(this.kpi()?.invoices_created || 0)));
   readonly reportSoldRevenue = computed(() => Math.max(0, Number(this.kpi()?.sales_current_amount || 0)));
   readonly reportGrossProfit = computed(() =>
@@ -708,9 +651,6 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   readonly forecastLaborHoursVariance = computed(() =>
     this.roundAmount(this.forecastLaborHoursAdjusted() - this.forecastLaborHoursPlanned())
   );
-  readonly usingLocalInvoiceFallback = computed(() => {
-    return false;
-  });
   readonly trendTotalPages = computed(() => Math.max(1, Math.ceil(this.trend().length / this.pageSize)));
   readonly productionForecastTotalPages = computed(() =>
     Math.max(1, Math.ceil(this.productionForecast().length / this.pageSize))
@@ -737,16 +677,13 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
 
   @ViewChild('powerBiEmbedHost')
   set powerBiEmbedHost(ref: ElementRef<HTMLDivElement> | undefined) {
+    this.resetPowerBiEmbed();
     this.powerBiHostEl = ref?.nativeElement || null;
     this.renderPowerBiSecureEmbed();
   }
 
-  constructor() {
-  }
-
   ngOnInit(): void {
     this.refresh();
-    this.loadEconomicsSources();
     if (this.powerBiEnabled) {
       this.loadPowerBiConfig();
     }
@@ -758,6 +695,7 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   }
 
   ngOnDestroy(): void {
+    this.viewInitialized = false;
     this.resetPowerBiEmbed();
   }
 
@@ -946,25 +884,38 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   }
 
   private renderPowerBiSecureEmbed(): void {
+    this.resetPowerBiEmbed();
+    const generation = this.embedGeneration;
+    void this.embedPowerBiReport(generation).catch(() => {
+      if (generation === this.embedGeneration) this.error.set('Could not load the Power BI report.');
+    });
+  }
+
+  private async embedPowerBiReport(generation: number): Promise<void> {
     if (!this.viewInitialized || !this.powerBiHostEl) return;
     const pbi = this.powerBi();
-    this.resetPowerBiEmbed();
     if (!pbi || pbi.mode !== 'secure-embed') return;
     if (!pbi.embedUrl || !pbi.embedToken || !pbi.reportId) return;
 
+    const sdk = await import('powerbi-client');
+    if (generation !== this.embedGeneration || !this.viewInitialized || this.powerBi() !== pbi) return;
+    const client = sdk.default || sdk;
+    this.powerBiService ??= new client.service.Service(
+      client.factories.hpmFactory, client.factories.wpmpFactory, client.factories.routerFactory
+    );
     const embedConfig: powerbi.IReportEmbedConfiguration = {
       type: 'report',
-      tokenType: powerbi.models.TokenType.Embed,
+      tokenType: client.models.TokenType.Embed,
       accessToken: pbi.embedToken,
       embedUrl: pbi.embedUrl,
       id: pbi.reportId,
-      permissions: powerbi.models.Permissions.Read,
+      permissions: client.models.Permissions.Read,
       settings: {
         panes: {
           filters: { visible: false },
           pageNavigation: { visible: true }
         },
-        background: powerbi.models.BackgroundType.Transparent
+        background: client.models.BackgroundType.Transparent
       }
     };
 
@@ -977,11 +928,12 @@ export default class ReportsComponent implements OnInit, AfterViewInit, OnDestro
   }
 
   private resetPowerBiEmbed(): void {
+    this.embedGeneration++;
     if (!this.powerBiHostEl) {
       this.powerBiReport = null;
       return;
     }
-    this.powerBiService.reset(this.powerBiHostEl);
+    this.powerBiService?.reset(this.powerBiHostEl);
     this.powerBiReport = null;
   }
 

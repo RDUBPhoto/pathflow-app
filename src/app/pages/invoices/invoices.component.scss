@@ -517,7 +517,8 @@
 
 @media (max-width: 900px) {
   .invoice-lane {
-    min-width: min(88vw, 320px);
+    flex: 0 0 min(100%, 320px);
+    min-width: 0;
   }
 
   .search-field {

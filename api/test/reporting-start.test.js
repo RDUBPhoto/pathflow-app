@@ -9,7 +9,7 @@ const midnight = "2026-12-21T06:00:00.000Z";
 const evening = "2026-12-22T05:59:59.999Z";
 const launch = "2026-12-21";
 
-function fixture(t) {
+function fixture(t, scans = [], overrides = {}) {
   const original = process.env;
   process.env = { ...original, PATHFLOW_ENVIRONMENT: "development", STORAGE_CONNECTION_STRING: "UseDevelopmentStorage=true",
     REPORTING_START_DATES_JSON: JSON.stringify({ exodus: launch }) };
@@ -44,10 +44,11 @@ function fixture(t) {
     ],
     paymentledger: [{ rowKey: "1", paidAt: before, amount: 300 }, { rowKey: "2", invoiceId: "older", paidAt: evening, amount: 20 }]
   };
+  Object.assign(rows, overrides);
   t.mock.method(TableClient, "fromConnectionString", (_, table) => ({
     async createTable() {},
     async getEntity() { throw Object.assign(new Error("Missing"), { statusCode: 404 }); },
-    async *listEntities() { yield* rows[table] || []; }
+    async *listEntities() { scans.push(table); yield* rows[table] || []; }
   }));
   return async (query = {}, tenant = "exodus") => {
     const context = {};
@@ -113,4 +114,26 @@ test("older ranges cannot expose pre-launch data, other workspaces retain histor
   assert.equal(other.body.tables.salesPeriods[0].invoiced, 940);
   process.env.REPORTING_START_DATES_JSON = '{"exodus":"2026-02-31"}';
   assert.throws(() => reportingStartFor("exodus"), /Invalid workspace/);
+});
+
+test("sales and invoice totals use one ledger read and no catalog scan without pending SKUs", async t => {
+  const scans = [];
+  const request = fixture(t, scans);
+  const { status, body } = await request({ scope: "powerbi" });
+  assert.equal(status, 200);
+  assert.equal(scans.filter(name => name === "paymentledger").length, 1);
+  assert.equal(scans.includes("inventoryitems"), false);
+  assert.equal(body.tables.salesPeriods[0].collected, 20);
+});
+
+test("pending parts still use catalog costs in the forecast", async t => {
+  const scans = [];
+  const request = fixture(t, scans, {
+    inventoryneeds: [{ sku: "PART", createdAt: midnight, scheduleStart: launch, qty: 2 }],
+    inventoryitems: [{ sku: "part", unitCost: 15 }]
+  });
+  const { status, body } = await request({ scope: "powerbi" });
+  assert.equal(status, 200);
+  assert.equal(scans.filter(name => name === "inventoryitems").length, 1);
+  assert.equal(body.tables.productionForecast[0].pending_need_spend, 30);
 });

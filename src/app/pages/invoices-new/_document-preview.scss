@@ -1,0 +1,45 @@
+// Angular sanitizes the email's inline styles. Scope these rules to the staff preview.
+app-invoices-new .preview-body .pf-preview-root {
+  color: #0f172a;
+  font: 14px/1.5 Arial, sans-serif;
+  padding: 4px;
+  overflow-wrap: anywhere;
+
+  h2 { color: inherit; font-size: 19px; margin: 16px 0 4px; }
+  img { max-width: min(100%, 180px); height: auto; margin-bottom: 8px; }
+  p { margin: 8px 0; }
+  table { border-collapse: collapse; }
+  .pf-document-head {
+    width: 100%;
+    table-layout: fixed;
+    border-bottom: 1px solid #cbd5e1;
+    color: #475569;
+    font-size: 13px;
+    td { vertical-align: top; padding: 0 0 12px; }
+    td:first-child { padding-right: 10px; }
+    td:first-child div:first-of-type { font-size: 18px; font-weight: 700; color: #0f172a; }
+  }
+  .pf-lines, .pf-totals {
+    margin: 14px 0 8px;
+    width: 100%;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    th, td { padding: 6px; text-align: right; border-bottom: 1px solid #dbe2eb; }
+    th { background: #f1f5f9; }
+    th[colspan] { background: #e2e8f0; font-size: 14px; }
+  }
+  .pf-lines {
+    th:first-child, td:first-child { text-align: left; }
+    :is(th, td):not(:first-child) { width: 1%; white-space: nowrap; overflow-wrap: normal; }
+  }
+  .pf-totals {
+    max-width: 260px;
+    margin-left: auto;
+    tr:last-child td { background: #e2e8f0; font-weight: 700; font-size: 15px; }
+  }
+  .pf-visit-preview {
+    text-align: center;
+    margin-top: 18px;
+    span { display: inline-block; background: #1d4ed8; color: white; padding: 10px 16px; border-radius: 6px; font-weight: 700; }
+  }
+}

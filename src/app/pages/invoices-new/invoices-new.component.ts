@@ -172,26 +172,25 @@ export default class InvoicesNewComponent {
   readonly companyAddress = computed(() => this.businessProfile.companyAddress() || '');
   readonly logoUrl = computed(() => this.branding.logoUrl() || '');
 
+  private readonly customerSearchIndex = computed(() => this.customers().map(customer => ({
+    customer,
+    text: [
+      this.customerDisplayName(customer), customer.email, customer.secondaryEmail, customer.phone,
+      customer.mobile, vehicleSummary(customer), customer.vin,
+      ...(customer.vehicles || []).map(vehicle => [vehicleSummary(vehicle), vehicle.vin].join(' '))
+    ].join(' ').toLowerCase()
+  })));
+
   readonly filteredCustomers = computed(() => {
     const query = this.customerQuery().trim().toLowerCase();
-    const source = this.customers();
     if (!query) return this.recentLeadCustomers();
-    return source
-      .filter(customer => {
-        const haystack = [
-          this.customerDisplayName(customer),
-          customer.email || '',
-          customer.secondaryEmail || '',
-          customer.phone || '',
-          customer.mobile || '',
-          this.customerVehicleSummary(customer),
-          ...customerVehicles(customer).map(vehicle => `${vehicleSummary(vehicle)} ${vehicle.vin || ''}`)
-        ]
-          .join(' ')
-          .toLowerCase();
-        return haystack.includes(query);
-      })
-      .slice(0, 25);
+    const matches: Customer[] = [];
+    for (const entry of this.customerSearchIndex()) {
+      if (!entry.text.includes(query)) continue;
+      matches.push(entry.customer);
+      if (matches.length === 25) break;
+    }
+    return matches;
   });
   readonly customerSelectionLoading = computed(() => this.loading() || this.recentLeadsLoading());
 
@@ -248,21 +247,22 @@ export default class InvoicesNewComponent {
     return Array.from(new Set(values));
   });
 
+  private readonly inventorySearchIndex = computed(() => this.inventoryItems().map(item => ({
+    item,
+    text: [this.inventoryName(item), this.inventorySku(item), this.inventoryVendor(item), this.inventoryCategory(item)]
+      .join(' ').toLowerCase()
+  })));
+
   readonly filteredInventoryItems = computed(() => {
     const query = this.inventoryQuery().trim().toLowerCase();
-    const source = this.inventoryItems();
-    if (!query) return source.slice(0, 40);
-    return source
-      .filter(item => {
-        const haystack = [
-          this.inventoryName(item),
-          this.inventorySku(item),
-          this.inventoryVendor(item),
-          this.inventoryCategory(item)
-        ].join(' ').toLowerCase();
-        return haystack.includes(query);
-      })
-      .slice(0, 40);
+    if (!query) return this.inventoryItems().slice(0, 40);
+    const matches = [];
+    for (const entry of this.inventorySearchIndex()) {
+      if (!entry.text.includes(query)) continue;
+      matches.push(entry.item);
+      if (matches.length === 40) break;
+    }
+    return matches;
   });
   readonly inventoryPageCount = computed(() => Math.max(1, Math.ceil(this.filteredInventoryItems().length / this.pickerPageSize)));
   readonly laborPageCount = computed(() => Math.max(1, Math.ceil(this.laborRates().length / this.pickerPageSize)));
@@ -430,22 +430,23 @@ export default class InvoicesNewComponent {
       return;
     }
     const customer = this.selectedCustomer();
-    const draft = await this.ensureDraftSaved();
-    if (!customer || !draft) {
-      this.setStatus('Could not prepare quote.', 'error');
-      return;
-    }
+    if (!customer) return;
 
+    // Take the lock before saving. The save can yield while updating a lead card.
     this.sending.set(true);
     this.clearStatus();
     const tenant = this.tenantContext.tenantId();
-    const docLabel = draft.documentType === 'quote' ? 'Quote' : 'Invoice';
+    const docLabel = this.documentLabel();
+    let draft: InvoiceDetail | null = null;
     let dispatched = false;
     try {
-      if (this.documentType() === 'quote') await this.publishQuoteSnapshot();
+      draft = await this.ensureDraftSaved();
+      if (!draft || tenant !== this.tenantContext.tenantId() || customer !== this.selectedCustomer()) return;
+      if (draft.documentType === 'quote') await this.publishQuoteSnapshot();
       else await this.publishInvoicePaymentSnapshot();
+      if (tenant !== this.tenantContext.tenantId() || customer !== this.selectedCustomer()) return;
       const portalUrl = this.publicRouteUrl(await this.customerPortal.issueLink(draft.id));
-      if (tenant !== this.tenantContext.tenantId()) return;
+      if (tenant !== this.tenantContext.tenantId() || customer !== this.selectedCustomer()) return;
       const html = this.buildPreviewHtml({ emailSafeLogo: true, portalUrl });
       const subject = this.resolveMergeTags(this.templateSubject(), portalUrl);
       const sends: Array<{ channel: 'email' | 'sms'; promise: Promise<unknown> }> = [];
@@ -490,7 +491,6 @@ export default class InvoicesNewComponent {
 
       if (!sends.length) {
         this.setStatus('Pick at least one delivery target.', 'error');
-        this.sending.set(false);
         return;
       }
 
@@ -539,7 +539,7 @@ export default class InvoicesNewComponent {
     } catch (error) {
       if (tenant !== this.tenantContext.tenantId()) return;
       const reason = this.extractSendFailureReason(error);
-      if (!dispatched) {
+      if (draft && !dispatched) {
         const deliveries = (['email', 'sms'] as const).filter(channel => channel === 'email' ? this.sendEmail() : this.sendSms())
           .map(channel => ({ channel, sent: false, reason: cleanDeliveryReason(reason) }));
         if (deliveries.length) this.invoicesData.appendTimelineEntry(draft.id, documentDeliveryEntry(docLabel, deliveries, this.auth.user()?.displayName || this.auth.user()?.email));
@@ -698,20 +698,22 @@ export default class InvoicesNewComponent {
       id: existing.id,
       invoiceNumber: existing.invoiceNumber,
       documentType: this.documentType(),
-      customerId: payload.customerId || existing.customerId || '',
-      customerName: payload.customerName || existing.customerName || 'Customer',
-      customerEmail: payload.customerEmail || existing.customerEmail || '',
-      customerPhone: payload.customerPhone || existing.customerPhone || '',
-      customerAddress: payload.customerAddress || existing.customerAddress || '',
-      vehicle: payload.vehicle || existing.vehicle || 'Vehicle TBD',
+      customerId: payload.customerId || '',
+      customerName: payload.customerName || 'Customer',
+      customerEmail: payload.customerEmail || '',
+      customerPhone: payload.customerPhone || '',
+      customerAddress: payload.customerAddress || '',
+      vehicle: payload.vehicle || 'Vehicle TBD',
+      vehicleId: payload.vehicleId || '',
+      vehicleVin: payload.vehicleVin || '',
       businessName: payload.businessName || existing.businessName || 'Shop',
       businessEmail: payload.businessEmail || existing.businessEmail || '',
       businessPhone: payload.businessPhone || existing.businessPhone || '',
       businessAddress: payload.businessAddress || existing.businessAddress || '',
       businessLogoUrl: payload.businessLogoUrl || existing.businessLogoUrl || '',
       template: payload.template || existing.template || 'Other',
-      staffNote: payload.staffNote || existing.staffNote || '',
-      customerNote: payload.customerNote || existing.customerNote || '',
+      staffNote: payload.staffNote || '',
+      customerNote: payload.customerNote || '',
       lineItems: this.quoteLineItems(),
       stage: existing.stage || 'draft'
     });
@@ -1037,10 +1039,9 @@ export default class InvoicesNewComponent {
   private buildPreviewHtml(options?: { emailSafeLogo?: boolean; portalUrl?: string }): string {
     const isQuote = this.documentType() === 'quote';
     const customer = this.selectedCustomer();
-    const customerName = this.customerDisplayName(customer);
     const vehicle = this.customerVehicleSummary(customer) || 'Vehicle details pending';
     const noteToCustomer = this.customerNote().trim();
-    const subject = this.resolveMergeTags(this.templateSubject());
+    const subject = this.resolveMergeTags(this.templateSubject(), options?.portalUrl);
     const documentNumber = this.quoteNumberDisplay();
     const issueDate = this.quoteDateDisplay();
     const dueDate = this.quoteExpirationDisplay();
@@ -1052,10 +1053,10 @@ export default class InvoicesNewComponent {
       ? `<p>Hi {{customer_name}},</p><p>Here is your quote for {{vehicle_summary}}.</p>`
       : `<p>Hi {{customer_name}},</p><p>Your invoice is ready for {{vehicle_summary}}.</p>`);
     const resolvedBody = this.normalizeHtmlHrefAttributes(
-      this.stripInlineQuoteActionLinks(this.resolveMergeTags(bodySource, options?.portalUrl))
+      this.stripInlineQuoteActionLinks(this.resolveMergeTags(bodySource, options?.portalUrl, true))
     );
-    const signature = this.includeSignature() ? this.resolveMergeTags(this.emailSignature(), options?.portalUrl) : '';
-    const terms = this.renderTermsHtml();
+    const signature = this.includeSignature() ? this.resolveMergeTags(this.emailSignature(), options?.portalUrl, true) : '';
+    const terms = this.renderTermsHtml(options?.portalUrl);
     const previewLogoUrl = options?.emailSafeLogo
       ? this.resolveEmailLogoUrl(this.logoUrl())
       : this.resolvePreviewLogoUrl(this.logoUrl());
@@ -1070,23 +1071,7 @@ export default class InvoicesNewComponent {
     const totalsHtml = this.renderTotalsHtml();
     const portalAction = options?.portalUrl
       ? `<p style="text-align:center;margin:16px 0;"><a href="${this.escapeHtmlAttribute(options.portalUrl)}" style="display:inline-block;padding:10px 16px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Open your visit</a></p>`
-      : '';
-    const quoteActionsHtml = portalAction || `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 8px;width:100%;">
-      <tr>
-        <td align="center" style="text-align:center;vertical-align:middle;">
-          <a href="${this.escapeHtmlAttribute(this.quoteActionUrl('accept'))}" style="display:inline-block;background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff !important;text-decoration:none;font-weight:700;font-size:16px;line-height:1;padding:10px 16px;border-radius:6px;margin-right:16px;">Accept Quote</a>
-          <a href="${this.escapeHtmlAttribute(this.quoteActionUrl('decline'))}" style="display:inline-block;color:#d63939 !important;text-decoration:underline;font-weight:600;font-size:16px;line-height:1;vertical-align:middle;">Decline Quote</a>
-        </td>
-      </tr>
-    </table>`;
-    const invoiceActionsHtml = portalAction || `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 8px;width:100%;">
-      <tr>
-        <td align="center" style="text-align:center;vertical-align:middle;">
-          <a href="${this.escapeHtmlAttribute(this.invoicePaymentUrl())}" style="display:inline-block;background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff !important;text-decoration:none;font-weight:700;font-size:16px;line-height:1;padding:10px 16px;border-radius:6px;">Pay Invoice</a>
-        </td>
-      </tr>
-    </table>`;
-
+      : `<p class="pf-visit-preview"><span>Open your visit</span></p>`;
     return `<style>
       .pf-preview-root, .pf-preview-root * {
         color: #0f172a !important;
@@ -1105,7 +1090,7 @@ export default class InvoicesNewComponent {
       .pf-preview-root th { text-align: left !important; }
     </style>
     <div class="pf-preview-root" style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;line-height:1.5;font-size:14px;background:#ffffff;">
-      <table style="width:100%;border-collapse:collapse;margin-bottom:14px;">
+      <table class="pf-document-head" style="width:100%;border-collapse:collapse;margin-bottom:14px;">
         <tr>
           <td style="vertical-align:top;width:52%;padding-right:14px;">
             ${logo}
@@ -1126,19 +1111,15 @@ export default class InvoicesNewComponent {
       <div>${resolvedBody}</div>
       ${lineItemsHtml}
       ${totalsHtml}
-      ${isQuote ? quoteActionsHtml : invoiceActionsHtml}
+      ${portalAction}
       ${customerNoteHtml}
       ${terms}
-      ${signature ? `<div style="margin-top:18px;">${this.resolveMergeTags(signature)}</div>` : ''}
+      ${signature ? `<div style="margin-top:18px;">${signature}</div>` : ''}
     </div>`;
   }
 
   private buildSmsMessage(portalUrl: string): string {
     return `${this.companyName()}: Your ${this.documentLabelLower()} ${this.quoteNumberDisplay()} is ready. Open your visit: ${portalUrl}`;
-  }
-
-  private quotePublicUrl(): string {
-    return this.quoteActionUrl('view');
   }
 
   private async publishQuoteSnapshot(): Promise<void> {
@@ -1166,25 +1147,6 @@ export default class InvoicesNewComponent {
       return cryptoApi.randomUUID().replace(/-/g, '');
     }
     return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-  }
-
-  private quoteActionUrl(action: 'accept' | 'decline' | 'view'): string {
-    if (this.documentType() === 'invoice') {
-      return this.invoicePaymentUrl();
-    }
-    const id = this.draftId() || 'preview';
-    const path = action === 'accept' ? '/quote-accepted' : action === 'decline' ? '/quote-declined' : '/quote-response';
-    const query = new URLSearchParams();
-    query.set('action', action);
-    query.set('quoteId', id);
-    query.set('tenantId', String(this.tenantContext.tenantId() || 'main').trim().toLowerCase() || 'main');
-    query.set('quoteNumber', this.quoteNumberDisplay());
-    query.set('customerName', this.customerDisplayName(this.selectedCustomer()));
-    query.set('vehicle', this.customerVehicleSummary(this.selectedCustomer()) || 'Vehicle details pending');
-    query.set('businessName', this.companyName());
-    const quotePayload = this.quotePublicPayloadEncoded();
-    if (quotePayload) query.set('quoteData', quotePayload);
-    return this.publicRouteUrl(path, query);
   }
 
   private quotePublicPayload(): {
@@ -1243,46 +1205,6 @@ export default class InvoicesNewComponent {
       };
   }
 
-  private quotePublicPayloadEncoded(): string {
-    try {
-      const payload = this.quotePublicPayload();
-      const json = JSON.stringify(payload);
-      if (typeof TextEncoder !== 'undefined' && typeof btoa === 'function') {
-        const bytes = new TextEncoder().encode(json);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i += 1) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-      }
-      if (typeof btoa === 'function') {
-        return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-      }
-      return '';
-    } catch {
-      return '';
-    }
-  }
-
-  private invoicePaymentUrl(): string {
-    const id = this.draftId() || 'preview';
-    const number = this.quoteNumberDisplay();
-    const hostedPaymentLink = this.paymentSettings.createHostedPaymentLink(id, number) || '';
-    const query = new URLSearchParams();
-    query.set('invoiceId', id);
-    query.set('tenantId', String(this.tenantContext.tenantId() || 'main').trim().toLowerCase() || 'main');
-    query.set('invoiceNumber', number);
-    query.set('customerName', this.customerDisplayName(this.selectedCustomer()));
-    query.set('customerEmail', String(this.selectedCustomer()?.email || '').trim());
-    query.set('vehicle', this.customerVehicleSummary(this.selectedCustomer()) || 'Vehicle details pending');
-    query.set('businessName', this.companyName());
-    query.set('amount', this.formatMoney(this.quoteGrandTotal()));
-    query.set('dueDate', this.quoteExpirationDisplay());
-    query.set('paymentUrl', hostedPaymentLink);
-    query.set('paymentProvider', String(this.paymentSettings.defaultProvider()?.key || '').trim().toLowerCase());
-    return this.publicRouteUrl('/invoice-payment', query);
-  }
-
   private async publishInvoicePaymentSnapshot(): Promise<void> {
     const id = this.draftId() || 'preview';
     const tenantId = String(this.tenantContext.tenantId() || 'main').trim().toLowerCase() || 'main';
@@ -1308,7 +1230,6 @@ export default class InvoicesNewComponent {
       paymentProvider,
       invoiceData
     }));
-
 
   }
 
@@ -1386,25 +1307,13 @@ export default class InvoicesNewComponent {
     }
   }
 
-  private publicRouteUrl(path: string, query?: URLSearchParams): string {
-    const normalizedPath = `/${String(path || '').replace(/^\/+/, '')}`;
-    const base = this.publicAppBaseUrl() || (typeof window !== 'undefined' ? String(window.location.origin || '').trim() : '');
-    if (!base) {
-      const suffix = query && query.toString() ? `?${query.toString()}` : '';
-      return `${normalizedPath}${suffix}`;
-    }
-    try {
-      const url = new URL(normalizedPath, base);
-      if (query && query.toString()) url.search = query.toString();
-      return url.toString();
-    } catch {
-      const trimmed = base.replace(/\/+$/, '');
-      const suffix = query && query.toString() ? `?${query.toString()}` : '';
-      return `${trimmed}${normalizedPath}${suffix}`;
-    }
+  private publicRouteUrl(path: string): string {
+    const normalizedPath = '/' + String(path || '').replace(/^\/+/, '');
+    const base = this.publicAppBaseUrl();
+    return base ? new URL(normalizedPath, base).href : normalizedPath;
   }
 
-  private resolveMergeTags(source: string, portalUrl?: string): string {
+  private resolveMergeTags(source: string, portalUrl = '#visit-preview', html = false): string {
     const customer = this.selectedCustomer();
     const values: Record<string, string> = {
       customer_name: this.customerDisplayName(customer),
@@ -1418,15 +1327,16 @@ export default class InvoicesNewComponent {
       quote_number: this.quoteNumberDisplay(),
       quote_date: this.quoteDateDisplay(),
       quote_expiration_date: this.quoteExpirationDisplay(),
-      quote_link: portalUrl || this.quotePublicUrl(),
-      quote_accept_url: portalUrl || this.quoteActionUrl('accept'),
-      quote_decline_url: portalUrl || this.quoteActionUrl('decline'),
-      invoice_pay_url: portalUrl || this.invoicePaymentUrl()
+      quote_link: portalUrl,
+      quote_accept_url: portalUrl,
+      quote_decline_url: portalUrl,
+      invoice_pay_url: portalUrl
     };
 
     return String(source || '').replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (_match, key: string) => {
       const lookup = String(key || '').trim().toLowerCase();
-      return Object.prototype.hasOwnProperty.call(values, lookup) ? values[lookup] : '';
+      const value = Object.prototype.hasOwnProperty.call(values, lookup) ? values[lookup] : '';
+      return html ? this.escapeHtml(value) : value;
     });
   }
 
@@ -1473,13 +1383,12 @@ export default class InvoicesNewComponent {
       .replace(/(href\s*=\s*')([^']*)(')/gi, (_match, a: string, href: string, c: string) => `${a}${encodeHref(href)}${c}`);
   }
 
-  private renderTermsHtml(): string {
+  private renderTermsHtml(portalUrl?: string): string {
     const raw = String(this.quoteTerms() || '').trim();
     if (!raw) return '';
-    const resolved = this.resolveMergeTags(raw);
-    const body = /<[^>]+>/.test(resolved)
-      ? resolved
-      : this.escapeHtml(resolved).replace(/\n/g, '<br/>');
+    const body = /<[^>]+>/.test(raw)
+      ? this.resolveMergeTags(raw, portalUrl, true)
+      : this.escapeHtml(this.resolveMergeTags(raw, portalUrl)).replace(/\n/g, '<br/>');
     return `<div style="height:24px;line-height:24px;font-size:0;">&nbsp;</div>
     <div data-pathflow-footer-terms="1" style="border-top:1px solid #d5d9e2;padding-top:14px;">
       <div style="display:inline-block;background:#e5e7eb;padding:4px 8px;font-weight:700;margin-bottom:8px;">Terms:</div>
@@ -1505,7 +1414,7 @@ export default class InvoicesNewComponent {
     const renderSection = (title: string, lines: InvoiceLineItem[]): string => {
       if (!lines.length) return '';
       return `<div style="display:block;width:100%;margin:18px 0;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100% !important;border-collapse:collapse;table-layout:fixed;">
+        <table class="pf-lines" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100% !important;border-collapse:collapse;table-layout:fixed;">
           <colgroup>
             <col style="width:58%;" />
             <col style="width:14%;" />
@@ -1537,7 +1446,7 @@ export default class InvoicesNewComponent {
   private renderTotalsHtml(): string {
     if (!this.quoteLineItems().length) return '';
     return `<div style="display:block;width:100%;text-align:right;margin:10px 0 24px;">
-    <table role="presentation" align="right" cellpadding="0" cellspacing="0" border="0" style="display:inline-table;width:100%;max-width:380px;margin:0 0 0 auto;border-collapse:collapse;table-layout:fixed;">
+    <table class="pf-totals" role="presentation" cellpadding="0" cellspacing="0" border="0" style="display:inline-table;width:100%;max-width:380px;margin:0 0 0 auto;border-collapse:collapse;table-layout:fixed;">
       <tr>
         <td style="padding:6px 10px;border-top:1px solid #8b8f94;text-align:right;font-size:18px;line-height:1.2;font-weight:700;">Subtotal:</td>
         <td style="padding:6px 10px;border-top:1px solid #8b8f94;text-align:right;font-size:18px;line-height:1.2;">${this.formatMoney(this.quoteSubtotal())}</td>
@@ -1680,7 +1589,6 @@ export default class InvoicesNewComponent {
     }
     return normalized;
   }
-
 
   private normalizeTaxRate(value: unknown): number {
     const numeric = this.safeNumber(value, 0);

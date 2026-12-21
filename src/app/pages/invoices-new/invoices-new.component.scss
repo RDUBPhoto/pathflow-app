@@ -43,7 +43,7 @@
 
 .draft-badge {
   border: 1px solid rgba(148, 163, 184, 0.45);
-  background: rgba(30, 41, 59, 0.45);
+  background: var(--app-control-bg-hover);
   color: var(--app-text-muted);
   border-radius: 999px;
   padding: 4px 10px;
@@ -53,11 +53,12 @@
 
 .draft-badge.saved {
   border-color: rgba(34, 197, 94, 0.38);
-  color: #86efac;
+  color: var(--app-text);
 }
 
 .step-nav {
   display: grid;
+  container: steps / inline-size;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
@@ -88,6 +89,7 @@
 }
 
 .step-index {
+  flex: none;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -527,34 +529,14 @@
   min-height: 0;
   overflow: auto;
   padding: 12px;
-  background: #f8fafc;
+  background: #fff;
   border-radius: 0 0 14px 14px;
   color: #0f172a;
   overflow-wrap: anywhere;
 }
 
-.preview-body *,
-.preview-body span,
-.preview-body p,
-.preview-body div,
-.preview-body td,
-.preview-body th,
-.preview-body li,
-.preview-body strong,
-.preview-body em,
-.preview-body small {
-  color: #0f172a !important;
-  opacity: 1 !important;
-}
-
-.preview-body a {
-  color: #0369a1 !important;
-}
-
-.preview-body img {
-  max-width: 220px !important;
-  width: auto !important;
-  height: auto !important;
+@container steps (min-width: 381px) and (max-width: 535px) {
+  .step-chip { flex-direction: column; gap: 4px; padding: 6px 2px; }
 }
 
 @media (max-width: 1180px) {

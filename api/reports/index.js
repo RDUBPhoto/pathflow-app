@@ -1,7 +1,7 @@
 const { makeShopCalendar, normalizeScheduleSettings, workClock } = require("../_shared/shop-hours");
 const { reportingStartFor, reportingBoundary } = require("../_shared/reporting-start");
 const { salesPeriods } = require("../_shared/sales-periods");
-const { listDocuments } = require("../service-documents");
+const { readDocumentSnapshot } = require("../service-documents");
 const { resolveStaff } = require("../_shared/staff-access");
 const { TableClient, isSqlBackendEnabled } = require("../_shared/table-client");
 const { resolveTenantId } = require("../_shared/tenant");
@@ -1337,6 +1337,10 @@ function estimateHistoricalMetrics(model, window) {
   };
 }
 
+function isPendingNeed(status) {
+  return status === "needs-order" || status === "po-draft";
+}
+
 function estimateNeedCost(need, inventoryBySku, fallbackUnitCost) {
   const sku = asString(need.sku).toLowerCase();
   const item = sku ? inventoryBySku.get(sku) : null;
@@ -1412,7 +1416,7 @@ function buildProductionForecast(model, window) {
   }
 
   for (const need of model.inventoryNeeds) {
-    if (need.status !== "needs-order" && need.status !== "po-draft") continue;
+    if (!isPendingNeed(need.status)) continue;
     const needDate = need.scheduleStart || need.updatedAt || need.createdAt;
     if (!needDate) continue;
     const key = window.activityMonth(needDate);
@@ -1996,6 +2000,12 @@ module.exports = async function (context, req) {
       getTableClient(TABLES.inventoryItems)
     ]);
 
+    const needs = listPartition(inventoryNeedsClient, tenantId);
+    // Only pending parts with a SKU can use a catalog cost in the forecast.
+    const catalog = needs.then(rows => rows.some(row =>
+      asString(row.sku) && isPendingNeed(asString(row.status).toLowerCase() || "needs-order")
+    ) ? listPartition(inventoryItemsClient, tenantId) : []);
+
     const [
       lanes,
       workItems,
@@ -2016,8 +2026,8 @@ module.exports = async function (context, req) {
       listPartition(smsClient, tenantId),
       listPartition(purchaseOrdersClient, tenantId),
       listPartition(scheduleClient, tenantId),
-      listPartition(inventoryNeedsClient, tenantId),
-      listPartition(inventoryItemsClient, tenantId)
+      needs,
+      catalog
     ]);
 
     const model = buildModel({
@@ -2036,11 +2046,8 @@ module.exports = async function (context, req) {
     const payload = buildPayload(model, window);
     const staff = await resolveStaff(req, await getTableClient("useraccess"), tenantId);
     if (staff.authorized) {
-      const [documents, payments] = await Promise.all([
-        listDocuments(tenantId),
-        getTableClient("paymentledger").then(client => listPartition(client, tenantId))
-      ]);
-      payload.tables.salesPeriods = salesPeriods(documents.map(row => row.document), payments,
+      const { documents, payments } = await readDocumentSnapshot(tenantId);
+      payload.tables.salesPeriods = salesPeriods(documents.map(row => row.document), [...payments.values()],
         window.periodStart, window.periodEnd, scheduleSettings.timeZone);
     }
     const scoped = responseByScope(scope, payload);

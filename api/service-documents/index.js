@@ -42,6 +42,11 @@ async function completedInvoiceWork(tenantId, document) {
 }
 
 async function listDocuments(tenantId) {
+  return (await readDocumentSnapshot(tenantId)).documents;
+}
+
+// Reports and invoice balances must use the same ledger read during payment processing.
+async function readDocumentSnapshot(tenantId) {
   const [client, quotes, invoices, ledger, events] = await Promise.all([
     table(TABLE), table("quoteresponses"), table("invoiceresponses"), table("paymentledger"), table("invoicepaymentactivity")
   ]);
@@ -185,7 +190,7 @@ async function listDocuments(tenantId) {
       document
     });
   }
-  return documents;
+  return { documents, payments };
 }
 
 async function failedDocumentTexts(tenantId, id) {
@@ -288,3 +293,4 @@ module.exports = async function (context, req) {
 };
 
 module.exports.listDocuments = listDocuments;
+module.exports.readDocumentSnapshot = readDocumentSnapshot;

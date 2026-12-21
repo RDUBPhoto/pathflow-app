@@ -26,6 +26,15 @@ function ownerPreviewUrl() {
   }
 }
 
+function alternateStorefrontOrigin() {
+  try {
+    const url = new URL(asString(process.env.EXODUS_STOREFRONT_ALTERNATE_ORIGIN));
+    return url.protocol === "https:" && url.href === url.origin + "/" ? url.origin : "";
+  } catch {
+    return "";
+  }
+}
+
 function configuration() {
   const tenantId = asString(process.env.EXODUS_STOREFRONT_TENANT_ID);
   if (!tenantId || tenantId !== sanitizeTenantId(tenantId) || tenantId === "tenant-unassigned") return null;
@@ -35,7 +44,7 @@ function configuration() {
       ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (url.username || url.password || url.href !== url.origin + "/") return null;
     if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return null;
-    return { tenantId, origin: url.origin, ownerPreviewUrl: ownerPreviewUrl() };
+    return { tenantId, origin: url.origin, alternateOrigin: alternateStorefrontOrigin(), ownerPreviewUrl: ownerPreviewUrl() };
   } catch {
     return null;
   }
@@ -52,8 +61,9 @@ function errorResponse(context, error) {
   return json(503, { error: "The storefront is temporarily unavailable. Please try again." });
 }
 
-function isJsonRequestFrom(req, origin) {
-  return readHeader(req.headers, "origin") === origin &&
+function isJsonRequestFrom(req, ...origins) {
+  const origin = readHeader(req.headers, "origin");
+  return !!origin && origins.includes(origin) &&
     /^application\/json(?:\s*;|$)/i.test(readHeader(req.headers, "content-type"));
 }
 

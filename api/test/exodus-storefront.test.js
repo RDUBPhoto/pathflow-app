@@ -1,5 +1,9 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
+const { Resolver } = require("node:dns/promises");
+const https = require("node:https");
+const { EventEmitter } = require("node:events");
+const { Readable } = require("node:stream");
 const test = require("node:test");
 const { BlobServiceClient } = require("@azure/storage-blob");
 const { TableClient } = require("../_shared/table-client");
@@ -88,6 +92,7 @@ function configure(t, overrides = {}) {
     PATHFLOW_ENVIRONMENT: "development",
     EXODUS_STOREFRONT_TENANT_ID: tenantId,
     EXODUS_STOREFRONT_ORIGIN: origin,
+    EXODUS_STOREFRONT_ALTERNATE_ORIGIN: undefined,
     EXODUS_EDITOR_PREVIEW_MODE: undefined,
     EXODUS_EDITOR_PREVIEW_KEY: undefined,
     EXODUS_EDITOR_PREVIEW_ORIGIN: undefined,
@@ -95,6 +100,7 @@ function configure(t, overrides = {}) {
     WEBSITE_HOSTNAME: undefined,
     EXODUS_CHECKOUT_MODE: undefined,
     EXODUS_STOREFRONT_PREVIEW_URL: undefined,
+    EXODUS_WEBSITE_DNS_TARGET: undefined,
     ...overrides
   };
   const before = {};
@@ -143,7 +149,21 @@ test("Public Exodus videos cache YouTube uploads and refresh without accessing s
   assert.equal(requests, 3);
 });
 
-test("Only an active Exodus administrator can open the isolated preview editor", async t => {
+test("The licensed preview origin can use the storefront and sandbox checkout", async t => {
+  const preview = "https://preview.example.test";
+  configure(t, { EXODUS_STOREFRONT_ALTERNATE_ORIGIN: preview });
+  memoryTables(t);
+  const headers = { ...jsonHeaders, origin: preview };
+  const checkoutRequest = { action: "unknown" };
+  assert.equal((await call(publicStorefront, { website: "example" }, headers)).status, 200);
+  assert.equal((await call(checkout, checkoutRequest, headers)).status, 400);
+  for (const invalidOrigin of ["", "http://preview.example.test", "https://elsewhere.example"]) {
+    assert.equal((await call(publicStorefront, { website: "example" }, { ...headers, origin: invalidOrigin })).status, 403);
+    assert.equal((await call(checkout, checkoutRequest, { ...headers, origin: invalidOrigin })).status, 403);
+  }
+});
+
+test("Only an active Exodus administrator can grant a single-use session for the isolated preview editor", async t => {
   const previewOrigin = "https://editor.example.test";
   const email = "owner@example.test";
   configure(t, {
@@ -168,6 +188,29 @@ test("Only an active Exodus administrator can open the isolated preview editor",
   const url = new URL(issued.body.url);
   assert.equal(url.origin + url.pathname, previewOrigin + "/exodus-editor-preview");
   assert.match(url.hash, /^#[a-f0-9]{64}\.\d{13}\.[a-f0-9]{64}$/);
+  assert.deepEqual((await call(adminStorefront, null, headers, { section: "design" })).body, { editorPreviewAvailable: true });
+  for (const action of ["save-design", "publish-design", "rollback-design"]) {
+    assert.equal((await call(adminStorefront, { action }, headers)).status, 403);
+  }
+  const signIn = { action: "sign-in", ticket: url.hash.slice(1) };
+  const previewHeaders = { host: url.host, origin: previewOrigin, "content-type": "application/json" };
+  const previewCall = (body, headers = previewHeaders) => call(adminStorefront, body, headers, { section: "editor-preview" });
+
+  assert.equal((await previewCall(signIn)).status, 404);
+  process.env.EXODUS_EDITOR_PREVIEW_MODE = "preview";
+  process.env.PATHFLOW_ENVIRONMENT = "staging";
+  process.env.EXODUS_STOREFRONT_ORIGIN = previewOrigin;
+  assert.equal((await previewCall(null)).status, 401);
+  assert.equal((await previewCall(signIn, { ...previewHeaders, origin })).status, 403);
+  assert.equal((await previewCall({ ...signIn, ticket: signIn.ticket.replace(/^./, char => char === "a" ? "b" : "a") })).status, 401);
+  const attempts = await Promise.all([previewCall(signIn), previewCall(signIn)]);
+  assert.deepEqual(attempts.map(item => item.status).sort(), [200, 401]);
+  const setCookie = attempts.find(item => item.status === 200).headers["set-cookie"];
+  assert.match(setCookie, /^__Host-pathflow-exodus-editor=/);
+  assert.match(setCookie, /; HttpOnly; Secure; SameSite=Strict/);
+  const signedIn = { ...previewHeaders, cookie: setCookie.split(";")[0] };
+  assert.equal((await previewCall({ action: "save-listing" }, signedIn)).status, 400);
+  assert.equal((await call(adminStorefront, null, { ...signedIn, "x-tenant-id": tenantId }, { section: "orders" })).status, 401);
 });
 
 test("Website overview counts scoped browser sessions, quote requests, and paid sales for the reporting period", async t => {
@@ -367,6 +410,7 @@ test("Storefront contacts require a VIN and create or update a customer linked t
 test("Exodus keeps storefront listings, lead capture, and order notifications scoped to their intended workflows", async t => {
   const ownerPreviewUrl = "https://lemon-desert-0aa54e110.5.azurestaticapps.net/exodus";
   configure(t, { EXODUS_STOREFRONT_PREVIEW_URL: ownerPreviewUrl });
+  const orderSummary = unreadCount => ({ unreadCount, ownerPreviewUrl, websiteUrl: `${origin}/exodus`, websiteEnabled: true });
   const tables = memoryTables(t);
   const inventory = TableClient.fromConnectionString("", "inventoryitems");
   await inventory.createEntity({ partitionKey: tenantId, rowKey: "lift", name: "Internal lift", onHand: 5, cost: 50, vendor: "Private supplier" });
@@ -379,7 +423,8 @@ test("Exodus keeps storefront listings, lead capture, and order notifications sc
 
   const listing = {
     action: "save-listing", id: "lift", name: "Trail Lift", brand: "Brand", sku: "SKU-101", category: "Suspension",
-    spec: "Check trim", price: 159900, filterAttributes: { liftHeight: "2.5 in" }, applications: [{ from: 2020, through: 2023, make: "Jeep", model: "Wrangler" }]
+    spec: "Check trim", price: 159900, filterAttributes: { liftHeight: "2.5 in" },
+    applications: [{ from: 2020, through: 2023, make: "Jeep", model: "Wrangler" }]
   };
   assert.equal((await call(adminStorefront, { ...listing, id: "outside" }, adminHeaders)).status, 404);
   assert.equal((await call(adminStorefront, { ...listing, applications: [], published: true }, adminHeaders)).status, 400);
@@ -427,7 +472,7 @@ test("Exodus keeps storefront listings, lead capture, and order notifications sc
 
   const countQuery = { section: "order-count" };
   const orderQuery = { section: "order", id: "order-01" };
-  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, { unreadCount: 0, ownerPreviewUrl });
+  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, orderSummary(0));
   assert.equal((await call(adminStorefront, null, jsonHeaders, countQuery)).status, 401);
   assert.equal((await call(adminStorefront, null, { ...adminHeaders, "x-dev-user-roles": "user" }, orderQuery)).status, 403);
   const orderStore = TableClient.fromConnectionString("", "exodusorders");
@@ -458,20 +503,92 @@ test("Exodus keeps storefront listings, lead capture, and order notifications sc
   assert.equal(selected.body.order.vendorOrders[0].orderUrl, "");
   assert.equal((await call(adminStorefront, null, adminHeaders, { ...orderQuery, id: "external-order" })).status, 404);
   assert.equal((await call(adminStorefront, { action: "mark-order-read", id: "external-order" }, adminHeaders)).status, 404);
-  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, { unreadCount: 1, ownerPreviewUrl });
+  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, orderSummary(1));
   const markRequest = { action: "mark-order-read", id: "order-01" };
   const reads = await Promise.all([call(adminStorefront, markRequest, adminHeaders), call(adminStorefront, markRequest, adminHeaders)]);
   assert.ok(reads.every(read => read.status === 200));
-  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, { unreadCount: 0, ownerPreviewUrl });
+  assert.deepEqual((await call(adminStorefront, null, adminHeaders, countQuery)).body, orderSummary(0));
   assert.equal((await call(adminStorefront, null, adminHeaders, orderQuery)).body.order.isNew, false);
   const secondAdmin = { ...adminHeaders, "x-dev-user-email": "another-admin@example.test" };
-  assert.deepEqual((await call(adminStorefront, null, secondAdmin, countQuery)).body, { unreadCount: 1, ownerPreviewUrl });
+  assert.deepEqual((await call(adminStorefront, null, secondAdmin, countQuery)).body, orderSummary(1));
   assert.equal(tables.get("workitems").size, 1);
 
 
   assert.equal((await call(adminStorefront, { action: "unpublish", id: "lift" }, adminHeaders)).status, 200);
   assert.deepEqual((await call(publicStorefront)).body.products, []);
   assert.equal((await call(publicStorefront, { ...quote, requestId: randomUUID() })).status, 409);
+});
+
+test("Website settings stage a domain, require DNS and HTTPS proof, and keep admin available while the site is off", async t => {
+  const target = "exodus-prod-host.5.azurestaticapps.net";
+  const domain = "shop.example.com";
+  configure(t, { EXODUS_WEBSITE_DNS_TARGET: target });
+  memoryTables(t);
+  const edit = body => call(adminStorefront, body, adminHeaders);
+  const siteStatus = () => call(publicStorefront, null, jsonHeaders, { section: "website-status" });
+  const settings = () => call(adminStorefront, null, adminHeaders, { section: "website-settings" });
+  assert.equal((await settings()).body.website.enabled, true);
+  assert.equal((await settings()).body.website.websiteUrl, `${origin}/exodus`);
+  assert.equal((await call(adminStorefront, { action: "save-website-status", enabled: false })).status, 401);
+  assert.equal((await edit({ action: "save-website-domain", domain: "https://localhost/private" })).status, 400);
+  assert.equal((await edit({ action: "save-website-domain", domain: "other.azurestaticapps.net" })).status, 400);
+  const saved = await edit({ action: "save-website-domain", domain });
+  const { ownershipRecord } = saved.body.website;
+  assert.equal(ownershipRecord.name, "_pathflow-verify.shop.example.com");
+  assert.match(ownershipRecord.value, /^pathflow-/);
+  assert.equal(saved.body.website.websiteUrl, `${origin}/exodus`);
+  assert.deepEqual((await siteStatus()).body, { enabled: true, customDomain: "" });
+  assert.equal((await call(publicStorefront, { website: "example" }, { ...jsonHeaders, origin: `https://${domain}` })).status, 403);
+
+  let ownership = false;
+  let routed = false;
+  let proof = "other-site";
+  t.mock.method(Resolver.prototype, "resolveTxt", async name => {
+    assert.equal(name, ownershipRecord.name);
+    return ownership ? [[ownershipRecord.value]] : [];
+  });
+  t.mock.method(Resolver.prototype, "resolveCname", async name => {
+    assert.equal(name, domain);
+    return routed ? [target] : [];
+  });
+  t.mock.method(Resolver.prototype, "resolve4", async () => []);
+  t.mock.method(Resolver.prototype, "resolve6", async () => []);
+  const httpsCheck = t.mock.method(https, "get", (options, callback) => {
+    assert.equal(options.hostname, target);
+    assert.equal(options.servername, domain);
+    assert.equal(options.headers.host, domain);
+    const response = Readable.from([JSON.stringify({ proof })]);
+    response.statusCode = 200;
+    queueMicrotask(() => callback(response));
+    return new EventEmitter();
+  });
+  assert.equal((await edit({ action: "check-website-domain", domain: "another.example.com" })).status, 409);
+  assert.equal((await edit({ action: "check-website-domain", domain })).body.website.checks.ownership, false);
+  ownership = true;
+  assert.equal((await edit({ action: "check-website-domain", domain })).body.website.checks.routing, false);
+  assert.equal(httpsCheck.mock.callCount(), 0);
+  routed = true;
+  assert.equal((await edit({ action: "activate-website-domain", domain })).status, 400);
+  proof = ownershipRecord.value;
+  assert.equal((await edit({ action: "check-website-domain", domain })).body.website.checks.https, true);
+  assert.equal((await settings()).body.website.websiteUrl, `${origin}/exodus`);
+  assert.equal((await edit({ action: "activate-website-domain", domain })).body.website.websiteUrl, `https://${domain}/`);
+  assert.equal((await call(publicStorefront, null, { ...jsonHeaders, host: domain }, { section: "domain-proof" })).body.proof, proof);
+  assert.equal((await call(publicStorefront, null, jsonHeaders, { section: "domain-proof" })).status, 404);
+  assert.deepEqual((await siteStatus()).body, { enabled: true, customDomain: domain });
+  assert.equal((await call(publicStorefront, { website: "example" }, { ...jsonHeaders, origin: `https://${domain}` })).status, 200);
+
+  const off = await edit({ action: "save-website-status", enabled: false });
+  assert.equal(off.body.website.enabled, false);
+  assert.equal((await call(publicStorefront)).body.code, "website-disabled");
+  assert.equal((await call(publicStorefront, { website: "example" })).status, 503);
+  assert.deepEqual((await call(checkout)).body, { enabled: false });
+  assert.equal((await call(checkout, { action: "pay" })).status, 503);
+  assert.equal((await call(checkout, { action: "status", requestId: randomUUID() })).body.state, "not-submitted");
+  assert.equal((await call(adminStorefront, null, adminHeaders, { section: "products" })).status, 200);
+  assert.equal((await edit({ action: "use-temporary-website-url" })).body.website.websiteUrl, `${origin}/exodus`);
+  assert.equal((await edit({ action: "save-website-status", enabled: true })).body.website.enabled, true);
+  assert.equal((await call(publicStorefront)).status, 200);
 });
 
 for (const sqlStyle of [false, true]) {

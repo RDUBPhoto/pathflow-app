@@ -1,0 +1,108 @@
+<app-email-sender-settings />
+
+<ng-container [trailBlock]="loading() || busy()"
+  [trailLabel]="loading() ? 'Loading website settings…' : 'Updating website settings…'"></ng-container>
+
+@if (loadError()) {
+  <div class="alert alert-warning" role="alert">{{ loadError() }}</div>
+  <button type="button" class="btn btn-outline-primary" (click)="load()">Try again</button>
+}
+
+@if (website(); as current) {
+  @if (error()) { <div class="alert alert-danger" role="alert">{{ error() }}</div> }
+  @if (notice()) { <div class="alert alert-success" role="status">{{ notice() }}</div> }
+
+  <div class="website-settings-grid">
+    <section class="card ui-card app-surface" aria-labelledby="website-publication">
+      <div class="card-header ui-card-header d-flex align-items-center justify-content-between">
+        <h2 class="card-title ui-card-title" id="website-publication">Publication</h2>
+        <span class="badge text-white" [class.bg-success]="current.enabled" [class.bg-secondary]="!current.enabled">
+          {{ current.enabled ? 'On' : 'Off' }}
+        </span>
+      </div>
+      <div class="card-body ui-card-content d-grid gap-3">
+        <div>
+          <div class="fw-semibold">Pathflow storefront address</div>
+          <a class="dns-value" [href]="current.websiteUrl" target="_blank" rel="noopener">{{ current.websiteUrl }}</a>
+        </div>
+        <form #statusForm="ngForm" class="d-grid gap-2"
+          (ngSubmit)="change({ action: 'save-website-status', enabled }, enabled ? 'Website is on.' : 'Website is off.')">
+          <label class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" name="enabled" [(ngModel)]="enabled" [disabled]="busy()">
+            <span class="form-check-label">Pathflow storefront</span>
+          </label>
+          <p class="text-secondary mb-0">Turning this off pauses browsing, contact forms and new checkouts at the address above. Staff can still manage products and orders.</p>
+          @if (!current.activeDomain) {
+            <p class="text-secondary mb-0">The existing Squarespace site and its lead widget stay online.</p>
+          }
+          <div><button class="btn btn-primary" type="submit" [disabled]="busy() || enabled === current.enabled">Save website status</button></div>
+        </form>
+        @if (current.activeDomain) {
+          <div><button type="button" class="btn btn-outline-secondary" [disabled]="busy()"
+            (click)="change({ action: 'use-temporary-website-url' }, 'The temporary website address is in use.')">Use temporary address</button></div>
+        }
+      </div>
+    </section>
+
+    <section class="card ui-card app-surface" aria-labelledby="website-domain">
+      <div class="card-header ui-card-header">
+        <h2 class="card-title ui-card-title" id="website-domain">Custom domain</h2>
+      </div>
+      <div class="card-body ui-card-content d-grid gap-3">
+        <form #domainForm="ngForm" class="d-grid gap-2"
+          (ngSubmit)="domainForm.valid && change({ action: 'save-website-domain', domain }, 'Domain draft saved.')">
+          <label for="website-hostname" class="form-label mb-0">Domain name</label>
+          <input id="website-hostname" class="form-control" name="domain" [(ngModel)]="domain" required maxlength="253"
+            placeholder="www.exodus4x4.com" spellcheck="false" autocapitalize="none" [disabled]="busy()">
+          <p class="text-secondary mb-0">Prepare the domain while the current site is live. Its address changes after you verify the connection and choose Use custom domain.</p>
+          <div><button class="btn btn-primary" type="submit" [disabled]="busy() || domainForm.invalid || domain.trim() === current.domain">Save domain draft</button></div>
+        </form>
+
+        @if (current.ownershipRecord; as record) {
+          <div class="border-top pt-3 d-grid gap-2">
+            <h3 class="h4 mb-0">Verify ownership</h3>
+            <p class="text-secondary mb-0">Add this TXT record with your DNS provider. It verifies ownership while the existing site stays live.</p>
+            <dl class="mb-0">
+              <dt>TXT name</dt>
+              <dd><code class="dns-value">{{ record.name }}</code></dd>
+              <dt>TXT value</dt>
+              <dd><code class="dns-value">{{ record.value }}</code></dd>
+            </dl>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="copy(record.name)">Copy TXT name</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="copy(record.value)">Copy TXT value</button>
+            </div>
+          </div>
+
+          <div class="border-top pt-3 d-grid gap-2">
+            <h3 class="h4 mb-0">Hosting and DNS</h3>
+            @if (current.hostingTarget) {
+              <p class="text-secondary mb-0">Add the hostname to the production Azure Static Web App and complete Azure's ownership check. At cutover, point the hostname to this destination using CNAME for a subdomain or ALIAS/ANAME at the root.</p>
+              <div><code class="dns-value">{{ current.hostingTarget }}</code></div>
+              <div><button type="button" class="btn btn-outline-secondary btn-sm" (click)="copy(current.hostingTarget)">Copy DNS destination</button></div>
+            } @else {
+              <p class="text-secondary mb-0">A production hosting destination is needed before you can check routing and HTTPS. You can verify ownership now.</p>
+            }
+            <div><a href="https://learn.microsoft.com/azure/static-web-apps/custom-domain#zero-downtime-migration" target="_blank" rel="noopener">Azure domain setup guide</a></div>
+            <ul class="list-unstyled mb-0">
+              <li>Ownership <strong>{{ current.checks.ownership ? 'Verified' : 'Pending' }}</strong></li>
+              <li>DNS routing <strong>{{ current.checks.routing ? 'Verified' : 'Pending' }}</strong></li>
+              <li>HTTPS <strong>{{ current.checks.https ? 'Verified' : 'Pending' }}</strong></li>
+            </ul>
+            @if (current.checks.checkedAt) {
+              <p class="text-secondary mb-0">Last checked {{ current.checks.checkedAt | date:'medium' }}</p>
+            }
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-outline-primary" [disabled]="busy() || domain.trim() !== current.domain"
+                (click)="change({ action: 'check-website-domain', domain: current.domain }, 'Domain check finished.')">Check connection</button>
+              @if (current.activeDomain !== current.domain) {
+                <button type="button" class="btn btn-primary" [disabled]="busy() || !current.checks.https || !current.hostingTarget || domain.trim() !== current.domain"
+                  (click)="change({ action: 'activate-website-domain', domain: current.domain }, 'The custom domain is in use.')">Use custom domain</button>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </section>
+  </div>
+}

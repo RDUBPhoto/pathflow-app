@@ -1,3 +1,11 @@
+@if (websiteDisabled()) {
+  <main class="website-offline">
+    <img src="/exodus-logo.png" width="250" height="75" alt="Exodus 4x4">
+    <h1>Website temporarily offline</h1>
+    <p>For help with a build, parts or an order, call the shop.</p>
+    <a href="tel:+18306290057">(830) 629-0057</a>
+  </main>
+} @else {
 <ng-container [trailBlock]="catalogLoading && (screen === 'shop' || screen === 'product' || vehicleOpen)"
   [trailLabel]="screen === 'product' ? 'Loading part details…' : 'Loading parts…'"></ng-container>
 
@@ -34,56 +42,26 @@
 
 <div class="exodus-site">
   @if (screen !== 'operations') {
-    <div class="shipping-offer" role="region" aria-label="Shipping offer">
-      <div class="shipping-offer-inner">
-        <span class="shipping-offer-title"><strong>Free shipping</strong> on orders $99+</span>
-        <span class="shipping-offer-detail">Lower 48 states. Motobilt and truck freight items ship at their own rates.</span>
-      </div>
-    </div>
-    <header class="site-header">
-      <div class="content-width header-content">
-        <a class="brand-link" href="?screen=home" (click)="$event.preventDefault(); show('home')">
-          <img src="/exodus-logo.png" alt="Exodus 4x4 home" width="500" height="150">
-        </a>
-        <nav class="primary-nav" id="exodus-primary-nav" [class.is-open]="menuOpen" aria-label="Main navigation">
-          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="services" [class.current]="screen === 'services'" (click)="menuOpen = false">Services</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'builds' }" [class.current]="screen === 'builds'" [attr.aria-current]="screen === 'builds' ? 'page' : null" (click)="menuOpen = false">Builds</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="videos" (click)="menuOpen = false">Videos</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="reviews" (click)="menuOpen = false">Reviews</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'shop' }" [class.current]="screen === 'shop' || screen === 'product'" [attr.aria-current]="screen === 'shop' ? 'page' : null" (click)="menuOpen = false; category.set('All parts')">Shop</a>
-          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="contact-us-here" (click)="menuOpen = false">Contact</a>
-        </nav>
-        <div class="header-actions">
-          <a class="header-phone" href="tel:+18306290057">(830) 629-0057</a>
-          @if (!connected || checkoutEnabled) {
-            <button type="button" class="cart-trigger" [attr.aria-label]="'Open cart, ' + cartCount + ' items'" (click)="cartOpen = true">
-              Cart @if (cartCount) { <span>{{ cartCount }}</span> }
-            </button>
-          }
-          <button type="button" class="icon-button search-trigger" aria-label="Search parts" (click)="shop()"><svg class="ex-icon"><use href="#ex-search"/></svg></button>
-          <button type="button" class="red-button header-quote" (click)="openQuote()">Contact Us Now</button>
-          <button type="button" class="icon-button mobile-menu" aria-label="Toggle navigation" aria-controls="exodus-primary-nav" [attr.aria-expanded]="menuOpen" (click)="menuOpen = !menuOpen"><svg class="ex-icon"><use [attr.href]="menuOpen ? '#ex-close' : '#ex-menu'"/></svg></button>
-        </div>
-      </div>
-    </header>
+    @if (siteDesign()?.header; as header) {
+      <div [exodusDesignedPage]="header" [nativeBlocks]="studioBlocks()" (designAction)="runDesignAction($event)"></div>
+    } @else {
+      <ng-container *ngTemplateOutlet="studioHeader"></ng-container>
+    }
 
     <main id="exodus-main">
+      @if (siteDesign()?.page; as page) {
+        <div [exodusDesignedPage]="page" [nativeBlocks]="studioBlocks()" (designAction)="runDesignAction($event)"></div>
+      } @else if (customPage) {
+        @if (!designLoading()) {
+          <section class="content-width interior-section">
+            <h1>Page unavailable</h1>
+            <button type="button" class="text-button" (click)="show('home')">Back to the homepage</button>
+          </section>
+        }
+      } @else {
       @if (screen === 'home') {
         <section class="home-hero" aria-labelledby="home-hero-title">
-          @if (heroMotionAllowed()) {
-            <video #heroVideo class="hero-media" src="/exodus-preview/home-hero.mp4" poster="/exodus-preview/home-hero-poster.jpg"
-              autoplay muted [muted]="true" loop playsinline preload="auto" aria-hidden="true"
-              (playing)="heroVideoPlaying.set(true)" (pause)="heroVideoPlaying.set(false)" (error)="heroVideoPlaying.set(false)"></video>
-            <button type="button" class="hero-playback" [attr.aria-label]="heroVideoPlaying() ? 'Pause banner video' : 'Play banner video'"
-              (click)="toggleHeroVideo(heroVideo)">
-              <svg class="ex-icon" aria-hidden="true">
-                @if (heroVideoPlaying()) { <path d="M9 5v14m6-14v14"/> }
-                @else { <path d="m9 5 11 7-11 7z"/> }
-              </svg>
-            </button>
-          } @else {
-            <img class="hero-media" src="/exodus-preview/home-hero-poster.jpg" alt="" fetchpriority="high">
-          }
+          <div data-exodus-slot="hero-media" style="display:contents"><ng-container *ngTemplateOutlet="studioHero"></ng-container></div>
           <div class="hero-copy">
             <h1 id="home-hero-title">We build badass 4x4s</h1>
             <p>Lift kits, wheels and tires, axles and full custom builds for Jeeps, Broncos, Raptors and Toyotas, plus Hemi swaps for Wranglers and Gladiators. Run by off-road enthusiasts in New Braunfels, Texas.</p>
@@ -91,33 +69,25 @@
               <span aria-hidden="true">★★★★★</span> {{ googleReviewSummary.score }} on Google · {{ googleReviewSummary.count }} reviews
             </a>
             <div class="hero-buttons">
-              <button type="button" class="red-button" (click)="openQuote()">Contact Us Now</button>
+              <button type="button" class="red-button" data-exodus-action="contact" (click)="openQuote()">Contact Us Now</button>
               <a class="outline-button" href="tel:+18306290057">Call (830) 629-0057</a>
             </div>
           </div>
         </section>
 
-        <section class="vehicle-section">
-          <div class="content-width vehicle-section-inner">
-            <div class="finder-intro">
-              <svg class="ex-icon" aria-hidden="true"><use href="#ex-car"/></svg>
-              <h2>Shop by vehicle</h2>
-            </div>
-            <ng-container *ngTemplateOutlet="vehiclePicker"></ng-container>
-          </div>
-        </section>
+        <ng-container *ngTemplateOutlet="studioVehicle"></ng-container>
 
         <section class="content-width work-section">
           <div class="section-heading">
             <h2>From the shop</h2>
-            <button type="button" class="text-button" (click)="show('builds')">View build gallery</button>
+            <button type="button" class="text-button" data-exodus-action="builds" (click)="show('builds')">View build gallery</button>
           </div>
           <div class="shop-feature">
             <img src="/exodus-preview/hemi.webp" width="1500" height="857" alt="A yellow Jeep with the hood open during engine work at the Exodus shop" loading="lazy">
             <div class="shop-feature-copy">
               <h3>HEMI swaps</h3>
               <p>Thinking about a V8 for your Wrangler or Gladiator? Tell us what you drive and what you’d like to change.</p>
-              <button type="button" class="dark-button" (click)="openQuote('HEMI swap')">Ask about a swap</button>
+              <button type="button" class="dark-button" data-exodus-action="contact" data-exodus-context="HEMI swap" (click)="openQuote('HEMI swap')">Ask about a swap</button>
             </div>
           </div>
         </section>
@@ -125,17 +95,16 @@
         <section class="content-width services-section" id="services">
           <div class="section-heading">
             <h2>Shop services</h2>
-            <button type="button" class="text-button" (click)="show('services')">All services</button>
+            <button type="button" class="text-button" data-exodus-action="services" (click)="show('services')">All services</button>
           </div>
-          <div class="service-index">
+          <ul class="service-index" role="list">
             @for (service of services; track service.title) {
-              <button type="button" (click)="openQuote(service.title)">
-                <strong>{{ service.title }}</strong>
-                <span>{{ service.text }}</span>
-                <span class="service-plus" aria-hidden="true">+</span>
-              </button>
+              <li>
+                <h3>{{ service.title }}</h3>
+                <p>{{ service.text }}</p>
+              </li>
             }
-          </div>
+          </ul>
         </section>
 
         <section class="in-house" id="in-house" aria-labelledby="in-house-heading">
@@ -155,7 +124,7 @@
                     <li>1350 and 1410 series</li>
                     <li>Neapco and Spicer parts</li>
                   </ul>
-                  <button type="button" class="red-button" (click)="openQuote('Custom driveshafts')">Get a driveshaft quote</button>
+                  <button type="button" class="red-button" data-exodus-action="contact" data-exodus-context="Custom driveshafts" (click)="openQuote('Custom driveshafts')">Get a driveshaft quote</button>
                 </div>
               </article>
               <article class="in-house-service" id="hunter-alignment" aria-labelledby="alignment-heading">
@@ -168,7 +137,7 @@
                     <li>Lifted Jeeps, Broncos, Raptors and Toyotas</li>
                     <li>Heads up: it doesn't fit dual-wheel trucks</li>
                   </ul>
-                  <button type="button" class="red-button" (click)="openQuote('Hunter alignment')">Book an alignment</button>
+                  <button type="button" class="red-button" data-exodus-action="contact" data-exodus-context="Hunter alignment" (click)="openQuote('Hunter alignment')">Book an alignment</button>
                 </div>
               </article>
             </div>
@@ -183,7 +152,7 @@
             </div>
             <a class="dark-button" href="https://www.youtube.com/@Exodus4x4" target="_blank" rel="noopener noreferrer">Watch on YouTube</a>
           </div>
-          <app-exodus-videos />
+          <ng-container *ngTemplateOutlet="studioVideos"></ng-container>
         </section>
 
         <section class="customer-reviews" id="reviews" aria-labelledby="customer-reviews-title">
@@ -235,7 +204,7 @@
           </div>
         </section>
 
-        <app-exodus-social></app-exodus-social>
+        <ng-container *ngTemplateOutlet="studioSocial"></ng-container>
 
         <section class="content-width home-reference-section contact-section" id="contact-us-here">
           <div class="home-reference-content">
@@ -244,7 +213,7 @@
               <p>5635 North I-35, New Braunfels, TX 78130</p>
               <p>Monday–Friday, 7am–5pm · <a href="tel:8306290057">(830) 629-0057</a></p>
             </div>
-            <button type="button" class="red-button" (click)="openQuote()">Contact Us Now</button>
+            <button type="button" class="red-button" data-exodus-action="contact" (click)="openQuote()">Contact Us Now</button>
           </div>
         </section>
       }
@@ -261,7 +230,7 @@
                 <img [src]="'/exodus-preview/' + service.image" [alt]="service.title + ' at Exodus'" width="360" height="230" loading="lazy">
                 <h2>{{ service.title }}</h2>
                 <p>{{ service.text }}</p>
-                <button type="button" class="text-button" (click)="openQuote(service.title)">Request a quote</button>
+                <button type="button" class="text-button" data-exodus-action="contact" [attr.data-exodus-context]="service.title" (click)="openQuote(service.title)">Request a quote</button>
               </article>
             }
           </div>
@@ -277,27 +246,156 @@
                 <img [src]="'/exodus-preview/' + build.image" [alt]="build.title + ' from the Exodus build gallery'" width="360" height="230" loading="lazy">
                 <p class="metadata">{{ build.type }}</p>
                 <h2>{{ build.title }}</h2>
-                <button type="button" class="text-button" (click)="openQuote('Build inspiration: ' + build.title)">Ask about a build like this</button>
+                <button type="button" class="text-button" data-exodus-action="contact" [attr.data-exodus-context]="'Build inspiration: ' + build.title" (click)="openQuote('Build inspiration: ' + build.title)">Ask about a build like this</button>
               </article>
             }
           </div>
         </section>
       }
 
-      @if (screen === 'product') {
-        <div class="garage-bar">
-          <div class="content-width garage-content">
-            <svg class="ex-icon" aria-hidden="true"><use href="#ex-car"/></svg>
-            <div class="vehicle-status"><span>Your vehicle</span><strong>{{ vehicleLabel }}</strong></div>
-            <button type="button" class="text-button" (click)="vehicleOpen = true">{{ vehicle ? 'Change vehicle' : 'Choose vehicle' }}</button>
-            @if (vehicle) {
-              <button type="button" class="icon-button clear-vehicle" aria-label="Clear selected vehicle" (click)="clearVehicle()"><svg class="ex-icon" aria-hidden="true"><use href="#ex-close"/></svg></button>
-            }
-          </div>
-        </div>
-      }
+      @if (screen === 'shop') { <ng-container *ngTemplateOutlet="studioShop"></ng-container> }
 
-      @if (screen === 'shop') {
+      @if (screen === 'product') { <ng-container *ngTemplateOutlet="studioProduct"></ng-container> }
+      }
+    </main>
+
+    @if (siteDesign()?.footer; as footer) {
+      <div [exodusDesignedPage]="footer" [nativeBlocks]="studioBlocks()" (designAction)="runDesignAction($event)"></div>
+    } @else {
+      <ng-container *ngTemplateOutlet="studioFooter"></ng-container>
+    }
+  } @else {
+    <div class="operations-shell"><aside class="operations-nav"><div class="pathflow-wordmark">pathflow<span>EXODUS 4X4</span></div><p>SHOP WORKSPACE</p><span class="existing-module">Dashboard</span><span class="existing-module">Jobs & customers</span><span class="existing-module">Parts & inventory</span><span class="existing-module">Purchase orders</span><div class="ops-nav-group"><b><svg class="ex-icon"><use href="#ex-globe"/></svg> Website & store</b>@for (item of ['Overview', 'Website', 'Connections', 'Orders']; track item) { <button type="button" [class.active]="operationsTab === item" (click)="operationsTab = item">{{ item }}</button> }</div><div class="ops-sidebar-note"><svg class="ex-icon"><use href="#ex-link"/></svg><p>One catalog.<br>One customer record.<br>One shop workflow.</p></div></aside><main class="operations-main"><header><span>Exodus 4x4 <span>/</span> Website & store <span>/</span> {{ operationsTab }}</span><span class="draft-badge">Internal layout concept</span></header><div class="ops-heading"><div><p class="eyebrow">YOUR BUSINESS, CONNECTED</p><h1>{{ operationsTab === 'Overview' ? 'The next chapter starts here.' : operationsTab === 'Website' ? 'Your website. In your hands.' : operationsTab === 'Connections' ? 'Connect the pieces.' : 'From checkout to the trail.' }}</h1><p>{{ operationsTab === 'Overview' ? 'Bring your website, parts and customers into the shop workspace you already use.' : operationsTab === 'Website' ? 'Manage content and the native lead form from the same place.' : operationsTab === 'Connections' ? 'A clear home for supplier data, fitment, payments and fulfillment.' : 'Every order stays linked to its parts, payments, purchase orders and jobs.' }}</p></div><button type="button" class="dark-button" (click)="show('home')">Preview website</button></div>
+          @if (operationsTab === 'Overview') { <div class="ops-metrics"><div><span>Website</span><b>Draft</b><small>Design for review</small></div><div><span>Catalog</span><b>6 samples</b><small>Ready for layout review</small></div><div><span>Checkout</span><b>Disabled</b><small>Gateway integration next</small></div><div><span>Supplier ordering</span><b>Planned</b><small>After connections are verified</small></div></div><div class="ops-two-column"><section class="ops-panel"><div class="ops-panel-heading"><h2>Build your connected storefront</h2><span class="draft-badge">Proposed rollout</span></div>@for (phase of ['Website & native leads', 'Catalog, stock & vehicle fitment', 'Checkout & customer orders', 'Supplier ordering & tracking']; track phase; let i = $index) { <div class="roadmap-row"><span [class.current]="i === 0">{{ i + 1 }}</span><div><h3>{{ phase }}</h3><p>{{ i === 0 ? 'Approve the layout, then connect website editing and lead intake.' : i === 1 ? 'Import approved products and validate stock and applications.' : i === 2 ? 'Reuse the shop gateway and link purchased parts to jobs.' : 'Release reviewed POs and keep customers informed.' }}</p></div><span class="roadmap-status">{{ i === 0 ? 'In design' : 'Planned' }}</span></div> }</section><section class="ops-panel"><h2>One place to manage it</h2><div class="linked-record"><svg class="ex-icon"><use href="#ex-car"/></svg><div><b>Customers & vehicles</b><p>Use the customer record already in your shop.</p></div></div><div class="linked-record"><svg class="ex-icon"><use href="#ex-box"/></svg><div><b>Catalog & inventory</b><p>Share parts, availability and reservations with jobs.</p></div></div><div class="linked-record"><svg class="ex-icon"><use href="#ex-tool"/></svg><div><b>Installation & purchasing</b><p>Carry the order into a quote, job and supplier PO.</p></div></div><button type="button" class="text-button" (click)="operationsTab = 'Connections'">Explore connection layout <span class="mini-plus">+</span></button></section></div> }
+          @if (operationsTab === 'Website') { <div class="ops-two-column"><section class="ops-panel"><div class="ops-panel-heading"><h2>Native quote form</h2><span class="draft-badge">Session draft</span></div><p>One form definition for your website and any optional embeds.</p><label class="ops-field">Submit button label<input [(ngModel)]="leadButtonLabel" maxlength="60"></label><label class="ops-field">Confirmation message<textarea [(ngModel)]="leadSuccessCopy" rows="3" maxlength="240"></textarea></label><label class="check-row"><input type="checkbox" [(ngModel)]="includeBudget">Include optional budget field</label><div class="ops-form-actions"><button type="button" class="dark-button" data-exodus-action="contact" (click)="openQuote()">Preview native form</button><button type="button" class="text-button" (click)="previewNotice('Draft kept in this preview session. Server-backed saving and publication are planned for D1.')">Keep session draft</button></div><p class="ops-note">Local concept: changes stay in memory and reset when this page reloads.</p></section><section class="ops-panel"><h2>Pages & sections</h2>@for (page of ['Home', 'Services', 'Our builds', 'HEMI swaps', 'Regears', 'Shop', 'Contact']; track page) { <div class="content-row"><b>{{ page }}</b><span>Draft template</span></div> }<div class="ops-callout">Planned: edit sections, preview on mobile, publish a revision and roll back without a code deployment.</div></section></div> }
+          @if (operationsTab === 'Connections') { <section class="ops-panel"><div class="ops-panel-heading"><h2>Your connections</h2><span class="draft-badge">No live connections in preview</span></div><div class="connection-row connection-head"><span>CONNECTION</span><span>CAPABILITIES</span><span>READINESS</span><span></span></div>@for (connection of [{ name: 'Supplier data', capabilities: 'Catalog · price · stock', phase: 'D2' }, { name: 'Vehicle fitment', capabilities: 'Applications · qualifiers', phase: 'D2' }, { name: 'Shop payment gateway', capabilities: 'Reuse PayLynx configuration', phase: 'D3' }, { name: 'Shipping & tracking', capabilities: 'Rates · parcels · status', phase: 'D3–D4' }, { name: 'Supplier purchasing', capabilities: 'Submit · acknowledge · cancel', phase: 'D4' }, { name: 'Email & marketing', capabilities: 'Receipts · tracking · consent', phase: 'D3–D5' }]; track connection.name) { <div class="connection-row"><b>{{ connection.name }}</b><span>{{ connection.capabilities }}</span><span class="connection-state">Planned · {{ connection.phase }}</span><button type="button" class="text-button" (click)="previewNotice(connection.name + ': setup, saved secret references, test connection, schedules, mappings and incident history are planned. No provider is called in this preview.')">View plan</button></div> }</section><div class="ops-callout">Production will show last verified stock updates, capabilities, failed imports and affected orders. A successful connection test will not mark stale stock sellable.</div> }
+          @if (operationsTab === 'Orders') { <section class="ops-panel order-plan"><span class="draft-badge">Proposed order workspace</span><h2>One order. Every detail connected.</h2><p>Keep review, payment and fulfillment states separate so your team always knows what needs to happen next.</p><div class="order-state-grid"><div><span>Order review</span><b>Awaiting review</b></div><div><span>Payment</span><b>Sandbox / disabled</b></div><div><span>Fulfillment</span><b>Awaiting allocation</b></div></div><div class="order-plan-line"><img src="/exodus-preview/shop-lift.webp" alt="TeraFlex suspension kit"><div><b>TeraFlex 2.5-inch lift kit</b><p>Sample vehicle · exact configuration · order line</p><span>Links to inventory item, installation job and purchase-order line</span></div><span class="draft-badge">Illustrative record</span></div><div class="ops-two-column"><div><h3>Customer sees</h3><p>Order confirmation, receipts, shipment details, tracking, pickup and installation updates.</p></div><div><h3>Your team sees</h3><p>Stock freshness, fitment evidence, costs, review tasks, supplier acknowledgement and recovery history.</p></div></div></section> }
+          <p class="ops-note">Internal design sample. Existing shop modules are shown for context. No customer, inventory, payment or supplier records are changed.</p>
+      </main></div>
+  }
+
+  @if (vehicleOpen) { <div class="modal-backdrop" (click)="vehicleOpen = false"><section class="vehicle-dialog" role="dialog" aria-modal="true" aria-labelledby="vehicle-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()"><button type="button" class="dialog-close icon-button" aria-label="Close vehicle selector" (click)="vehicleOpen = false"><svg class="ex-icon"><use href="#ex-close"/></svg></button><h2 id="vehicle-title">Choose your vehicle</h2>@if (!connected) { <p>Choose a sample vehicle to explore this layout.</p> }<ng-container *ngTemplateOutlet="vehiclePicker"></ng-container>@if (!connected) { <small>Demonstration applications only. Production fitment will use verified data and vehicle qualifiers.</small> }</section></div> }
+
+  @if (cartOpen) { <div class="modal-backdrop drawer-backdrop" (click)="cartOpen = false"><section class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()"><header><div><h2 id="cart-title">Cart <span>({{ cartCount }})</span></h2></div><button type="button" class="icon-button" aria-label="Close cart" (click)="cartOpen = false"><svg class="ex-icon"><use href="#ex-close"/></svg></button></header><div class="cart-lines">@for (line of cart; track line.key) { <article class="cart-line">@if (line.product.photo) { <img [src]="imageUrl(line.product.photo)" [alt]="line.product.name"> }<div><b>{{ line.product.name }}</b><p>@if (line.option) { {{ line.option }} · }@if (line.vehicle) { {{ line.vehicle.year }} {{ line.vehicle.make }} {{ line.vehicle.model }} }@if (!connected) { @if (line.vehicle) { · } {{ line.delivery === 'pickup' ? 'Shop pickup' : 'Ship to me' }} }</p><strong>{{ line.price / 100 | currency }} <small>/ {{ line.product.unit }}</small></strong><div class="cart-line-actions"><div class="quantity-stepper"><button type="button" [attr.aria-label]="'Decrease quantity of ' + line.product.name" [disabled]="line.qty <= 1" (click)="changeQuantity(line, -1)">−</button><span>{{ line.qty }}</span><button type="button" [attr.aria-label]="'Increase quantity of ' + line.product.name" [disabled]="line.qty >= 10" (click)="changeQuantity(line, 1)">+</button></div><button type="button" class="text-button" (click)="removeLine(line.key)">Remove</button></div></div></article> } @empty { <div class="empty-cart"><svg class="ex-icon"><use href="#ex-cart"/></svg><h3>Your cart is empty.</h3><p>{{ connected ? "Choose a part to start shopping." : "Choose a part to preview the cart." }}</p><button type="button" class="gold-button" (click)="shop()">Explore parts</button></div> }</div><footer><div class="cart-subtotal"><span>{{ connected ? 'Subtotal' : 'Sample subtotal' }}</span><b>{{ subtotal / 100 | currency }}</b></div>@if (connected) { @if (cartCount) { <p>Choose delivery at checkout</p><a class="dark-button" routerLink="/exodus/checkout">Go to checkout</a> } } @else { <p>Shipping and tax will be calculated at checkout.</p><button type="button" class="dark-button checkout-disabled" disabled>Checkout · coming after integration</button><p class="cart-boundary">Sample cart · Live checkout is disabled.</p><button type="button" class="text-button" data-exodus-action="contact" data-exodus-context="Install the parts in my sample cart" (click)="openQuote('Install the parts in my sample cart')">Request installation</button> }</footer></section></div> }
+
+  @if (quoteOpen) {
+    <div class="modal-backdrop" (click)="closeQuote()">
+      <section class="quote-dialog" role="dialog" aria-modal="true" aria-labelledby="quote-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()">
+        <button type="button" class="dialog-close icon-button" aria-label="Close contact form" [disabled]="quoteSaving" (click)="closeQuote()"><svg class="ex-icon"><use href="#ex-close"/></svg></button>
+        @if (!quoteComplete) {
+          <h2 id="quote-title">Contact Us</h2>
+          <p class="quote-intro">Tell us how we can help.</p>
+          @if (quoteContext) { <p class="quote-context">{{ quoteContext }}</p> }
+          <form ngNativeValidate #quoteForm="ngForm" (ngSubmit)="quoteForm.valid && submitQuote(quoteForm.value)">
+            <div class="quote-fields">
+              <label>Your name<input name="name" ngModel autocomplete="name" required maxlength="120" placeholder="First and last name"></label>
+              <label>Email address<input name="email" ngModel type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com"></label>
+              <label>Phone <span>(optional)</span><input name="phone" ngModel type="tel" autocomplete="tel" maxlength="45" placeholder="(555) 555-0123"></label>
+              <label>VIN <span>(required)</span><input name="vin" ngModel required maxlength="17" pattern="[A-HJ-NPR-Za-hj-npr-z0-9]{17}"
+                placeholder="17-character VIN" autocapitalize="characters" spellcheck="false" title="Use 17 characters without I, O, or Q."></label>
+            </div>
+            @if (includeBudget && quoteContext && !quoteProductId) {
+              <label>Build budget <span>(optional)</span><select name="budget" ngModel><option value="">Let's talk through it</option><option>Under $2,500</option><option>$2,500–$10,000</option><option>$10,000+</option></select></label>
+            }
+            <label>Message<textarea name="message" ngModel required maxlength="2000" rows="3" placeholder="How can we help?"></textarea></label>
+            @if (connected) {
+              <div hidden><label>Leave this blank<input name="website" ngModel tabindex="-1" autocomplete="off"></label></div>
+            } @else {
+              <label class="consent-row"><input type="checkbox" name="marketing" ngModel><span>I'd also like occasional Exodus news and offers. <small>Optional. You can unsubscribe any time.</small></span></label>
+            }
+            @if (quoteError) { <p class="vehicle-error" role="alert">{{ quoteError }}</p> }
+            <button type="submit" class="gold-button" [disabled]="quoteSaving">{{ quoteSaving ? 'Sending…' : quoteContext && leadButtonLabel ? leadButtonLabel : 'Send message' }}</button>
+            @if (!connected) { <p class="form-boundary">Form preview · Use sample details to try it.</p> }
+          </form>
+        } @else {
+          <div class="quote-success" role="status">
+            <svg class="ex-icon"><use href="#ex-check"/></svg>
+            <h2 id="quote-title">{{ connected ? 'Message received' : 'Contact form preview' }}</h2>
+            <p>{{ leadSuccessCopy }}</p>
+            @if (!connected) { <div class="ops-callout">Preview only: no inquiry was sent. In the connected version this will create a lead in Pathflow, with your vehicle and build context.</div> }
+            <button type="button" class="dark-button" (click)="closeQuote()">{{ connected ? 'Continue browsing' : 'Back to the design' }}</button>
+          </div>
+        }
+      </section>
+    </div>
+  }
+
+  @if (toast) { <div class="preview-notice" role="status"><div><b>Design preview</b><p>{{ toast }}</p></div><button type="button" class="icon-button" aria-label="Dismiss preview note" (click)="toast = ''"><svg class="ex-icon"><use href="#ex-close"/></svg></button></div> }
+</div>
+
+<ng-template #studioHero>
+          @if (heroMotionAllowed()) {
+            <video #heroVideo class="hero-media" src="/exodus-preview/home-hero.mp4" poster="/exodus-preview/home-hero-poster.jpg"
+              autoplay muted [muted]="true" loop playsinline preload="auto" aria-hidden="true"
+              (playing)="heroVideoPlaying.set(true)" (pause)="heroVideoPlaying.set(false)" (error)="heroVideoPlaying.set(false)"></video>
+            <button type="button" class="hero-playback" data-exodus-action="hero-video" [attr.aria-label]="heroVideoPlaying() ? 'Pause banner video' : 'Play banner video'"
+              (click)="toggleHeroVideo(heroVideo)">
+              <svg class="ex-icon" aria-hidden="true">
+                @if (heroVideoPlaying()) { <path d="M9 5v14m6-14v14"/> }
+                @else { <path d="m9 5 11 7-11 7z"/> }
+              </svg>
+            </button>
+          } @else {
+            <img class="hero-media" src="/exodus-preview/home-hero-poster.jpg" alt="" fetchpriority="high">
+          }
+</ng-template>
+<ng-template #studioHeader>
+    <div class="shipping-offer" role="region" aria-label="Shipping offer">
+      <div class="shipping-offer-inner">
+        <span class="shipping-offer-title"><strong>Free shipping</strong> on orders $99+</span>
+        <span class="shipping-offer-detail">Lower 48 states. Motobilt and truck freight items ship at their own rates.</span>
+      </div>
+    </div>
+    <header class="site-header">
+      <div class="content-width header-content">
+        <a class="brand-link" [href]="homeUrl" (click)="followHomeLink($event)">
+          <img src="/exodus-logo.png" alt="Exodus 4x4 home" width="500" height="150">
+        </a>
+        <nav class="primary-nav" id="exodus-primary-nav" [class.is-open]="menuOpen" aria-label="Main navigation">
+          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="services" [class.current]="screen === 'services'" (click)="menuOpen = false">Services</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'builds' }" [class.current]="screen === 'builds'" [attr.aria-current]="screen === 'builds' ? 'page' : null" (click)="menuOpen = false">Builds</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="videos" (click)="menuOpen = false">Videos</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="reviews" (click)="menuOpen = false">Reviews</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'shop' }" [class.current]="screen === 'shop' || screen === 'product'" [attr.aria-current]="screen === 'shop' ? 'page' : null" (click)="menuOpen = false; category.set('All parts')">Shop</a>
+          <a [routerLink]="[]" [queryParams]="{ screen: 'home' }" fragment="contact-us-here" (click)="menuOpen = false">Contact</a>
+        </nav>
+        <div class="header-actions">
+          <a class="header-phone" href="tel:+18306290057">(830) 629-0057</a>
+          @if (!connected || checkoutEnabled) {
+            <button type="button" class="cart-trigger" data-exodus-action="cart" [attr.aria-label]="'Open cart, ' + cartCount + ' items'" (click)="cartOpen = true">
+              Cart @if (cartCount) { <span>{{ cartCount }}</span> }
+            </button>
+          }
+          <button type="button" class="icon-button search-trigger" data-exodus-action="shop" aria-label="Search parts" (click)="shop()"><svg class="ex-icon"><use href="#ex-search"/></svg></button>
+          <button type="button" class="red-button header-quote" data-exodus-action="contact" (click)="openQuote()">Contact Us Now</button>
+          <button type="button" class="icon-button mobile-menu" data-exodus-action="menu" aria-label="Toggle navigation" aria-controls="exodus-primary-nav" [attr.aria-expanded]="menuOpen" (click)="menuOpen = !menuOpen"><svg class="ex-icon"><use [attr.href]="menuOpen ? '#ex-close' : '#ex-menu'"/></svg></button>
+        </div>
+      </div>
+    </header>
+</ng-template>
+<ng-template #studioFooter>
+    <footer class="site-footer">
+      <div class="content-width footer-content">
+        <div><img src="/exodus-logo.png" alt="Exodus 4x4" width="500" height="150"><p>5635 North I-35<br>New Braunfels, TX 78130</p><a href="tel:8306290057">(830) 629-0057</a></div>
+        <div><h2>Get to know us</h2><button type="button" data-exodus-action="builds" (click)="show('builds')">Build gallery</button><button type="button" data-exodus-action="services" (click)="show('services')">Shop services</button><a href="https://exodus4x4.com/employee-of-the-month" target="_blank" rel="noopener noreferrer">Employee of the Month</a></div>
+        <div><h2>Parts &amp; quotes</h2><button type="button" data-exodus-action="shop" (click)="shop()">Shop parts</button><button type="button" data-exodus-action="contact" (click)="openQuote()">Request a quote</button><button type="button" data-exodus-action="contact" data-exodus-context="Order or product support" (click)="openQuote('Order or product support')">Contact the shop</button></div>
+      </div>
+    </footer>
+</ng-template>
+<ng-template #studioVehicle>
+        <section class="vehicle-section" data-exodus-slot="vehicle">
+          <div class="content-width vehicle-section-inner">
+            <div class="finder-intro">
+              <svg class="ex-icon" aria-hidden="true"><use href="#ex-car"/></svg>
+              <h2>Shop by vehicle</h2>
+            </div>
+            <ng-container *ngTemplateOutlet="vehiclePicker"></ng-container>
+          </div>
+        </section>
+</ng-template>
+<ng-template #studioVideos><app-exodus-videos data-exodus-slot="videos" /></ng-template>
+<ng-template #studioSocial><app-exodus-social data-exodus-slot="social" /></ng-template>
+<ng-template #studioShop>
         <section class="vehicle-section shop-vehicle-section" aria-labelledby="shop-vehicle-title">
           <div class="content-width vehicle-section-inner">
             <div class="finder-intro">
@@ -452,7 +550,7 @@
                       } @else if (connected && !products.length) {
                         <h2>Ask us what fits</h2>
                         <p>The shop can help you find parts for your vehicle.</p>
-                        <button type="button" class="dark-button" (click)="openQuote('Parts fitment')">Request a quote</button>
+                        <button type="button" class="dark-button" data-exodus-action="contact" data-exodus-context="Parts fitment" (click)="openQuote('Parts fitment')">Request a quote</button>
                       } @else {
                         <h2>No parts match these filters</h2>
                         <p>Clear the filters or choose a different vehicle.</p>
@@ -465,12 +563,21 @@
             </div>
           </section>
         </div>
-      }
-
-      @if (screen === 'product') {
+</ng-template>
+<ng-template #studioProduct>
+        <div class="garage-bar">
+          <div class="content-width garage-content">
+            <svg class="ex-icon" aria-hidden="true"><use href="#ex-car"/></svg>
+            <div class="vehicle-status"><span>Your vehicle</span><strong>{{ vehicleLabel }}</strong></div>
+            <button type="button" class="text-button" (click)="vehicleOpen = true">{{ vehicle ? 'Change vehicle' : 'Choose vehicle' }}</button>
+            @if (vehicle) {
+              <button type="button" class="icon-button clear-vehicle" aria-label="Clear selected vehicle" (click)="clearVehicle()"><svg class="ex-icon" aria-hidden="true"><use href="#ex-close"/></svg></button>
+            }
+          </div>
+        </div>
         @if (product; as product) {
         <div class="content-width">
-          <nav class="breadcrumbs" aria-label="Breadcrumb"><button type="button" (click)="shop()">Shop parts</button><span>/</span><button type="button" (click)="shop(product.category)">{{ product.category }}</button></nav>
+          <nav class="breadcrumbs" aria-label="Breadcrumb"><button type="button" data-exodus-action="shop" (click)="shop()">Shop parts</button><span>/</span><button type="button" (click)="shop(product.category)">{{ product.category }}</button></nav>
           <section class="product-detail">
             <div class="product-gallery">
               <figure class="detail-art">
@@ -551,74 +658,7 @@
             }
           </section>
         }
-      }
-    </main>
-
-    <footer class="site-footer">
-      <div class="content-width footer-content">
-        <div><img src="/exodus-logo.png" alt="Exodus 4x4" width="500" height="150"><p>5635 North I-35<br>New Braunfels, TX 78130</p><a href="tel:8306290057">(830) 629-0057</a></div>
-        <div><h2>Get to know us</h2><button type="button" (click)="show('builds')">Build gallery</button><button type="button" (click)="show('services')">Shop services</button><a href="https://exodus4x4.com/employee-of-the-month" target="_blank" rel="noopener noreferrer">Employee of the Month</a></div>
-        <div><h2>Parts &amp; quotes</h2><button type="button" (click)="shop()">Shop parts</button><button type="button" (click)="openQuote()">Request a quote</button><button type="button" (click)="openQuote('Order or product support')">Contact the shop</button></div>
-      </div>
-    </footer>
-  } @else {
-    <div class="operations-shell"><aside class="operations-nav"><div class="pathflow-wordmark">pathflow<span>EXODUS 4X4</span></div><p>SHOP WORKSPACE</p><span class="existing-module">Dashboard</span><span class="existing-module">Jobs & customers</span><span class="existing-module">Parts & inventory</span><span class="existing-module">Purchase orders</span><div class="ops-nav-group"><b><svg class="ex-icon"><use href="#ex-globe"/></svg> Website & store</b>@for (item of ['Overview', 'Website', 'Connections', 'Orders']; track item) { <button type="button" [class.active]="operationsTab === item" (click)="operationsTab = item">{{ item }}</button> }</div><div class="ops-sidebar-note"><svg class="ex-icon"><use href="#ex-link"/></svg><p>One catalog.<br>One customer record.<br>One shop workflow.</p></div></aside><main class="operations-main"><header><span>Exodus 4x4 <span>/</span> Website & store <span>/</span> {{ operationsTab }}</span><span class="draft-badge">Internal layout concept</span></header><div class="ops-heading"><div><p class="eyebrow">YOUR BUSINESS, CONNECTED</p><h1>{{ operationsTab === 'Overview' ? 'The next chapter starts here.' : operationsTab === 'Website' ? 'Your website. In your hands.' : operationsTab === 'Connections' ? 'Connect the pieces.' : 'From checkout to the trail.' }}</h1><p>{{ operationsTab === 'Overview' ? 'Bring your website, parts and customers into the shop workspace you already use.' : operationsTab === 'Website' ? 'Manage content and the native lead form from the same place.' : operationsTab === 'Connections' ? 'A clear home for supplier data, fitment, payments and fulfillment.' : 'Every order stays linked to its parts, payments, purchase orders and jobs.' }}</p></div><button type="button" class="dark-button" (click)="show('home')">Preview website</button></div>
-          @if (operationsTab === 'Overview') { <div class="ops-metrics"><div><span>Website</span><b>Draft</b><small>Design for review</small></div><div><span>Catalog</span><b>6 samples</b><small>Ready for layout review</small></div><div><span>Checkout</span><b>Disabled</b><small>Gateway integration next</small></div><div><span>Supplier ordering</span><b>Planned</b><small>After connections are verified</small></div></div><div class="ops-two-column"><section class="ops-panel"><div class="ops-panel-heading"><h2>Build your connected storefront</h2><span class="draft-badge">Proposed rollout</span></div>@for (phase of ['Website & native leads', 'Catalog, stock & vehicle fitment', 'Checkout & customer orders', 'Supplier ordering & tracking']; track phase; let i = $index) { <div class="roadmap-row"><span [class.current]="i === 0">{{ i + 1 }}</span><div><h3>{{ phase }}</h3><p>{{ i === 0 ? 'Approve the layout, then connect website editing and lead intake.' : i === 1 ? 'Import approved products and validate stock and applications.' : i === 2 ? 'Reuse the shop gateway and link purchased parts to jobs.' : 'Release reviewed POs and keep customers informed.' }}</p></div><span class="roadmap-status">{{ i === 0 ? 'In design' : 'Planned' }}</span></div> }</section><section class="ops-panel"><h2>One place to manage it</h2><div class="linked-record"><svg class="ex-icon"><use href="#ex-car"/></svg><div><b>Customers & vehicles</b><p>Use the customer record already in your shop.</p></div></div><div class="linked-record"><svg class="ex-icon"><use href="#ex-box"/></svg><div><b>Catalog & inventory</b><p>Share parts, availability and reservations with jobs.</p></div></div><div class="linked-record"><svg class="ex-icon"><use href="#ex-tool"/></svg><div><b>Installation & purchasing</b><p>Carry the order into a quote, job and supplier PO.</p></div></div><button type="button" class="text-button" (click)="operationsTab = 'Connections'">Explore connection layout <span class="mini-plus">+</span></button></section></div> }
-          @if (operationsTab === 'Website') { <div class="ops-two-column"><section class="ops-panel"><div class="ops-panel-heading"><h2>Native quote form</h2><span class="draft-badge">Session draft</span></div><p>One form definition for your website and any optional embeds.</p><label class="ops-field">Submit button label<input [(ngModel)]="leadButtonLabel" maxlength="60"></label><label class="ops-field">Confirmation message<textarea [(ngModel)]="leadSuccessCopy" rows="3" maxlength="240"></textarea></label><label class="check-row"><input type="checkbox" [(ngModel)]="includeBudget">Include optional budget field</label><div class="ops-form-actions"><button type="button" class="dark-button" (click)="openQuote()">Preview native form</button><button type="button" class="text-button" (click)="previewNotice('Draft kept in this preview session. Server-backed saving and publication are planned for D1.')">Keep session draft</button></div><p class="ops-note">Local concept: changes stay in memory and reset when this page reloads.</p></section><section class="ops-panel"><h2>Pages & sections</h2>@for (page of ['Home', 'Services', 'Our builds', 'HEMI swaps', 'Regears', 'Shop', 'Contact']; track page) { <div class="content-row"><b>{{ page }}</b><span>Draft template</span></div> }<div class="ops-callout">Planned: edit sections, preview on mobile, publish a revision and roll back without a code deployment.</div></section></div> }
-          @if (operationsTab === 'Connections') { <section class="ops-panel"><div class="ops-panel-heading"><h2>Your connections</h2><span class="draft-badge">No live connections in preview</span></div><div class="connection-row connection-head"><span>CONNECTION</span><span>CAPABILITIES</span><span>READINESS</span><span></span></div>@for (connection of [{ name: 'Supplier data', capabilities: 'Catalog · price · stock', phase: 'D2' }, { name: 'Vehicle fitment', capabilities: 'Applications · qualifiers', phase: 'D2' }, { name: 'Shop payment gateway', capabilities: 'Reuse PayLynx configuration', phase: 'D3' }, { name: 'Shipping & tracking', capabilities: 'Rates · parcels · status', phase: 'D3–D4' }, { name: 'Supplier purchasing', capabilities: 'Submit · acknowledge · cancel', phase: 'D4' }, { name: 'Email & marketing', capabilities: 'Receipts · tracking · consent', phase: 'D3–D5' }]; track connection.name) { <div class="connection-row"><b>{{ connection.name }}</b><span>{{ connection.capabilities }}</span><span class="connection-state">Planned · {{ connection.phase }}</span><button type="button" class="text-button" (click)="previewNotice(connection.name + ': setup, saved secret references, test connection, schedules, mappings and incident history are planned. No provider is called in this preview.')">View plan</button></div> }</section><div class="ops-callout">Production will show last verified stock updates, capabilities, failed imports and affected orders. A successful connection test will not mark stale stock sellable.</div> }
-          @if (operationsTab === 'Orders') { <section class="ops-panel order-plan"><span class="draft-badge">Proposed order workspace</span><h2>One order. Every detail connected.</h2><p>Keep review, payment and fulfillment states separate so your team always knows what needs to happen next.</p><div class="order-state-grid"><div><span>Order review</span><b>Awaiting review</b></div><div><span>Payment</span><b>Sandbox / disabled</b></div><div><span>Fulfillment</span><b>Awaiting allocation</b></div></div><div class="order-plan-line"><img src="/exodus-preview/shop-lift.webp" alt="TeraFlex suspension kit"><div><b>TeraFlex 2.5-inch lift kit</b><p>Sample vehicle · exact configuration · order line</p><span>Links to inventory item, installation job and purchase-order line</span></div><span class="draft-badge">Illustrative record</span></div><div class="ops-two-column"><div><h3>Customer sees</h3><p>Order confirmation, receipts, shipment details, tracking, pickup and installation updates.</p></div><div><h3>Your team sees</h3><p>Stock freshness, fitment evidence, costs, review tasks, supplier acknowledgement and recovery history.</p></div></div></section> }
-          <p class="ops-note">Internal design sample. Existing shop modules are shown for context. No customer, inventory, payment or supplier records are changed.</p>
-      </main></div>
-  }
-
-  @if (vehicleOpen) { <div class="modal-backdrop" (click)="vehicleOpen = false"><section class="vehicle-dialog" role="dialog" aria-modal="true" aria-labelledby="vehicle-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()"><button type="button" class="dialog-close icon-button" aria-label="Close vehicle selector" (click)="vehicleOpen = false"><svg class="ex-icon"><use href="#ex-close"/></svg></button><h2 id="vehicle-title">Choose your vehicle</h2>@if (!connected) { <p>Choose a sample vehicle to explore this layout.</p> }<ng-container *ngTemplateOutlet="vehiclePicker"></ng-container>@if (!connected) { <small>Demonstration applications only. Production fitment will use verified data and vehicle qualifiers.</small> }</section></div> }
-
-  @if (cartOpen) { <div class="modal-backdrop drawer-backdrop" (click)="cartOpen = false"><section class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()"><header><div><h2 id="cart-title">Cart <span>({{ cartCount }})</span></h2></div><button type="button" class="icon-button" aria-label="Close cart" (click)="cartOpen = false"><svg class="ex-icon"><use href="#ex-close"/></svg></button></header><div class="cart-lines">@for (line of cart; track line.key) { <article class="cart-line">@if (line.product.photo) { <img [src]="imageUrl(line.product.photo)" [alt]="line.product.name"> }<div><b>{{ line.product.name }}</b><p>@if (line.option) { {{ line.option }} · }@if (line.vehicle) { {{ line.vehicle.year }} {{ line.vehicle.make }} {{ line.vehicle.model }} }@if (!connected) { @if (line.vehicle) { · } {{ line.delivery === 'pickup' ? 'Shop pickup' : 'Ship to me' }} }</p><strong>{{ line.price / 100 | currency }} <small>/ {{ line.product.unit }}</small></strong><div class="cart-line-actions"><div class="quantity-stepper"><button type="button" [attr.aria-label]="'Decrease quantity of ' + line.product.name" [disabled]="line.qty <= 1" (click)="changeQuantity(line, -1)">−</button><span>{{ line.qty }}</span><button type="button" [attr.aria-label]="'Increase quantity of ' + line.product.name" [disabled]="line.qty >= 10" (click)="changeQuantity(line, 1)">+</button></div><button type="button" class="text-button" (click)="removeLine(line.key)">Remove</button></div></div></article> } @empty { <div class="empty-cart"><svg class="ex-icon"><use href="#ex-cart"/></svg><h3>Your cart is empty.</h3><p>{{ connected ? "Choose a part to start shopping." : "Choose a part to preview the cart." }}</p><button type="button" class="gold-button" (click)="shop()">Explore parts</button></div> }</div><footer><div class="cart-subtotal"><span>{{ connected ? 'Subtotal' : 'Sample subtotal' }}</span><b>{{ subtotal / 100 | currency }}</b></div>@if (connected) { @if (cartCount) { <p>Choose delivery at checkout</p><a class="dark-button" routerLink="/exodus/checkout">Go to checkout</a> } } @else { <p>Shipping and tax will be calculated at checkout.</p><button type="button" class="dark-button checkout-disabled" disabled>Checkout · coming after integration</button><p class="cart-boundary">Sample cart · Live checkout is disabled.</p><button type="button" class="text-button" (click)="openQuote('Install the parts in my sample cart')">Request installation</button> }</footer></section></div> }
-
-  @if (quoteOpen) {
-    <div class="modal-backdrop" (click)="closeQuote()">
-      <section class="quote-dialog" role="dialog" aria-modal="true" aria-labelledby="quote-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()">
-        <button type="button" class="dialog-close icon-button" aria-label="Close contact form" [disabled]="quoteSaving" (click)="closeQuote()"><svg class="ex-icon"><use href="#ex-close"/></svg></button>
-        @if (!quoteComplete) {
-          <h2 id="quote-title">Contact Us</h2>
-          <p class="quote-intro">Tell us how we can help.</p>
-          @if (quoteContext) { <p class="quote-context">{{ quoteContext }}</p> }
-          <form ngNativeValidate #quoteForm="ngForm" (ngSubmit)="quoteForm.valid && submitQuote(quoteForm.value)">
-            <div class="quote-fields">
-              <label>Your name<input name="name" ngModel autocomplete="name" required maxlength="120" placeholder="First and last name"></label>
-              <label>Email address<input name="email" ngModel type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com"></label>
-              <label>Phone <span>(optional)</span><input name="phone" ngModel type="tel" autocomplete="tel" maxlength="45" placeholder="(555) 555-0123"></label>
-              <label>VIN <span>(required)</span><input name="vin" ngModel required maxlength="17" pattern="[A-HJ-NPR-Za-hj-npr-z0-9]{17}"
-                placeholder="17-character VIN" autocapitalize="characters" spellcheck="false" title="Use 17 characters without I, O, or Q."></label>
-            </div>
-            @if (includeBudget && quoteContext && !quoteProductId) {
-              <label>Build budget <span>(optional)</span><select name="budget" ngModel><option value="">Let's talk through it</option><option>Under $2,500</option><option>$2,500–$10,000</option><option>$10,000+</option></select></label>
-            }
-            <label>Message<textarea name="message" ngModel required maxlength="2000" rows="3" placeholder="How can we help?"></textarea></label>
-            @if (connected) {
-              <div hidden><label>Leave this blank<input name="website" ngModel tabindex="-1" autocomplete="off"></label></div>
-            } @else {
-              <label class="consent-row"><input type="checkbox" name="marketing" ngModel><span>I'd also like occasional Exodus news and offers. <small>Optional. You can unsubscribe any time.</small></span></label>
-            }
-            @if (quoteError) { <p class="vehicle-error" role="alert">{{ quoteError }}</p> }
-            <button type="submit" class="gold-button" [disabled]="quoteSaving">{{ quoteSaving ? 'Sending…' : quoteContext && leadButtonLabel ? leadButtonLabel : 'Send message' }}</button>
-            @if (!connected) { <p class="form-boundary">Form preview · Use sample details to try it.</p> }
-          </form>
-        } @else {
-          <div class="quote-success" role="status">
-            <svg class="ex-icon"><use href="#ex-check"/></svg>
-            <h2 id="quote-title">{{ connected ? 'Message received' : 'Contact form preview' }}</h2>
-            <p>{{ leadSuccessCopy }}</p>
-            @if (!connected) { <div class="ops-callout">Preview only: no inquiry was sent. In the connected version this will create a lead in Pathflow, with your vehicle and build context.</div> }
-            <button type="button" class="dark-button" (click)="closeQuote()">{{ connected ? 'Continue browsing' : 'Back to the design' }}</button>
-          </div>
-        }
-      </section>
-    </div>
-  }
-
-  @if (toast) { <div class="preview-notice" role="status"><div><b>Design preview</b><p>{{ toast }}</p></div><button type="button" class="icon-button" aria-label="Dismiss preview note" (click)="toast = ''"><svg class="ex-icon"><use href="#ex-close"/></svg></button></div> }
-</div>
+</ng-template>
 
 <ng-template #vehiclePicker>
 @if (connected && !years.length) {
@@ -629,3 +669,4 @@
   }
 } @else { <div class="vehicle-picker"><label><span>Year</span><select aria-label="Vehicle year" [(ngModel)]="draftVehicle.year" (ngModelChange)="changeYear()"><option value="">Select year</option>@for (year of years; track year) { <option [value]="year">{{ year }}</option> }</select></label><label><span>Make</span><select aria-label="Vehicle make" [(ngModel)]="draftVehicle.make" [disabled]="!draftVehicle.year" (ngModelChange)="changeMake()"><option value="">Select make</option>@for (make of makes; track make) { <option [value]="make">{{ make }}</option> }</select></label><label><span>Model</span><select aria-label="Vehicle model" [(ngModel)]="draftVehicle.model" [disabled]="!draftVehicle.make"><option value="">Select model</option>@for (model of models; track model) { <option [value]="model">{{ model }}</option> }</select></label><button type="button" class="dark-button" (click)="applyVehicle()">Find my parts</button>@if (vehicleError) { <p class="vehicle-error" role="alert">{{ vehicleError }}</p> }</div> }
 </ng-template>
+}

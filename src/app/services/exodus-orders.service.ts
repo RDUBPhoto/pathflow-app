@@ -6,7 +6,13 @@ import { AuthService } from '../auth/auth.service';
 import { TenantContextService } from './tenant-context.service';
 
 const endpoint = '/api/exodus-storefront/admin';
-type StorefrontSummary = { unreadCount: number; ownerPreviewUrl?: string; editorPreviewAvailable?: boolean };
+type StorefrontSummary = {
+  unreadCount: number;
+  websiteUrl?: string;
+  websiteEnabled?: boolean;
+  ownerPreviewUrl?: string;
+  editorPreviewAvailable?: boolean;
+};
 
 export type StorefrontOrder = {
   id: string;
@@ -77,8 +83,12 @@ export class ExodusOrdersService {
   ), { initialValue: null });
   readonly available = computed(() => this.summary() !== null);
   readonly unreadCount = computed(() => this.summary()?.unreadCount ?? 0);
+  readonly websiteUrl = computed(() => this.summary()?.websiteUrl ?? '/exodus');
+  readonly websiteEnabled = computed(() => this.summary()?.websiteEnabled !== false);
   readonly ownerPreviewUrl = computed(() => this.summary()?.ownerPreviewUrl ?? '');
   readonly editorPreviewAvailable = computed(() => this.summary()?.editorPreviewAvailable === true);
+
+  refreshSummary(): void { this.refresh.next(); }
 
   openEditorPreview(): Promise<{ url: string }> {
     return firstValueFrom(this.http.post<{ url: string }>(endpoint, { action: 'open-editor-preview' }));
@@ -94,7 +104,7 @@ export class ExodusOrdersService {
 
   async markRead(id: string): Promise<void> {
     await firstValueFrom(this.http.post(endpoint, { action: 'mark-order-read', id }));
-    this.refresh.next();
+    this.refreshSummary();
   }
 
   updateTestOrder(id: string, action: 'release-test-stock' | 'record-test-receipt'): Promise<unknown> {

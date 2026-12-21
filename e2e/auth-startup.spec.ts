@@ -91,3 +91,73 @@ test('long workspace pages scroll with the mouse and keyboard', async ({ page })
   await page.keyboard.press('End');
   await expect(lastOrder).toBeInViewport();
 });
+
+test('website settings keep email bookmarks working and send edits only to the configured preview', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'website-admin@example.test', displayName: 'Website Admin'
+    }));
+  });
+  const websiteUrl = 'https://app.example.test/exodus';
+  const ownerPreviewUrl = 'https://preview.example.test/exodus';
+  await page.route('**/api/exodus-storefront/admin?section=order-count', route => route.fulfill({
+    json: { unreadCount: 0, websiteUrl, ownerPreviewUrl, websiteEnabled: true, editorPreviewAvailable: true }
+  }));
+  await page.route('**/api/exodus-storefront/admin?section=website-settings', route => route.fulfill({
+    json: { website: { websiteUrl, enabled: true, domain: '', activeDomain: '', checks: {} } }
+  }));
+  await page.goto('/website-store/email-domain');
+  await expect(page).toHaveURL(/\/website-store\/settings$/);
+  await expect(page.getByRole('heading', { name: 'Customer email sender' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Pathflow storefront' })).toBeChecked();
+  await expect(page.getByRole('link', { name: 'View live site' })).toHaveAttribute('href', 'https://exodus4x4.com/');
+  await expect(page.getByRole('link', { name: 'View preview' })).toHaveAttribute('href', ownerPreviewUrl);
+  await expect(page.getByRole('link', { name: 'Site editor' })).toHaveAttribute('href', '/website-store/owner-preview-editor');
+  await page.route('**/api/exodus-storefront/admin?section=design', route => route.fulfill({
+    json: { editorPreviewAvailable: true }
+  }));
+  await page.route('**/api/exodus-storefront/admin', route => route.fulfill({ status: 403, json: {} }));
+  await page.goto('/website-store/editor');
+  await expect(page).toHaveURL(/\/website-store\/owner-preview-editor$/);
+  await expect(page.getByRole('button', { name: 'Publish website' })).toHaveCount(0);
+});
+
+test('local preview loads the shared header and saves a draft without a third-party script download', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pathflow.dev.auth.user', JSON.stringify({
+      role: 'admin', email: 'preview@example.test', displayName: 'Preview Admin'
+    }));
+  });
+  const actions: string[] = [];
+  await page.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.hostname !== 'localhost') return route.abort();
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    if (url.pathname === '/api/exodus-storefront/admin') {
+      if (request.method() === 'POST') {
+        actions.push(request.postDataJSON().action);
+        return route.fulfill({ json: { revision: 'saved', published: '', previous: '' } });
+      }
+      return route.fulfill({ json: url.searchParams.get('section') === 'design'
+        ? { draft: null, revision: '', published: '', previous: '', licenseKey: '' }
+        : { unreadCount: 0, websiteEnabled: true, editorPreviewAvailable: false } });
+    }
+    if (url.pathname === '/api/exodus-storefront') {
+      return route.fulfill({ json: { form: { buttonLabel: 'Contact us' }, products: [], posts: [], feed: [] } });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+
+  await page.goto('/website-store/editor');
+  const header = page.getByRole('button', { name: 'Edit header', exact: true });
+  await expect(header).toBeEnabled({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Publish to preview' })).toBeEnabled();
+  const canvas = page.frameLocator('.editor-canvas iframe.gjs-frame').first();
+  await expect(canvas.locator('[data-exodus-editor-header] .site-header')).toBeVisible();
+  await header.click();
+  await expect(canvas.locator('.site-header')).toBeVisible();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Draft saved.', { exact: true })).toBeVisible();
+  expect(actions).toEqual(['save-design']);
+});

@@ -3,6 +3,16 @@ export type Vehicle = { year: string; make: string; model: string };
 export type FitmentApplication = { from: number; through: number; make: string; model: string };
 
 export type StorefrontForm = { buttonLabel: string; confirmation: string; includeBudget: boolean };
+export type WebsiteSettings = {
+  enabled: boolean;
+  domain: string;
+  activeDomain: string;
+  temporaryUrl: string;
+  websiteUrl: string;
+  hostingTarget: string;
+  ownershipRecord: { name: string; value: string } | null;
+  checks: { ownership: boolean; routing: boolean; https: boolean; checkedAt: string };
+};
 export type StorefrontSale = { price: number; startsOn: string; endsOn: string };
 export const productFilterAttributes = [
   { key: 'liftHeight', label: 'Lift height', example: '2.5 in' },

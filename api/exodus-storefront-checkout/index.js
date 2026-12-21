@@ -10,8 +10,9 @@ const {
 } = require("../_shared/exodus-stock");
 const {
   InvalidInput, configuration, errorResponse, field, findEntity, fitmentYear, inventoryId,
-  isJsonRequestFrom, json, readPublishedListing, requestBody
+  json, readPublishedListing, requestBody
 } = require("../_shared/exodus-storefront");
+const { readWebsiteSettings, isWebsiteRequest, websiteDisabled } = require("../_shared/exodus-website-settings");
 
 const ORDERS_TABLE = "exodusorders";
 const MAX_QUANTITY = 10;
@@ -220,18 +221,23 @@ module.exports = async function (context, req) {
     return;
   }
   try {
+    const website = await readWebsiteSettings(site);
     if (req.method === "GET") {
-      const config = await testGateway(site.tenantId);
+      const config = website.enabled === false ? null : await testGateway(site.tenantId);
       context.res = json(200, config ? { enabled: true, tokenizationKey: config.tokenizationKey } : { enabled: false });
       return;
     }
-    if (!isJsonRequestFrom(req, site.origin)) {
+    if (!isWebsiteRequest(req, site, website)) {
       context.res = json(403, { error: "Open checkout on the Exodus website." });
       return;
     }
 
     const body = requestBody(req);
     if (!["pay", "status", "price"].includes(body.action)) throw new InvalidInput("Choose a checkout action.");
+    if (website.enabled === false && body.action !== "status") {
+      context.res = json(503, websiteDisabled);
+      return;
+    }
     const orders = await getTableClient(ORDERS_TABLE);
     if (body.action === "price") {
       if (!await testGateway(site.tenantId)) {

@@ -2,6 +2,12 @@
 
 The application uses Angular 22.2 with the Angular application build package.
 
+## Exodus website preview
+
+In Website & Store, the local site editor uses development storage. When Pathflow issues access to the separate owner preview, the editor saves and publishes there. Website settings can stage a domain without changing external DNS. The existing Squarespace site and its lead widget remain independent.
+
+See the [website requirements](docs/EXODUS_WEBSITE_COMMERCE_PRD.md) and [design review](docs/EXODUS_WEBSITE_DESIGN_REVIEW.md).
+
 ## Node.js version
 
 Local development, release tests, and the hosted API use Node 22.

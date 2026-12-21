@@ -1,0 +1,76 @@
+{
+  "source": "https://exodus4x4.com/",
+  "assets": {
+    "build-green": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/05c86faf-c0d4-4e5f-813f-fecbc9d3741a/shopglad+1.jpg",
+    "build-red": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/5e8d4d5a-b872-4b6e-9099-021b4cf76556/redglad+1.jpg",
+    "build-black": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/5521876f-12ea-4773-8420-9c9560459e0e/black+Jeep+1.jpg",
+    "build-trail": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/1b863171-6835-4e28-8351-b3bd997ffa2a/bad+jeep+1.jpg",
+    "build-sand": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/ecc08683-7ccf-4091-b69a-ae1527b538a6/tanglad+1.jpg",
+    "workshop.jpg": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/425a063d-c8f1-4e6e-9839-176f8b12539b/install.jpeg",
+    "engine.jpg": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/4fb32cf9-da0e-4fc2-9cfe-624fde25de13/engine+shot.jpg",
+    "hemi.jpg": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/6abfaa5d-67f1-41ff-a88b-f22ea07ec96a/hemi+swap+yellow.jpg",
+    "suspension.jpg": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/e78d21cc-7272-4a2f-be7a-cc67c880fb42/suspension.jpg",
+    "home-hero.mp4": "https://lc3bjj66xndv014g-83886669894.shopifypreview.com/cdn/shop/videos/c/vp/28af55e26c9f49b3a4e6ff8141949d11/28af55e26c9f49b3a4e6ff8141949d11.HD-1080p-7.2Mbps-104041235.mp4?v=0",
+    "home-hero-poster.jpg": "https://lc3bjj66xndv014g-83886669894.shopifypreview.com/cdn/shop/files/preview_images/28af55e26c9f49b3a4e6ff8141949d11.thumbnail.0000000000_2400x.jpg?v=1796495372"
+  },
+  "purpose": "Local layout review. Exodus photos and existing gold logo; no live catalog claims.",
+  "localAssets": {
+    "build-sand.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "build-red.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "hemi.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "build-black.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "engine.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "suspension.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "build-green.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "build-trail.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "workshop.webp": "Optimized copy of the Exodus website photo listed in assets",
+    "home-hero.mp4": "720p muted rendition of the full banner video from the owner's Shopify preview",
+    "home-hero-poster.jpg": "Banner poster from the owner's Shopify preview"
+  },
+  "logo": {
+    "local": "/exodus-logo.png",
+    "source": "Existing application branding asset, also present on https://exodus4x4.com/"
+  },
+  "redesignImages": {
+    "shop-lift.webp": {
+      "page": "https://teraflex.com/jl-4dr-2-5-coil-spring-base-lift-kit-no-shocks.html",
+      "image": "https://teraflex.com/media/catalog/product/cache/4563abea0ff4502b5ab582c7b11a2946/1/3/1354200-v1-20191209-web_25.jpg"
+    },
+    "shop-wheel.webp": {
+      "page": "https://www.methodracewheels.com/products/305-nv-bronze?variant=67746391523697",
+      "image": "https://www.methodracewheels.com/cdn/shop/files/MR305_NV_wheel_6lug_18x9-1605-964-00-1000_S-Bronze-Edit-np_1024x1024.png?v=1747348035"
+    },
+    "shop-tire.webp": {
+      "page": "https://www.nittotire.com/light-truck-tires/ridge-grappler-light-truck-tire/",
+      "image": "https://www.nittotire.com/media/samlnhu2/ridge_grappler_06.png"
+    },
+    "shop-bumper.webp": {
+      "page": "https://motobilt.com/products/crusher-series-hd-front-bumper-w-tube-bull-bar-for-jeep-jl-jt",
+      "image": "https://motobilt.com/cdn/shop/products/MB1200-1209-B-view-1.jpg?v=1669127708&width=1200"
+    },
+    "shop-winch.webp": {
+      "page": "https://www.warn.com/products/vr-evo-10-s-winch-103253",
+      "image": "https://www.warn.com/cdn/shop/files/103253_warn_vr-evo-10-s_main.webp?v=1776364537"
+    },
+    "shop-gears.webp": {
+      "page": "https://www.yukongear.com/products/ygk068",
+      "image": "https://www.yukongear.com/cdn/shop/files/a7fdfa91829737bf47726d302038adbb.jpg?v=1765561384"
+    },
+    "jeep-trail.webp": {
+      "page": "https://exodus4x4.com/jeep-regear",
+      "image": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/50882735-0c90-4208-97e8-15c8fe2ea30d/custom+builds.png?format=1500w"
+    },
+    "shop-tires-installed.webp": {
+      "page": "https://exodus4x4.com/",
+      "image": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/94b3970e-b7a9-42f3-8562-1b59bee95609/tire.jpg?format=1000w"
+    },
+    "shop-axle-installed.webp": {
+      "page": "https://exodus4x4.com/",
+      "image": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/751f0b36-d4da-490c-862d-fea693bf4402/axle.jpg?format=1000w"
+    },
+    "shop-fabrication.webp": {
+      "page": "https://exodus4x4.com/",
+      "image": "https://images.squarespace-cdn.com/content/v1/62584a10aff789482a4d3e0e/1f27205b-3165-4485-b9b1-4603367a2375/custom+fab.jpg?format=1000w"
+    }
+  }
+}

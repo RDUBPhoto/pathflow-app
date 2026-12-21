@@ -26,6 +26,10 @@ if (!outputRoot) {
     fail('Static Web Apps must use the same Node 22 runtime as release validation.');
   }
 
+  for (const file of ['style.css', 'core/LICENSE', 'core/dist/grapes.min.js', 'core/dist/css/grapes.min.css']) {
+    if (!fs.existsSync(path.join(outputRoot, 'studio-sdk', file))) fail(`Missing site editor asset: ${file}`);
+  }
+
   const jsFiles = fs.readdirSync(outputRoot).filter(name => name.endsWith('.js'));
   for (const file of jsFiles) {
     const contents = fs.readFileSync(path.join(outputRoot, file), 'utf8');

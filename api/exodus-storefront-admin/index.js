@@ -14,9 +14,15 @@ const {
 } = require("../_shared/exodus-product-photo");
 const { recordSandboxReceipt } = require("../_shared/exodus-receipt");
 const { releaseSandboxReservation } = require("../_shared/exodus-stock");
+const { readWebsiteSettings, websiteSettingsView, websiteUrl, updateWebsiteSettings } = require("../_shared/exodus-website-settings");
+const { MAX_DESIGN_REQUEST_BYTES, readDesignAdmin, saveDesign } = require("../_shared/exodus-site-design");
 const { previewAccessConfiguration, launchPreview } = require("../_shared/exodus-preview-access");
+const previewEditor = require("../_shared/exodus-preview-editor-handler");
 
 module.exports = async function (context, req) {
+  if (req.query?.section === "editor-preview") {
+    return previewEditor(context, req);
+  }
   const site = configuration();
   if (!site || resolveTenantId(req) !== site.tenantId) {
     context.res = json(404, { error: "The Exodus storefront is unavailable in this workspace." });
@@ -41,6 +47,16 @@ module.exports = async function (context, req) {
         context.res = json(200, { form: await readForm(site.tenantId) });
         return;
       }
+      if (section === "website-settings") {
+        context.res = json(200, { website: websiteSettingsView(site, await readWebsiteSettings(site)) });
+        return;
+      }
+      if (section === "design") {
+        context.res = json(200, previewAccessConfiguration("issuer")
+          ? { editorPreviewAvailable: true }
+          : await readDesignAdmin(site.tenantId));
+        return;
+      }
       if (section === "products") {
         context.res = json(200, { listings: await readListings(site.tenantId, false) });
         return;
@@ -62,8 +78,15 @@ module.exports = async function (context, req) {
       }
       if (section === "orders" || section === "order-count") {
         const orders = await readOrders(site.tenantId, staffId);
-        context.res = json(200, section === "orders" ? { orders } : {
+        if (section === "orders") {
+          context.res = json(200, { orders });
+          return;
+        }
+        const website = await readWebsiteSettings(site);
+        context.res = json(200, {
           unreadCount: orders.filter(order => order.isNew).length,
+          websiteUrl: websiteUrl(site, website),
+          websiteEnabled: website.enabled !== false,
           ...(previewAccessConfiguration("issuer") ? { editorPreviewAvailable: true } : {}),
           ...(site.ownerPreviewUrl ? { ownerPreviewUrl: site.ownerPreviewUrl } : {})
         });
@@ -103,7 +126,20 @@ module.exports = async function (context, req) {
     }
 
     const includesPhoto = req.body?.action === "save-listing" && Object.hasOwn(req.body, "photoDataUrl");
+    if (["save-design", "publish-design", "rollback-design"].includes(req.body?.action)) {
+      if (previewAccessConfiguration("issuer")) {
+        context.res = json(403, { error: "Changes must be made in the owner preview editor." });
+        return;
+      }
+      context.res = json(200, await saveDesign(site.tenantId, requestBody(req, MAX_DESIGN_REQUEST_BYTES)));
+      return;
+    }
     const body = requestBody(req, includesPhoto ? MAX_PHOTO_REQUEST_BYTES : undefined);
+    if (["save-website-status", "save-website-domain", "check-website-domain", "activate-website-domain",
+      "use-temporary-website-url"].includes(body.action)) {
+      context.res = json(200, { website: await updateWebsiteSettings(site, body) });
+      return;
+    }
     if (body.action === "save-form") {
       const form = formFields(body);
       const client = await getTableClient("exoduswebsite");

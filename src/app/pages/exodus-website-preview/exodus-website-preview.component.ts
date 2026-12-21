@@ -1,6 +1,6 @@
 import { CommonModule, DOCUMENT, Location } from '@angular/common';
 import { A11yModule } from '@angular/cdk/a11y';
-import { ChangeDetectorRef, Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, HostListener, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -12,6 +12,7 @@ import { storefrontPhotoSrc } from './exodus-product-photo';
 import { ExodusProductCardOverflow } from './exodus-product-card-overflow.directive';
 import { ExodusVideosComponent } from './exodus-videos.component';
 import { ExodusSocialComponent } from './exodus-social.component';
+import { ExodusDesignedPage, type PublishedSite } from './exodus-site-design';
 
 type Screen = 'home' | 'shop' | 'product' | 'services' | 'builds' | 'operations';
 type Product = {
@@ -33,7 +34,7 @@ const storefrontReadTimeoutMs = 15_000;
 @Component({
   selector: 'app-exodus-website-preview',
   standalone: true,
-  imports: [CommonModule, FormsModule, A11yModule, RouterLink, TrailBlock, ExodusProductCardOverflow, ExodusVideosComponent, ExodusSocialComponent],
+  imports: [CommonModule, FormsModule, A11yModule, RouterLink, TrailBlock, ExodusProductCardOverflow, ExodusVideosComponent, ExodusSocialComponent, ExodusDesignedPage],
   templateUrl: './exodus-website-preview.component.html',
   styleUrls: [
     './exodus-website-preview.component.scss',
@@ -54,7 +55,22 @@ export default class ExodusWebsitePreviewComponent {
   readonly heroMotionAllowed = signal(this.reducedMotion?.matches !== true);
   readonly heroVideoPlaying = signal(false);
   readonly connected = this.route.snapshot.data['connectedWebsite'] === true;
+  readonly websiteDisabled = signal(false);
   readonly sharedPreview = this.route.snapshot.data['sharedPreview'] === true;
+  readonly siteDesign = signal<PublishedSite | null>(null);
+  readonly designLoading = signal(false);
+  private readonly studioHero = viewChild<TemplateRef<unknown>>('studioHero');
+  private readonly studioVehicle = viewChild<TemplateRef<unknown>>('studioVehicle');
+  private readonly studioVideos = viewChild<TemplateRef<unknown>>('studioVideos');
+  private readonly studioSocial = viewChild<TemplateRef<unknown>>('studioSocial');
+  private readonly studioShop = viewChild<TemplateRef<unknown>>('studioShop');
+  private readonly studioProduct = viewChild<TemplateRef<unknown>>('studioProduct');
+  readonly studioBlocks = computed(() => ({
+    'hero-media': this.studioHero(), vehicle: this.studioVehicle(), videos: this.studioVideos(), social: this.studioSocial(),
+    shop: this.studioShop(), product: this.studioProduct()
+  }));
+  customPage = '';
+  private designRequest?: AbortController;
   screen: Screen = 'home';
   menuOpen = false;
   cartOpen = false;
@@ -209,16 +225,21 @@ export default class ExodusWebsitePreviewComponent {
     robots.name = 'robots'; robots.content = 'noindex, nofollow';
     this.document.head.appendChild(robots);
     this.destroyRef.onDestroy(() => robots.remove());
+    this.destroyRef.onDestroy(() => this.designRequest?.abort());
     let lastView = '';
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(params => {
       const screens: Screen[] = ['home', 'shop', 'product', 'services', 'builds', 'operations'];
       const next = params.get('screen') as Screen;
       this.screen = screens.includes(next) && !((this.sharedPreview || this.connected) && next === 'operations') ? next : 'home';
+      const custom = params.get('page') ?? '';
+      this.customPage = this.connected && /^[a-z][a-z0-9-]{0,47}$/.test(custom) && !['header', 'footer', 'checkout', 'operations'].includes(custom)
+        ? custom : '';
       const id = params.get('product');
       if (this.connected || (id && this.products.some(p => p.id === id))) this.selectedProductId = id || '';
       const options = this.product?.options ?? [];
       if (!options.includes(this.option)) this.option = options[0] || '';
-      if (this.connected && this.screen !== 'operations') {
+      if (this.connected && !params.has('studio-source') && this.screen !== 'operations') {
+        void this.loadSiteDesign(this.customPage || this.screen);
         const view = this.screen === 'product' ? `product/${id || ''}` : this.screen;
         if (view !== lastView) recordStorefrontView(this.screen);
         lastView = view;
@@ -228,6 +249,46 @@ export default class ExodusWebsitePreviewComponent {
     if (this.connected) {
       void this.loadCatalog();
       void this.loadCheckout();
+    }
+  }
+
+  private async loadSiteDesign(page: string): Promise<void> {
+    this.designRequest?.abort();
+    const request = new AbortController();
+    this.designRequest = request;
+    this.siteDesign.update(current => current ? { ...current, page: null } : null);
+    this.designLoading.set(true);
+    try {
+      const response = await fetch('/api/exodus-storefront?section=design&page=' + encodeURIComponent(page), {
+        credentials: 'omit', signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)])
+      });
+      if (!response.ok) return;
+      const design = await response.json() as PublishedSite;
+      if (!request.signal.aborted) this.siteDesign.set(design);
+    } catch {
+      // The built-in storefront is available while the design service is offline.
+    } finally {
+      if (!request.signal.aborted) this.designLoading.set(false);
+    }
+  }
+
+  runDesignAction(event: { action: string; context: string; control: HTMLElement }): void {
+    switch (event.action) {
+      case 'contact': this.openQuote(event.context.slice(0, 180)); break;
+      case 'shop': this.shop(); break;
+      case 'services': this.show('services'); break;
+      case 'builds': this.show('builds'); break;
+      case 'cart': if (this.checkoutEnabled) this.cartOpen = true; break;
+      case 'menu': {
+        const navigation = event.control.closest('header')?.querySelector('.primary-nav');
+        if (navigation) event.control.setAttribute('aria-expanded', String(navigation.classList.toggle('is-open')));
+        break;
+      }
+      case 'hero-video': {
+        const video = event.control.closest('.home-hero')?.querySelector('video');
+        if (video) this.toggleHeroVideo(video);
+        break;
+      }
     }
   }
 
@@ -243,7 +304,14 @@ export default class ExodusWebsitePreviewComponent {
       const response = await fetch('/api/exodus-storefront', {
         credentials: 'omit', signal: AbortSignal.timeout(storefrontReadTimeoutMs)
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        if (result?.code === 'website-disabled') {
+          this.websiteDisabled.set(true);
+          return;
+        }
+        throw new Error();
+      }
       const data = await response.json() as { form: StorefrontForm; products: StorefrontProduct[] };
       this.catalogProducts.set(data.products.map(product => ({ ...product, models: [], options: [] })));
       this.cart = checkoutCart().flatMap(item => {
@@ -408,6 +476,19 @@ export default class ExodusWebsitePreviewComponent {
       this.vehicle !== null && this.matchesVehicle(product, this.vehicle) && !product.review && this.price !== null
     ));
   }
+  get homeUrl(): string {
+    return this.router.serializeUrl(this.router.createUrlTree([], {
+      relativeTo: this.route,
+      queryParams: { screen: 'home' }
+    }));
+  }
+
+  followHomeLink(event: MouseEvent): void {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    this.show('home');
+  }
+
   show(screen: Screen): void {
     this.menuOpen = false;
     this.cartOpen = this.quoteOpen = this.vehicleOpen = false;

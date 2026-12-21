@@ -2,29 +2,49 @@ const { recordPageView } = require("../_shared/exodus-analytics");
 const { productPhotoResponse } = require("../_shared/exodus-product-photo");
 const { readExodusYouTubeFeed } = require("../_shared/exodus-youtube");
 const { readExodusSocialPosts } = require("../_shared/exodus-social");
+const { readPublishedDesign } = require("../_shared/exodus-site-design");
+const { readWebsiteSettings, isWebsiteRequest, websiteDisabled, domainProof } = require("../_shared/exodus-website-settings");
 const { captureStorefrontLead, normalizeVin } = require("../widget-lead");
 const {
-  BUDGETS, STOREFRONT_LEAD_SOURCE, InvalidInput, configuration, json, errorResponse, isJsonRequestFrom, requestBody,
+  BUDGETS, STOREFRONT_LEAD_SOURCE, InvalidInput, configuration, json, errorResponse, requestBody,
   field, inventoryId, readForm, readPublishedCatalog, readPublishedListing
 } = require("../_shared/exodus-storefront");
 
 module.exports = async function (context, req) {
   try {
-    if (req.method === "GET" && req.query?.section === "videos") {
+    const site = configuration();
+    const settings = site ? await readWebsiteSettings(site) : {};
+    if (req.method === "GET" && req.query?.section === "videos" && settings.enabled !== false) {
       context.res = json(200, { feed: await readExodusYouTubeFeed() });
       return;
     }
-    if (req.method === "GET" && req.query?.section === "social") {
+    if (req.method === "GET" && req.query?.section === "social" && settings.enabled !== false) {
       context.res = json(200, { posts: await readExodusSocialPosts() });
       return;
     }
-    const site = configuration();
     if (!site) {
       context.res = json(404, { error: "The Exodus storefront is not available here." });
       return;
     }
+    if (req.method === "GET" && req.query?.section === "website-status") {
+      context.res = json(200, { enabled: settings.enabled !== false, customDomain: settings.activeDomain || "" });
+      return;
+    }
+    if (req.method === "GET" && req.query?.section === "domain-proof") {
+      const proof = domainProof(req, settings);
+      context.res = proof ? json(200, { proof }) : json(404, { error: "Domain verification is unavailable." });
+      return;
+    }
+    if (settings.enabled === false) {
+      context.res = json(503, websiteDisabled);
+      return;
+    }
 
     if (req.method === "GET") {
+      if (req.query?.section === "design") {
+        context.res = json(200, await readPublishedDesign(site.tenantId, req.query.page));
+        return;
+      }
       if (req.query?.photo !== undefined) {
         const id = inventoryId(req.query.photo);
         const product = await readPublishedListing(site.tenantId, id);
@@ -36,7 +56,7 @@ module.exports = async function (context, req) {
       return;
     }
 
-    if (!isJsonRequestFrom(req, site.origin)) {
+    if (!isWebsiteRequest(req, site, settings)) {
       context.res = json(403, { error: "Send your message from the Exodus website." });
       return;
     }

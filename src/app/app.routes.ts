@@ -1,6 +1,7 @@
 import { CanDeactivateFn, Routes } from '@angular/router';
 import { areaAccessGuard, registeredGuard, registrationGuard, roleGuard } from './auth/auth.guards';
 import { customerProfileUnsavedGuard } from './pages/customer-profile/customer-profile.unsaved.guard';
+import { exodusDomainHome } from './pages/exodus-website-preview/exodus-domain-home.guard';
 import InvoiceDetailComponent from './pages/invoice-detail/invoice-detail.component';
 import { environment } from '../environments/environment';
 
@@ -8,6 +9,12 @@ const pendingPublicActionGuard: CanDeactivateFn<{ hasPendingAction(): boolean }>
   !component.hasPendingAction();
 
 export const routes: Routes = [
+  {
+    path: 'exodus-editor-preview',
+    title: 'Exodus 4x4 | Preview Editor',
+    data: { publicStorefront: true, ownerPreviewEditor: true },
+    loadComponent: () => import('./pages/exodus-storefront-admin/exodus-site-editor.component')
+  },
   {
     path: 'exodus/checkout',
     title: 'Exodus 4x4 | Test Checkout',
@@ -25,6 +32,15 @@ export const routes: Routes = [
     path: 'website-preview',
     title: 'Exodus 4x4 | Website & Store Design Review',
     data: { publicStorefront: true },
+    loadComponent: () =>
+      import('./pages/exodus-website-preview/exodus-website-preview.component').then(m => m.default)
+  },
+  {
+    path: '',
+    pathMatch: 'full',
+    canMatch: [exodusDomainHome],
+    title: 'Exodus 4x4 | Custom Builds, Service & Parts',
+    data: { connectedWebsite: true, publicStorefront: true },
     loadComponent: () =>
       import('./pages/exodus-website-preview/exodus-website-preview.component').then(m => m.default)
   },
@@ -239,14 +255,20 @@ export const routes: Routes = [
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-storefront-shipping.component')
           },
           {
+            path: 'editor',
+            title: 'Site Editor | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-site-editor.component')
+          },
+          {
             path: 'owner-preview-editor',
             title: 'Site Editor | Pathflow',
             loadComponent: () => import('./pages/exodus-storefront-admin/exodus-owner-preview.component')
           },
+          { path: 'email-domain', pathMatch: 'full', redirectTo: 'settings' },
           {
-            path: 'email-domain',
-            title: 'Email Domain | Pathflow',
-            loadComponent: () => import('./pages/admin-settings/email-sender-settings.component')
+            path: 'settings',
+            title: 'Website Settings | Pathflow',
+            loadComponent: () => import('./pages/exodus-storefront-admin/exodus-website-settings.component')
           },
           {
             path: 'promotions',

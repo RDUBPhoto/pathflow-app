@@ -15,8 +15,9 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
           <a class="btn btn-outline-secondary" href="https://exodus4x4.com/" target="_blank" rel="noopener">View live site</a>
           <a class="btn btn-outline-primary" [href]="previewUrl" target="_blank" rel="noopener">View preview</a>
         } @else {
-          <a class="btn btn-outline-primary" href="/exodus" target="_blank" rel="noopener">View website</a>
+          <a class="btn btn-primary" [href]="websiteUrl()" target="_blank" rel="noopener">View website</a>
         }
+        @if (!websiteEnabled()) { <span class="badge bg-secondary text-white">Pathflow storefront off</span> }
       </div>
     </header>
     <nav class="nav nav-tabs mb-3" aria-label="Website and store sections">
@@ -28,10 +29,8 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
       </a>
       <a class="nav-link" routerLink="products" routerLinkActive="active" ariaCurrentWhenActive="page">Products</a>
       <a class="nav-link" routerLink="shipping" routerLinkActive="active" ariaCurrentWhenActive="page">Shipping</a>
-      @if (editorPreviewAvailable()) {
-        <a class="nav-link" routerLink="owner-preview-editor" routerLinkActive="active" ariaCurrentWhenActive="page">Site editor</a>
-      }
-      <a class="nav-link" routerLink="email-domain" routerLinkActive="active" ariaCurrentWhenActive="page">Email domain</a>
+      <a class="nav-link" [routerLink]="editorPreviewAvailable() ? 'owner-preview-editor' : 'editor'" routerLinkActive="active" ariaCurrentWhenActive="page">Site editor</a>
+      <a class="nav-link" routerLink="settings" routerLinkActive="active" ariaCurrentWhenActive="page">Website settings</a>
       <a class="nav-link" routerLink="promotions" routerLinkActive="active" ariaCurrentWhenActive="page">Promotions</a>
     </nav>
     <router-outlet></router-outlet>
@@ -49,6 +48,8 @@ import { ExodusOrdersService } from '../../services/exodus-orders.service';
 export default class ExodusStorefrontShellComponent {
   private readonly orders = inject(ExodusOrdersService);
   readonly unreadCount = this.orders.unreadCount;
+  readonly websiteUrl = this.orders.websiteUrl;
+  readonly websiteEnabled = this.orders.websiteEnabled;
   readonly ownerPreviewUrl = this.orders.ownerPreviewUrl;
   readonly editorPreviewAvailable = this.orders.editorPreviewAvailable;
 }

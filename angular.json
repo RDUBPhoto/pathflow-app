@@ -31,6 +31,16 @@
                 "input": "public"
               },
               {
+                "glob": "style.css",
+                "input": "node_modules/@grapesjs/studio-sdk/dist",
+                "output": "studio-sdk"
+              },
+              {
+                "glob": "{LICENSE,dist/grapes.min.js,dist/css/grapes.min.css}",
+                "input": "node_modules/@grapesjs/studio-sdk/node_modules/grapesjs",
+                "output": "studio-sdk/core"
+              },
+              {
                 "glob": "staticwebapp.config.json",
                 "input": ".",
                 "output": "."

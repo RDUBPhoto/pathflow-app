@@ -2,6 +2,26 @@
 
 > **Status:** Validated
 
+## Pathflow and local editor sync · 2026-12-21
+
+Release the merged staff app and API through the existing approved main workflow. The owner editor continues to use its isolated preview. Leave Squarespace, the live domain, checkout, customer data and Azure settings alone. The staging template is for reference only.
+
+- [x] All validation checks pass
+  - [x] Confirm production target, workflow, existing permissions and staging template compilation
+  - [x] Verify web and API dependencies, build, deploy output, unit tests and browser regressions
+  - [x] Check final diff and upstream main
+
+## 7. Validation Proof · Pathflow sync
+
+| UTC | Check | Result |
+| --- | --- | --- |
+| 21:12 | `az account show`, `az staticwebapp show`, `gh workflow list`, deployment secret count and `az bicep build` | Pathflow enabled, main deploys only to the existing Pathflow app. Workflow active with one deployment secret. No role or resource changes. Staging template compiled. |
+| 21:12 | `npm run test:api` and both dependency audits | 210 passed, four integration cases deferred to the isolated shop suite. Both audits clean. |
+| 21:15 | `npm run test:shop:isolated` | All four integration cases and 45 browser scenarios passed using disposable data. |
+| 21:16 | `npm ci` in a clean folder, `npm run build`, `npm run verify:deploy-output`, `npm run test:unit:ci` | Editor assets reproduced and verified. Production build succeeded with existing budget and module warnings. 122 Angular tests passed. |
+| 21:16 | `CI=1 npm run test:e2e:regression` | Five tests passed, including the settings redirect, preview isolation and local editor with external downloads blocked. |
+| 21:17 | `npm run test:auth:production`, `git diff --cached --check`, `git ls-remote origin refs/heads/main` | 44 tests passed on the production build. Clean diff and unchanged upstream 74e0143. |
+
 ## Reports width correction · 2026-12-21
 
 Use the same existing GitHub Actions production workflow for the approved Reports layout fix. No infrastructure, permissions, API, website, or customer data changes are planned.

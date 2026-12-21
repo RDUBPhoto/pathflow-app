@@ -257,8 +257,12 @@ const CUSTOMER_IMPORT_TARGET_FIELDS: Array<{ key: keyof CustomerImportRow; label
   { key: 'lastOpportunityActivity', label: 'Last Opportunity Activity' },
   { key: 'lastTaskActivity', label: 'Last Task Activity' },
   { key: 'dateLeft', label: 'Date Left' },
-  { key: 'contactTags', label: 'Contact Tags' }
-  ,{ key: 'vehicleModel', label: 'Vehicle' }
+  { key: 'contactTags', label: 'Contact Tags' },
+  { key: 'vehicleMake', label: 'Vehicle Make' },
+  { key: 'vehicleModel', label: 'Vehicle Model' },
+  { key: 'vehicleYear', label: 'Vehicle Year' },
+  { key: 'vehicleTrim', label: 'Vehicle Trim' },
+  { key: 'vin', label: 'VIN' }
 ];
 
 const CUSTOMER_IMPORT_HEADER_MAP: Record<string, keyof CustomerImportRow> = {
@@ -279,6 +283,11 @@ const CUSTOMER_IMPORT_HEADER_MAP: Record<string, keyof CustomerImportRow> = {
   notes: 'notes',
   tags: 'tags',
   vehicle: 'vehicleModel',
+  vehiclemake: 'vehicleMake',
+  vehiclemodel: 'vehicleModel',
+  vehicleyear: 'vehicleYear',
+  vehicletrim: 'vehicleTrim',
+  vin: 'vin',
   vehicletag: 'vehicleModel',
   customertag: 'vehicleModel',
   telephone: 'phone',

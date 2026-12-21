@@ -63,3 +63,76 @@ test('merging the same vehicle keeps existing details while filling missing fiel
   assert.equal(merged.wheelTorque, first.wheelTorque);
   assert.equal(merged.vehicleTrim, 'SVT');
 });
+
+const { importedVehiclePatch } = require('../_shared/customer-vehicle-import');
+
+test('Zigaflow vehicle tags preserve generation, partial makes, and distinct vehicles without guessing years', () => {
+  const tags = 'Jeep JK Wrangler (2007-18), Jeep JL Wrangler (2018+), Ford F-250, Toyota, GMC/Chevy, Dodge RAM, Diesel, Other';
+  const patch = importedVehiclePatch({}, { tags });
+  const vehicles = readVehicles(patch);
+  assert.deepEqual(vehicles.map(({ vehicleMake, vehicleModel }) => [vehicleMake, vehicleModel]), [
+    ['Jeep', 'Wrangler JK'], ['Jeep', 'Wrangler JL'], ['Ford', 'F-250'], ['Toyota', ''], ['GMC/Chevy', ''], ['Dodge/Ram', '']
+  ]);
+  assert.ok(vehicles.every(vehicle => !vehicle.vehicleYear && !vehicle.vin));
+  assert.equal(patch.vehicleModel, 'Wrangler JK');
+  assert.deepEqual(importedVehiclePatch(patch, { tags }), {});
+  assert.deepEqual(importedVehiclePatch({}, { tags: 'Diesel, Other, Unrecognized tag' }), {});
+});
+
+test('matching imported vehicle types keep existing decoded details and explicit fields take precedence', () => {
+  const existing = { rowKey: 'decoded', vin: '1C4HJXDG5LW000001', vehicleYear: '2020', vehicleMake: 'Jeep', vehicleModel: 'Wrangler', vehicleTrim: 'Sport' };
+  const patch = importedVehiclePatch(existing, { tags: 'Jeep JL Wrangler (2018+), Jeep Gladiator' });
+  assert.equal(readVehicles(patch).length, 2);
+  assert.equal(patch.vin, existing.vin);
+  assert.equal(patch.vehicleTrim, existing.vehicleTrim);
+  assert.equal(patch.primaryVehicleId, 'legacy-decoded');
+  const explicit = importedVehiclePatch({}, { tags: 'Ford Bronco', vehicleMake: 'Jeep', vehicleModel: 'Gladiator', vehicleYear: '2023' });
+  assert.equal(readVehicles(explicit).length, 1);
+  assert.equal(explicit.vehicleModel, 'Gladiator');
+  assert.equal(explicit.vehicleYear, '2023');
+});
+
+test('the customer import endpoint merges repeated rows and can be rerun without duplicating tagged vehicles', async t => {
+  const { TableClient } = require('../_shared/table-client');
+  const previousStorage = process.env.STORAGE_CONNECTION_STRING;
+  process.env.STORAGE_CONNECTION_STRING = 'UseDevelopmentStorage=true';
+  t.after(() => {
+    if (previousStorage === undefined) delete process.env.STORAGE_CONNECTION_STRING;
+    else process.env.STORAGE_CONNECTION_STRING = previousStorage;
+  });
+  const entities = new Map();
+  t.mock.method(TableClient, 'fromConnectionString', () => ({
+    async createTable() {},
+    async *listEntities() { for (const entity of entities.values()) yield { ...entity }; },
+    async upsertEntity(entity) {
+      entities.set(entity.rowKey, { ...entities.get(entity.rowKey), ...entity });
+    }
+  }));
+  t.mock.method(require('../_shared/auth'), 'requirePrincipal', async () => ({ userId: 'import-test' }));
+  const handler = require('../customers');
+  const headers = { 'x-tenant-id': 'import-test' };
+  async function request(method, body) {
+    const context = { log: { error(error) { throw error; } } };
+    await handler(context, { method, headers, body });
+    assert.equal(context.res.status, 200);
+    return context.res.body;
+  }
+  const identity = { firstName: 'Sample', lastName: 'Customer', email: 'sample@example.test' };
+  const rows = [
+    { ...identity, tags: 'Jeep Gladiator', contactTags: 'Other' },
+    { ...identity, tags: 'Ford Bronco, Diesel' },
+    { ...identity, tags: 'Jeep TJ, Jeep Gladiator' }
+  ];
+  const result = await request('POST', { op: 'import', rows });
+  assert.deepEqual(result, { ok: true, created: 1, updated: 2, skipped: 0, errors: [] });
+  const [customer] = await request('GET');
+  assert.equal(customer.tags, 'Jeep Gladiator, Ford Bronco, Diesel, Jeep TJ');
+  assert.equal(customer.contactTags, 'Other');
+  assert.deepEqual(customer.vehicles.map(vehicle => vehicle.vehicleModel), ['Gladiator', 'Bronco', 'TJ']);
+  assert.equal(customer.vehicleModel, 'Gladiator');
+  const again = await request('POST', { op: 'import', rows });
+  assert.deepEqual(again, { ok: true, created: 0, updated: 0, skipped: 3, errors: [] });
+  const [saved] = await request('GET');
+  assert.deepEqual(saved.vehicles, customer.vehicles);
+  assert.equal(entities.size, 1);
+});

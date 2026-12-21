@@ -4,6 +4,7 @@ const { randomUUID } = require("crypto");
 const { resolveTenantId } = require("../_shared/tenant");
 const { requirePrincipal } = require("../_shared/auth");
 const { VEHICLE_FIELDS, readVehicles, updateVehicles, mergeVehicles } = require("../_shared/customer-vehicles");
+const { importedVehiclePatch, mergeImportedTags } = require("../_shared/customer-vehicle-import");
 
 const TABLE = "customers";
 const NOT_DUPLICATES_TABLE = "customernotduplicates";
@@ -1065,7 +1066,7 @@ module.exports = async function (context, req) {
                 createdAt: pick(source, "createdAt") || now,
                 updatedAt: now
               };
-              Object.assign(entity, updateVehicles(entity, source));
+              Object.assign(entity, importedVehiclePatch(entity, source));
               await client.upsertEntity(entity, "Merge");
               existingCustomers.push(toCustomerDto(entity));
               created += 1;
@@ -1115,7 +1116,8 @@ module.exports = async function (context, req) {
             mergeValue("lastOpportunityActivity", source.lastOpportunityActivity);
             mergeValue("lastTaskActivity", source.lastTaskActivity);
             mergeValue("dateLeft", source.dateLeft);
-            mergeValue("tags", source.tags);
+            const mergedTags = mergeImportedTags(existing.tags, source.tags);
+            if (mergedTags !== toStr(existing.tags).trim()) patch.tags = mergedTags;
             mergeValue("contactTags", source.contactTags);
 
             const mergedNotes = combineNotes(existing.notes, source.notes);
@@ -1138,15 +1140,15 @@ module.exports = async function (context, req) {
               patch.notesHistory = notesHistoryValue;
             }
 
-            if (VEHICLE_FIELDS.some(key => Object.hasOwn(source, key)) || Object.hasOwn(source, "vehicles")) {
-              Object.assign(patch, updateVehicles(existing, source));
-            }
+            Object.assign(patch, importedVehiclePatch(existing, source));
             const keys = Object.keys(patch);
             if (keys.length <= 3) {
               skipped += 1;
               continue;
             }
             await client.upsertEntity(patch, "Merge");
+            Object.assign(existing, patch);
+            if (Object.hasOwn(patch, "vehiclesJson")) existing.vehicles = readVehicles({ vehiclesJson: patch.vehiclesJson });
             updated += 1;
           } catch (err) {
             errors.push({ index: i, error: String((err && err.message) || err) });

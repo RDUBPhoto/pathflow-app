@@ -1589,3 +1589,27 @@ test('dragging an accepted quote into Invoices opens its new invoice and send di
   expect(invoiceCards[0].laneId).toBe(invoiceLaneId);
   expect(outbound).toEqual([]);
 });
+
+test('desktop dashboard lanes leave only the horizontal scrollbar above the footer', async ({ page, request }) => {
+  const { email, password } = await workspace(request);
+  await page.setViewportSize({ width: 1590, height: 780 });
+  await signIn(page, email, password);
+  const board = page.locator('#board-content .board');
+  const lanes = board.locator('.lane');
+  await expect(lanes.first()).toBeVisible();
+  for (const height of [780, 600]) {
+    await page.setViewportSize({ width: 1590, height });
+    const layout = await board.evaluate(element => {
+      const footer = document.querySelector('app-shell-footer')!.getBoundingClientRect();
+      const scrollbar = element.offsetHeight - element.clientHeight;
+      const gaps = Array.from(element.querySelectorAll('.lane'), lane =>
+        footer.top - lane.getBoundingClientRect().bottom - scrollbar);
+      return { footerBottom: footer.bottom, gaps, scrolls: element.scrollWidth > element.clientWidth };
+    });
+    expect(layout.footerBottom).toBeCloseTo(height, 0);
+    expect(layout.scrolls).toBe(true);
+    for (const gap of layout.gaps) expect(Math.abs(gap)).toBeLessThan(1);
+  }
+  await board.evaluate(element => element.scrollLeft = element.scrollWidth);
+  await expect(lanes.last()).toBeInViewport();
+});
